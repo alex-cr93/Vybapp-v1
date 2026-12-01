@@ -11,15 +11,23 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class ConnectivityObserver(context: Context) {
-    private val connectivityManager =
-        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val connectivityManager: ConnectivityManager? = runCatching {
+        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }.getOrNull()
 
     fun observeIsOnline(): Flow<Boolean> = callbackFlow {
-        fun checkOnline(): Boolean {
-            val network = connectivityManager.activeNetwork ?: return false
-            val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
-            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val cm = connectivityManager
+        if (cm == null) {
+            trySend(true)
+            awaitClose { }
+            return@callbackFlow
         }
+
+        fun checkOnline(): Boolean = runCatching {
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
 
         trySend(checkOnline())
 
@@ -36,7 +44,9 @@ class ConnectivityObserver(context: Context) {
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                trySend(networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                runCatching {
+                    trySend(networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                }
             }
         }
 
@@ -44,16 +54,15 @@ class ConnectivityObserver(context: Context) {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
-        try {
-            connectivityManager.registerNetworkCallback(request, callback)
-        } catch (_: Exception) {
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+        }.onFailure {
             trySend(checkOnline())
         }
 
         awaitClose {
-            try {
-                connectivityManager.unregisterNetworkCallback(callback)
-            } catch (_: Exception) {
+            runCatching {
+                cm.unregisterNetworkCallback(callback)
             }
         }
     }.distinctUntilChanged()

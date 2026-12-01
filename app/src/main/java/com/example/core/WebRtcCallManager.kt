@@ -38,7 +38,9 @@ class WebRtcCallManager(
     private val onConnectionStateChanged: (peerKey: String, state: PeerConnection.PeerConnectionState) -> Unit
 ) {
     val eglBase: EglBase = EglBase.create()
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioManager: AudioManager? = runCatching {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }.getOrNull()
 
     private var factory: PeerConnectionFactory? = null
     private var videoCapturer: CameraVideoCapturer? = null
@@ -64,43 +66,49 @@ class WebRtcCallManager(
 
     fun initialize(enableVideo: Boolean) {
         if (isInitialized) return
-        isInitialized = true
-        synchronized(iceLock) {
-            peerHasRemoteDesc.clear()
-            peerPendingIce.clear()
+        try {
+            isInitialized = true
+            synchronized(iceLock) {
+                peerHasRemoteDesc.clear()
+                peerPendingIce.clear()
+            }
+
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                    .setEnableInternalTracer(false)
+                    .createInitializationOptions()
+            )
+
+            val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
+            val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
+
+            factory = PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(encoderFactory)
+                .setVideoDecoderFactory(decoderFactory)
+                .createPeerConnectionFactory()
+
+            val iceServers = listOf(
+                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+                PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
+            )
+            rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            }
+
+            val audioConstraints = MediaConstraints()
+            localAudioSource = factory?.createAudioSource(audioConstraints)
+            localAudioTrack = factory?.createAudioTrack("vyb_audio_track", localAudioSource)
+
+            if (enableVideo) {
+                startLocalVideoTrack()
+            }
+            setSpeakerphone(enableVideo)
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            isInitialized = false
+            Log.e(TAG, "WebRTC initialization failed (${t.javaClass.simpleName}): ${t.message}", t)
         }
-
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
-                .setEnableInternalTracer(false)
-                .createInitializationOptions()
-        )
-
-        val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
-        val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
-
-        factory = PeerConnectionFactory.builder()
-            .setVideoEncoderFactory(encoderFactory)
-            .setVideoDecoderFactory(decoderFactory)
-            .createPeerConnectionFactory()
-
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
-        )
-        rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-        }
-
-        val audioConstraints = MediaConstraints()
-        localAudioSource = factory?.createAudioSource(audioConstraints)
-        localAudioTrack = factory?.createAudioTrack("vyb_audio_track", localAudioSource)
-
-        if (enableVideo) {
-            startLocalVideoTrack()
-        }
-        setSpeakerphone(enableVideo)
     }
 
     private fun ensurePeerConnection(peerKey: String): PeerConnection? {
@@ -343,9 +351,10 @@ class WebRtcCallManager(
 
     fun setSpeakerphone(enabled: Boolean) {
         try {
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            val am = audioManager ?: return
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
             @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = enabled
+            am.isSpeakerphoneOn = enabled
         } catch (e: Exception) {
             Log.w(TAG, "Speakerphone toggle failed: ${e.message}")
         }
@@ -382,7 +391,7 @@ class WebRtcCallManager(
             peerConnections.clear()
             factory?.dispose()
             factory = null
-            audioManager.mode = AudioManager.MODE_NORMAL
+            audioManager?.mode = AudioManager.MODE_NORMAL
             eglBase.release()
         } catch (e: Exception) {
             Log.w(TAG, "Error releasing WebRTC resources: ${e.message}")

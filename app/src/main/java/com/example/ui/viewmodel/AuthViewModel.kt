@@ -218,6 +218,7 @@ class AuthViewModel(
         silentAutoAttempt: Boolean = false
     ) {
         if (auth.currentUser != null) return
+        if (activity.isFinishing || activity.isDestroyed) return
         if (silentAutoAttempt && autoCredentialCheckDone) return
         if (silentAutoAttempt) {
             autoCredentialCheckDone = true
@@ -339,30 +340,34 @@ class AuthViewModel(
         } catch (_: Exception) {
             return
         }
-        val credentialManager = CredentialManager.create(context)
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
         viewModelScope.launch {
             try {
+                val credentialManager = CredentialManager.create(context)
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(true)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(true)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
                 val cred = credentialManager.getCredential(context, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 }
-            } catch (_: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: VirtualMachineError) {
+                throw e
+            } catch (_: Throwable) {
                 // Silent auto-sign-in is optional; interactive fallback button remains visible
             }
         }
     }
 
     fun signInWithGoogle(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val clientId = try {
             activity.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
@@ -372,15 +377,14 @@ class AuthViewModel(
             return
         }
 
-        val credentialManager = CredentialManager.create(activity)
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
-
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
+                val credentialManager = CredentialManager.create(activity)
+                val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInOption)
+                    .build()
                 val result = credentialManager.getCredential(activity, request)
                 val cred = result.credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -392,16 +396,20 @@ class AuthViewModel(
                         it.copy(isLoading = false, errorMessage = "Tipo de credencial inesperado.")
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: VirtualMachineError) {
+                throw e
             } catch (e: GetCredentialCancellationException) {
                 Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
                 _uiState.update { it.copy(isLoading = false) }
-            } catch (e: Exception) {
-                Log.w(TAG, "Google Sign-In failed (${e.javaClass.simpleName})")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Google Sign-In failed (${t.javaClass.simpleName})")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
-                            e,
+                            t,
                             "No se pudo iniciar sesión con Google."
                         )
                     )
@@ -522,16 +530,17 @@ class AuthViewModel(
     }
 
     fun signOut(context: Context, onComplete: () -> Unit = {}) {
-        val credentialManager = CredentialManager.create(context)
         autoCredentialCheckDone = false
         viewModelScope.launch {
             withContext(NonCancellable) {
                 try {
+                    val credentialManager = CredentialManager.create(context)
                     credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to clear credential state: ${e.message}")
+                } catch (t: Throwable) {
+                    if (t is VirtualMachineError) throw t
+                    Log.w(TAG, "Failed to clear credential state: ${t.javaClass.simpleName}")
                 } finally {
-                    auth.signOut()
+                    runCatching { auth.signOut() }
                     onComplete()
                 }
             }

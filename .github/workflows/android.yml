@@ -47,27 +47,39 @@ jobs:
           if [ -n "$RECAPTCHA_SITE_KEY" ]; then
             echo "RECAPTCHA_SITE_KEY=$RECAPTCHA_SITE_KEY" >> .env
           fi
-      - name: Generate debug keystore
+      - name: Restore project debug keystore
         run: |
           mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
+          if [ -f debug.keystore.base64 ]; then
+            echo "Decoding authorized debug.keystore.base64..."
+            base64 -d debug.keystore.base64 > debug.keystore
+            cp debug.keystore ~/.android/debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "WARNING: debug.keystore.base64 not found; generating fallback debug keystore."
             keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 \
               -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" \
-              -keystore ~/.android/debug.keystore
+              -keystore debug.keystore
+            cp debug.keystore ~/.android/debug.keystore
+          else
+            cp debug.keystore ~/.android/debug.keystore
           fi
-          cp ~/.android/debug.keystore debug.keystore
-      - name: Print SHA-1
-        run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android
 
+      - name: Print debug keystore SHA-1
+        run: keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA1|SHA256" || true
 
-      - name: Decode debug keystore
+      - name: Validate Firebase configuration
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-                    mkdir -p ~/.android
-           cp debug.keystore ~/.android/debug.keystore
-
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json — APK would crash on startup!"
+            exit 1
           fi
+          if ! grep -q '"com.aistudio.vyb.krxmvp"' app/google-services.json; then
+            echo "::error::app/google-services.json does not contain package com.aistudio.vyb.krxmvp!"
+            exit 1
+          fi
+
+      - name: Run unit and Robolectric tests
+        run: gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build and sign VYB APK
         env:
@@ -80,13 +92,21 @@ jobs:
             export KEYSTORE_PATH="$PWD/my-upload-key.jks"
             gradle :app:assembleRelease --no-daemon
             echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+            echo "APK_ARTIFACT_NAME=app-release" >> "$GITHUB_ENV"
           else
             gradle :app:assembleDebug --no-daemon
             echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+            echo "APK_ARTIFACT_NAME=app-debug" >> "$GITHUB_ENV"
           fi
+
+      - name: Verify generated APK exists
+        run: |
+          test -s "${{ env.APK_PATH }}"
+          ls -lh "${{ env.APK_PATH }}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ env.APK_ARTIFACT_NAME }}
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error

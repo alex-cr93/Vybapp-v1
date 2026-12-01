@@ -168,7 +168,7 @@ object AuthCredentialHelper {
         }
         val activityContext = context.findActivityOrNull()
         commitAutofill(activityContext ?: context)
-        if (activityContext == null) {
+        if (activityContext == null || activityContext.isFinishing || activityContext.isDestroyed) {
             return false
         }
         return try {
@@ -184,25 +184,30 @@ object AuthCredentialHelper {
             true
         } catch (e: CancellationException) {
             throw e
+        } catch (e: VirtualMachineError) {
+            throw e
         } catch (_: CreateCredentialCancellationException) {
             // User declined the OS "Save password" prompt; auth still succeeded.
             false
         } catch (e: CreateCredentialException) {
             Log.w(TAG, "Credential Manager save skipped (${e.javaClass.simpleName})")
             false
-        } catch (e: Exception) {
-            Log.w(TAG, "Unexpected Credential Manager save error (${e.javaClass.simpleName})")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unexpected Credential Manager save error (${t.javaClass.simpleName})")
             false
         }
     }
 
     suspend fun requestSavedPasswordCredential(activity: Activity): SavedPasswordResult {
-        val credentialManager = CredentialManager.create(activity)
-        // Strictly a single option per GetCredentialRequest for Android API 36 compatibility
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(GetPasswordOption())
-            .build()
+        if (activity.isFinishing || activity.isDestroyed) {
+            return SavedPasswordResult.Cancelled
+        }
         return try {
+            val credentialManager = CredentialManager.create(activity)
+            // Strictly a single option per GetCredentialRequest for Android API 36 compatibility
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(GetPasswordOption())
+                .build()
             val response = credentialManager.getCredential(
                 context = activity,
                 request = request
@@ -218,6 +223,8 @@ object AuthCredentialHelper {
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: VirtualMachineError) {
+            throw e
         } catch (_: GetCredentialCancellationException) {
             SavedPasswordResult.Cancelled
         } catch (_: NoCredentialException) {
@@ -225,8 +232,8 @@ object AuthCredentialHelper {
         } catch (e: GetCredentialException) {
             Log.w(TAG, "Saved password retrieval skipped (${e.javaClass.simpleName})")
             SavedPasswordResult.NoCredentials
-        } catch (e: Exception) {
-            Log.w(TAG, "Saved password retrieval error (${e.javaClass.simpleName})")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Saved password retrieval error (${t.javaClass.simpleName})")
             SavedPasswordResult.Error("No se pudieron consultar las contraseñas guardadas.")
         }
     }
@@ -254,22 +261,30 @@ fun Modifier.vybAutofill(
     }
 
     DisposableEffect(autofillTree, autofillNode) {
-        autofillTree += autofillNode
+        runCatching { autofillTree += autofillNode }
         onDispose {
-            autofill?.cancelAutofillForNode(autofillNode)
+            runCatching { autofill?.cancelAutofillForNode(autofillNode) }
         }
     }
 
     this
         .onGloballyPositioned { coordinates ->
-            autofillNode.boundingBox = coordinates.boundsInWindow()
+            runCatching {
+                val bounds = coordinates.boundsInWindow()
+                if (!bounds.isEmpty) {
+                    autofillNode.boundingBox = bounds
+                }
+            }
         }
         .onFocusChanged { focusState ->
             if (autofill != null) {
-                if (focusState.isFocused) {
-                    autofill.requestAutofillForNode(autofillNode)
-                } else {
-                    autofill.cancelAutofillForNode(autofillNode)
+                runCatching {
+                    val box = autofillNode.boundingBox
+                    if (focusState.isFocused && box != null && !box.isEmpty) {
+                        autofill.requestAutofillForNode(autofillNode)
+                    } else if (!focusState.isFocused) {
+                        autofill.cancelAutofillForNode(autofillNode)
+                    }
                 }
             }
         }

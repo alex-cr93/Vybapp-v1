@@ -7,7 +7,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.data.repository.ChatRepository
@@ -39,7 +38,11 @@ class VybMessagingService : FirebaseMessagingService() {
         serviceScope.launch {
             val prefs = PreferencesStore(appContext)
             prefs.setFcmToken(token)
-            if (Firebase.auth.currentUser != null) {
+            val signedIn = runCatching {
+                StartupCrashGuard.ensureFirebaseInitialized(appContext) is FirebaseInitStatus.Ready &&
+                    Firebase.auth.currentUser != null
+            }.getOrDefault(false)
+            if (signedIn) {
                 runCatching {
                     UserRepository(appContext).saveFcmToken(token)
                 }.onFailure { err ->
@@ -88,7 +91,13 @@ class VybMessagingService : FirebaseMessagingService() {
             }
 
         val senderId = data["senderId"]?.takeIf { it.isNotBlank() }
-        val currentUid = Firebase.auth.currentUser?.uid
+        val currentUid = runCatching {
+            if (StartupCrashGuard.ensureFirebaseInitialized(appContext) is FirebaseInitStatus.Ready) {
+                Firebase.auth.currentUser?.uid
+            } else {
+                null
+            }
+        }.getOrNull()
         if (senderId != null && senderId == currentUid) {
             return
         }
@@ -187,9 +196,10 @@ object PushNotificationRegistrar {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
+            // Standard WorkRequest avoids IllegalStateException (missing getForegroundInfo)
+            // and Android 14+ MissingForegroundServiceTypeException on SystemForegroundService.
             val request = OneTimeWorkRequestBuilder<VybBackgroundNotificationWorker>()
                 .setConstraints(constraints)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork(

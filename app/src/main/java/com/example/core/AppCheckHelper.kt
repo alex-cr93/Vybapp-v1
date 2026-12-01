@@ -74,7 +74,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "recaptcha_site_key string resource / BuildConfig.RECAPTCHA_SITE_KEY not found.")
             }
         }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (t: Throwable) {
+        Log.e(TAG, "Failed to initialize Firebase App Check (${t.javaClass.simpleName})", t)
     }
 }

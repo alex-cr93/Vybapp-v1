@@ -102,7 +102,7 @@ fun PermissionsOnboardingScreen(
     var permanentlyDeniedGroupDialog by remember { mutableStateOf<VybPermissionGroup?>(null) }
     var showBatteryGuideCard by remember { mutableStateOf(false) }
 
-    lateinit var launchGroupRequest: (VybPermissionGroup, Boolean) -> Unit
+    val launcherActionRef = remember { mutableStateOf<((VybPermissionGroup, Boolean) -> Unit)?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -115,9 +115,12 @@ fun PermissionsOnboardingScreen(
         if (finishedGroup != null) {
             val missingAfter = VybPermissionsHelper.missingPermissionsForGroup(context, finishedGroup)
             if (missingAfter.isNotEmpty()) {
-                val blocked = activity != null && missingAfter.any { perm ->
-                    grants[perm] != true && !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
-                }
+                val blocked = activity != null && !activity.isFinishing && !activity.isDestroyed &&
+                    missingAfter.any { perm ->
+                        grants[perm] != true && runCatching {
+                            !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+                        }.getOrDefault(false)
+                    }
                 if (blocked) {
                     isSequentialFlow = false
                     permanentlyDeniedGroupDialog = finishedGroup
@@ -129,14 +132,14 @@ fun PermissionsOnboardingScreen(
         if (continueChain) {
             val next = VybPermissionsHelper.nextMissingGroup(context)
             if (next != null && next != finishedGroup) {
-                launchGroupRequest(next, true)
+                launcherActionRef.value?.invoke(next, true)
             } else {
                 isSequentialFlow = false
             }
         }
     }
 
-    launchGroupRequest = { group, sequential ->
+    fun launchGroupRequest(group: VybPermissionGroup, sequential: Boolean) {
         if (group == VybPermissionGroup.BATTERY) {
             isSequentialFlow = false
             showBatteryGuideCard = true
@@ -162,10 +165,17 @@ fun PermissionsOnboardingScreen(
                 scope.launch {
                     preferencesStore.recordRequestedPermissions(missing.toList())
                 }
-                permissionLauncher.launch(missing)
+                runCatching {
+                    permissionLauncher.launch(missing)
+                }.onFailure {
+                    activeSequentialGroup = null
+                    isSequentialFlow = false
+                    permanentlyDeniedGroupDialog = group
+                }
             }
         }
     }
+    launcherActionRef.value = ::launchGroupRequest
 
     VYBTheme(themeMode = ThemeMode.AMOLED) {
         val vybColors = LocalVybColors.current

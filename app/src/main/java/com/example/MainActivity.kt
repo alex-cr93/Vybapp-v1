@@ -1,6 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -61,6 +64,7 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -68,6 +72,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -126,10 +131,13 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.ActiveChatTracker
 import com.example.core.CallSoundManager
 import com.example.core.ConnectivityObserver
+import com.example.core.CrashDiagnosticReport
+import com.example.core.FirebaseInitStatus
 import com.example.core.NotificationHelper
 import com.example.core.NotificationNavTarget
 import com.example.core.PreferencesStore
 import com.example.core.PushNotificationRegistrar
+import com.example.core.StartupCrashGuard
 import com.example.core.VybPermissionsHelper
 import com.example.core.configureAppCheck
 import com.example.data.model.CallSession
@@ -252,8 +260,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
-        NotificationHelper.extractNavTarget(intent)?.let {
+        if (StartupCrashGuard.ensureFirebaseInitialized(applicationContext) is FirebaseInitStatus.Ready) {
+            runCatching { configureAppCheck(this, intent) }
+        }
+        runCatching { NotificationHelper.extractNavTarget(intent) }.getOrNull()?.let {
             pendingNavTarget = it
         }
     }
@@ -261,11 +271,15 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StartupCrashGuard.install(applicationContext)
+        val initialFirebaseStatus = StartupCrashGuard.ensureFirebaseInitialized(applicationContext)
         // App Check MUST run before any Firebase AI / Firestore call
-        configureAppCheck(this, intent)
+        if (initialFirebaseStatus is FirebaseInitStatus.Ready) {
+            runCatching { configureAppCheck(this, intent) }
+        }
         enableEdgeToEdge()
-        NotificationHelper.ensureChannels(this)
-        NotificationHelper.extractNavTarget(intent)?.let {
+        runCatching { NotificationHelper.ensureChannels(this) }
+        runCatching { NotificationHelper.extractNavTarget(intent) }.getOrNull()?.let {
             pendingNavTarget = it
         }
 
@@ -278,19 +292,10 @@ class MainActivity : ComponentActivity() {
 
             val themeMode by preferencesStore.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.AMOLED)
             val isOnline by connectivityObserver.observeIsOnline().collectAsStateWithLifecycle(initialValue = true)
-
-            val auth = remember { Firebase.auth }
-            var currentFirebaseUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
-
-            DisposableEffect(auth) {
-                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-                    currentFirebaseUser = firebaseAuth.currentUser
-                }
-                auth.addAuthStateListener(listener)
-                onDispose { auth.removeAuthStateListener(listener) }
+            var firebaseInitStatus by remember { mutableStateOf(initialFirebaseStatus) }
+            var previousCrashReport by remember {
+                mutableStateOf(StartupCrashGuard.getLastCrashReport(context.applicationContext))
             }
-
-            val authViewModel: AuthViewModel = viewModel()
 
             var showLaunchSplash by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) {
@@ -300,28 +305,39 @@ class MainActivity : ComponentActivity() {
 
             VYBTheme(themeMode = themeMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    val fbUser = currentFirebaseUser
-                    if (fbUser == null) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            OfflineIndicator(isOnline = isOnline)
-                            AuthScreen(
-                                authViewModel = authViewModel,
-                                themeMode = themeMode,
-                                onSelectTheme = { mode ->
-                                    scope.launch { preferencesStore.setThemeMode(mode) }
+                    when (val status = firebaseInitStatus) {
+                        is FirebaseInitStatus.Failed -> {
+                            VybStartupRecoveryScreen(
+                                reason = status.reason,
+                                onRetry = {
+                                    val retried = StartupCrashGuard.ensureFirebaseInitialized(context.applicationContext)
+                                    if (retried is FirebaseInitStatus.Ready) {
+                                        runCatching { configureAppCheck(this@MainActivity, intent) }
+                                    }
+                                    firebaseInitStatus = retried
+                                },
+                                onCopyDiagnostics = {
+                                    val reportText = buildString {
+                                        appendLine("VYB Error de Inicialización")
+                                        appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                                        appendLine("Detalle: ${status.reason}")
+                                    }
+                                    copyDiagnosticText(context, reportText)
                                 }
                             )
                         }
-                    } else {
-                        key(fbUser.uid) {
-                            AuthenticatedVybShell(
-                                fbUser = fbUser,
+                        FirebaseInitStatus.Ready -> {
+                            VybReadyAppContent(
                                 widthSizeClass = windowSizeClass.widthSizeClass,
                                 isOnline = isOnline,
+                                themeMode = themeMode,
+                                isSplashFinished = !showLaunchSplash,
                                 permissionCheckNonce = permissionCheckNonce,
                                 onRefreshPermissions = { permissionCheckNonce++ },
+                                onSelectTheme = { mode ->
+                                    scope.launch { preferencesStore.setThemeMode(mode) }
+                                },
                                 preferencesStore = preferencesStore,
-                                authViewModel = authViewModel,
                                 pendingNavTarget = pendingNavTarget,
                                 onConsumeNavTarget = { pendingNavTarget = null }
                             )
@@ -329,10 +345,215 @@ class MainActivity : ComponentActivity() {
                     }
 
                     VybLaunchSplashOverlay(visible = showLaunchSplash)
+
+                    if (!showLaunchSplash && previousCrashReport != null) {
+                        val crashReport = previousCrashReport!!
+                        VybPreviousCrashDialog(
+                            report = crashReport,
+                            onCopy = {
+                                copyDiagnosticText(context, crashReport.formatForCopy())
+                            },
+                            onDismiss = {
+                                StartupCrashGuard.clearLastCrashReport(context.applicationContext)
+                                previousCrashReport = null
+                            }
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun copyDiagnosticText(context: Context, text: String) {
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("VYB Diagnóstico", text))
+        Toast.makeText(context, "Diagnóstico copiado al portapapeles.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun VybReadyAppContent(
+    widthSizeClass: WindowWidthSizeClass,
+    isOnline: Boolean,
+    themeMode: ThemeMode,
+    isSplashFinished: Boolean,
+    permissionCheckNonce: Int,
+    onRefreshPermissions: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    preferencesStore: PreferencesStore,
+    pendingNavTarget: NotificationNavTarget?,
+    onConsumeNavTarget: () -> Unit
+) {
+    val auth = remember { Firebase.auth }
+    var currentFirebaseUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentFirebaseUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    val authViewModel: AuthViewModel = viewModel()
+
+    val fbUser = currentFirebaseUser
+    if (fbUser == null) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            OfflineIndicator(isOnline = isOnline)
+            AuthScreen(
+                authViewModel = authViewModel,
+                themeMode = themeMode,
+                onSelectTheme = onSelectTheme,
+                isSplashFinished = isSplashFinished
+            )
+        }
+    } else {
+        key(fbUser.uid) {
+            AuthenticatedVybShell(
+                fbUser = fbUser,
+                widthSizeClass = widthSizeClass,
+                isOnline = isOnline,
+                permissionCheckNonce = permissionCheckNonce,
+                onRefreshPermissions = onRefreshPermissions,
+                preferencesStore = preferencesStore,
+                authViewModel = authViewModel,
+                pendingNavTarget = pendingNavTarget,
+                onConsumeNavTarget = onConsumeNavTarget
+            )
+        }
+    }
+}
+
+@Composable
+private fun VybStartupRecoveryScreen(
+    reason: String,
+    onRetry: () -> Unit,
+    onCopyDiagnostics: () -> Unit
+) {
+    val vybColors = LocalVybColors.current
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("startup_recovery_screen")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                modifier = Modifier.widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    VybLogoBadge(size = 72.dp)
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "No se pudo iniciar VYB",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = vybColors.secondaryText
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("startup_recovery_retry_button")
+                    ) {
+                        Text("Reintentar inicio")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onCopyDiagnostics,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("startup_recovery_copy_button")
+                    ) {
+                        Text("Copiar diagnóstico")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VybPreviousCrashDialog(
+    report: CrashDiagnosticReport,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val vybColors = LocalVybColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = "Se recuperó un cierre inesperado",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "VYB detectó que la sesión anterior se cerró inesperadamente. Puedes copiar el diagnóstico técnico para solucionarlo rápidamente.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = vybColors.secondaryText
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, vybColors.hairlineBorder)
+                ) {
+                    Text(
+                        text = "${report.exceptionType.substringAfterLast('.')}: ${report.message.ifBlank { "Sin detalle adicional" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onCopy()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("crash_dialog_copy_button")
+            ) {
+                Text("Copiar diagnóstico")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("crash_dialog_dismiss_button")
+            ) {
+                Text("Entendido")
+            }
+        }
+    )
 }
 
 @Composable

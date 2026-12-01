@@ -101,6 +101,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AuthCredentialHelper
 import com.example.core.findActivityOrNull
@@ -241,10 +243,12 @@ fun RegistrationStepHeader(
 fun AuthScreen(
     authViewModel: AuthViewModel,
     themeMode: ThemeMode,
-    onSelectTheme: (ThemeMode) -> Unit
+    onSelectTheme: (ThemeMode) -> Unit,
+    isSplashFinished: Boolean = true
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivityOrNull() }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val vybColors = LocalVybColors.current
     val scrollState = rememberScrollState()
@@ -261,10 +265,15 @@ fun AuthScreen(
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
     var resetIdentifier by remember { mutableStateOf("") }
 
-    LaunchedEffect(activity) {
-        if (activity != null) {
-            delay(350L)
-            authViewModel.requestSavedPasswordSignIn(activity, silentAutoAttempt = true)
+    LaunchedEffect(activity, isSplashFinished) {
+        if (activity != null && isSplashFinished && !activity.isFinishing && !activity.isDestroyed) {
+            delay(450L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                !activity.isFinishing &&
+                !activity.isDestroyed
+            ) {
+                authViewModel.requestSavedPasswordSignIn(activity, silentAutoAttempt = true)
+            }
         }
     }
 

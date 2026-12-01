@@ -25,7 +25,10 @@ class VybBackgroundNotificationWorker(
         if (!NotificationHelper.hasNotificationPermission(applicationContext)) {
             return Result.success()
         }
-        val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
+        if (StartupCrashGuard.ensureFirebaseInitialized(applicationContext) !is FirebaseInitStatus.Ready) {
+            return Result.success()
+        }
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return Result.success()
         val prefs = PreferencesStore(applicationContext)
 
         return try {

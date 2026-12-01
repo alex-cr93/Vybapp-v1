@@ -102,7 +102,9 @@ data class VybPermissionsSnapshot(
 object VybPermissionsHelper {
 
     fun isPermissionGranted(context: Context, permission: String): Boolean {
-        return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        return runCatching {
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
     }
 
     fun runtimePermissionsForGroup(group: VybPermissionGroup): List<String> = when (group) {
@@ -146,13 +148,15 @@ object VybPermissionsHelper {
 
     fun canResolveBatteryOptimizationSettings(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
-        val pm = context.packageManager
-        val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        val detailsIntent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.fromParts("package", context.packageName, null)
-        )
-        return batteryIntent.resolveActivity(pm) != null || detailsIntent.resolveActivity(pm) != null
+        return runCatching {
+            val pm = context.packageManager
+            val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            val detailsIntent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            )
+            batteryIntent.resolveActivity(pm) != null || detailsIntent.resolveActivity(pm) != null
+        }.getOrDefault(false)
     }
 
     fun snapshot(
@@ -176,13 +180,15 @@ object VybPermissionsHelper {
             addAll(runtimePermissionsForGroup(VybPermissionGroup.LOCATION))
         }
 
-        val permanentlyDenied = if (activity == null) {
+        val permanentlyDenied = if (activity == null || activity.isFinishing || activity.isDestroyed) {
             emptySet()
         } else {
             allRuntime.filterTo(mutableSetOf()) { perm ->
                 !isPermissionGranted(context, perm) &&
                     perm in requestedHistory &&
-                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+                    runCatching {
+                        !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+                    }.getOrDefault(false)
             }
         }
 

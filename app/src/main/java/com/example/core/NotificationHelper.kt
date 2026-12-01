@@ -61,8 +61,10 @@ object NotificationHelper {
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        return pm.isIgnoringBatteryOptimizations(context.packageName)
+        return runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.getOrDefault(true)
     }
 
     fun openBatteryOptimizationSettings(context: Context) {
@@ -83,11 +85,15 @@ object NotificationHelper {
     }
 
     fun ensureChannels(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            val defaultSound = runCatching {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            }.getOrNull()
             val msgAudioAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             nm.createNotificationChannels(
@@ -102,7 +108,7 @@ object NotificationHelper {
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
                         setShowBadge(true)
-                        setSound(defaultSound, msgAudioAttrs)
+                        if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
                         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     },
                     NotificationChannel(
@@ -115,7 +121,7 @@ object NotificationHelper {
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 260L, 80L, 260L, 80L, 320L)
                         setShowBadge(true)
-                        setSound(defaultSound, msgAudioAttrs)
+                        if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
                         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     },
                     NotificationChannel(
@@ -140,7 +146,7 @@ object NotificationHelper {
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 220L, 100L, 220L)
                         setShowBadge(true)
-                        setSound(defaultSound, msgAudioAttrs)
+                        if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
                         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     },
                     NotificationChannel(
@@ -153,7 +159,7 @@ object NotificationHelper {
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
                         setShowBadge(true)
-                        setSound(defaultSound, msgAudioAttrs)
+                        if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
                         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     }
                 )
