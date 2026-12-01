@@ -190,6 +190,15 @@ class FeedViewModel(
     val bookmarkedPostIds: StateFlow<Set<String>> = preferencesStore.bookmarkedPostIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
+    val recentComposerMediaUris: StateFlow<List<String>> = preferencesStore.recentComposerMediaUris
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun rememberComposerMediaUri(uri: Uri) {
+        viewModelScope.launch {
+            preferencesStore.rememberComposerMediaUri(uri.toString())
+        }
+    }
+
     private val extraSavedPosts = MutableStateFlow<Map<String, Post>>(emptyMap())
 
     val myPostsState: StateFlow<UiState<List<Post>>> = feedRepository.observePostsByAuthor(currentUserId)
@@ -362,6 +371,7 @@ class FeedViewModel(
         text: String,
         tagsRaw: String,
         mediaUri: Uri?,
+        locationLabel: String? = null,
         reportToSnackbar: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
@@ -372,6 +382,9 @@ class FeedViewModel(
                 val msg = "Escribe algo o adjunta una foto o video para publicar."
                 if (reportToSnackbar) _actionError.value = msg else _publishError.value = msg
                 return@launch
+            }
+            if (mediaUri != null) {
+                preferencesStore.rememberComposerMediaUri(mediaUri.toString())
             }
             _uploadProgress.value = 0.04f
             val mediaPayload = if (mediaUri != null) {
@@ -397,6 +410,7 @@ class FeedViewModel(
                 text = cleanText.ifBlank { "Compartiendo un momento" },
                 explicitTags = tags,
                 media = mediaPayload,
+                locationLabel = locationLabel,
                 onProgress = { uploadFraction ->
                     _uploadProgress.value = (0.52f + uploadFraction * 0.46f).coerceIn(0.52f, 0.99f)
                 }
@@ -424,6 +438,7 @@ class FeedViewModel(
     ) {
         viewModelScope.launch {
             _publishError.value = null
+            preferencesStore.rememberComposerMediaUri(mediaUri.toString())
             _uploadProgress.value = 0.04f
             _uploadStageLabel.value = "Procesando historia..."
             val prep = MediaUtils.prepareMediaPayload(context, mediaUri) { prepProgress ->

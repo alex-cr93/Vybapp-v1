@@ -48,13 +48,13 @@ public final class ReactionFloatingBarController {
         void onReactionSelected(@NonNull VybReaction reaction);
     }
 
-    private static final int DARK_BAR_BG = Color.argb(236, 17, 28, 54);
-    private static final int DARK_BAR_BORDER = Color.argb(128, 96, 165, 250);
-    private static final int DARK_LABEL_BG = Color.argb(248, 22, 36, 70);
-    private static final int DARK_LABEL_BORDER = Color.argb(170, 56, 189, 248);
-    private static final int DARK_LABEL_TEXT = Color.parseColor("#F8FAFC");
-    private static final int DARK_ACTIVE_SLOT_GLOW = Color.argb(46, 56, 189, 248);
-    private static final int DARK_ACTIVE_SLOT_BORDER = Color.parseColor("#38BDF8");
+    private static final int DARK_BAR_BG = Color.argb(232, 17, 19, 24);
+    private static final int DARK_BAR_BORDER = Color.argb(190, 31, 36, 48);
+    private static final int DARK_LABEL_BG = Color.argb(244, 17, 19, 24);
+    private static final int DARK_LABEL_BORDER = Color.argb(185, 37, 99, 235);
+    private static final int DARK_LABEL_TEXT = Color.parseColor("#FFFFFF");
+    private static final int DARK_ACTIVE_SLOT_GLOW = Color.argb(56, 37, 99, 235);
+    private static final int DARK_ACTIVE_SLOT_BORDER = Color.parseColor("#2563EB");
 
     private static final int LIGHT_BAR_BG = Color.argb(246, 255, 255, 255);
     private static final int LIGHT_BAR_BORDER = Color.argb(54, 15, 23, 42);

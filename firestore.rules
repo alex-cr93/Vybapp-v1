@@ -326,6 +326,7 @@ service cloud.firestore {
              data.authorVerified is bool &&
              data.text is string && data.text.size() <= 2000 &&
              isBoundedStringList(data.hashtags, 15) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 100)) &&
              data.mediaType in ['none', 'image', 'video'] &&
              (!('mediaId' in data) || (data.mediaId is string && data.mediaId.size() <= 128)) &&
              (!('mediaPreviewData' in data) || (data.mediaPreviewData is string && data.mediaPreviewData.size() <= 300000)) &&
@@ -344,14 +345,14 @@ service cloud.firestore {
                        isValidId(postId) &&
                        incoming().authorId == request.auth.uid &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUsername', 'authorVerified', 'text', 'hashtags', 'mediaType', 'likedBy', 'commentsCount', 'shareCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'authorVerified', 'text', 'hashtags', 'mediaType', 'mediaId', 'mediaPreviewData', 'mediaAspectRatio', 'likedBy', 'commentsCount', 'shareCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'authorVerified', 'text', 'hashtags', 'locationLabel', 'mediaType', 'mediaId', 'mediaPreviewData', 'mediaAspectRatio', 'likedBy', 'commentsCount', 'shareCount', 'createdAt', 'updatedAt']) &&
                        isValidPost(incoming());
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
                        incoming().authorId == existing().authorId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidPost(incoming()) && (
-                         (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'hashtags', 'updatedAt'])) ||
+                         (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'hashtags', 'locationLabel', 'updatedAt'])) ||
                          (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['likedBy', 'updatedAt'])) ||
                          (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['shareCount', 'updatedAt']) && incoming().shareCount == existing().shareCount + 1) ||
                          (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) && (

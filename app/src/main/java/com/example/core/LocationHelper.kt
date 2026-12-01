@@ -99,11 +99,21 @@ class LocationHelper(private val context: Context) {
             val geocoder = Geocoder(context, Locale("es", "CR"))
             val results = geocoder.getFromLocation(lat, lon, 1)
             val addr = results?.firstOrNull()
-            val parts = listOfNotNull(
-                addr?.locality ?: addr?.subAdminArea,
-                addr?.adminArea,
-                addr?.countryName
-            ).distinct()
+            val city = addr?.locality?.trim()?.takeIf { it.isNotBlank() }
+                ?: addr?.subAdminArea?.trim()?.takeIf { it.isNotBlank() }
+            val province = addr?.adminArea
+                ?.removePrefix("Provincia de ")
+                ?.removePrefix("Province of ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            val country = addr?.countryName?.trim()?.takeIf { it.isNotBlank() }
+            val parts = buildList {
+                if (city != null) add(city)
+                if (province != null && !province.equals(city, ignoreCase = true)) add(province)
+                if (country != null && !country.equals(province, ignoreCase = true) && !country.equals(city, ignoreCase = true)) {
+                    add(country)
+                }
+            }
             if (parts.isNotEmpty()) parts.joinToString(", ")
             else String.format(Locale.US, "%.3f, %.3f", lat, lon)
         } catch (_: Exception) {

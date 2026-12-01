@@ -22,6 +22,18 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Specific queries for Costa Rican banking apps launched from interactive SINPE cards -->
+    <queries>
+        <package android:name="net.bac.sbe.android" />
+        <package android:name="cr.fi.bncr.bnmovil" />
+        <package android:name="com.bcr.bcrmovil" />
+        <package android:name="cr.fi.bpdc.bpmovil" />
+        <package android:name="com.holawink.app" />
+        <package android:name="com.promerica.cr.movil" />
+        <package android:name="com.davivienda.daviviendacr" />
+        <package android:name="com.scotiabank.mobile.cr" />
+    </queries>
+
     <application
         android:name=".VybApplication"
         android:allowBackup="true"
@@ -52,7 +64,7 @@
             android:resource="@drawable/ic_vyb_notification" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="vyb_chat_channel" />
+            android:value="vyb_messages_channel" />
 
         <service
             android:name=".core.VybMessagingService"

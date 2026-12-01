@@ -70,7 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.BuildConfig
+import com.example.R
 import com.example.core.LiveLocationCluster
 import com.example.core.LiveLocationClusterer
 import com.example.core.LocationHelper
@@ -89,6 +89,8 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
@@ -205,6 +207,14 @@ fun LiveLocationChatMapSheet(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
+    val darkMapStyle = remember(context, vybColors.isDark) {
+        if (vybColors.isDark) {
+            runCatching { MapStyleOptions.loadRawResourceStyle(context, R.raw.vyb_map_style_dark) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
     LaunchedEffect(hasValidMapsKey) {
         if (hasValidMapsKey) {
             runCatching {
@@ -218,11 +228,26 @@ fun LiveLocationChatMapSheet(
     val showDistance = privateUser?.liveLocationShowDistance ?: true
 
     var selectedDurationMin by remember(defaultDuration) { mutableIntStateOf(defaultDuration) }
-    var focusedShare by remember { mutableStateOf<LiveLocationShare?>(null) }
+    var focusedShareUid by remember { mutableStateOf<String?>(null) }
     var showPrivacyConfirmDialog by remember { mutableStateOf(false) }
+    var isMapLoaded by remember { mutableStateOf(false) }
+    var localUserLatLng by remember { mutableStateOf<LatLng?>(null) }
+    var didAutoCenterLocalGps by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasLocationPermission) {
+        if (hasLocationPermission) {
+            val info = runCatching { LocationHelper(context).fetchPrivateLocation().getOrNull() }.getOrNull()
+            if (info != null) {
+                localUserLatLng = LatLng(info.latitude, info.longitude)
+            }
+        }
+    }
 
     val amISharing = activeShares.any { it.userId == currentUid }
     val myShare = activeShares.firstOrNull { it.userId == currentUid }
+    val focusedShare = remember(activeShares, focusedShareUid) {
+        focusedShareUid?.let { uid -> activeShares.firstOrNull { it.userId == uid } }
+    }
     val groupAtCapacity = !amISharing &&
         chat.chatType == "group" &&
         activeShares.size >= VybConstants.MAX_GROUP_LIVE_LOCATION_SHARERS
@@ -233,30 +258,76 @@ fun LiveLocationChatMapSheet(
         others.isNotEmpty() && others.all { it in contactUids }
     }
 
-    val initialCenter = remember(activeShares) {
+    val initialCenter = remember {
         val first = activeShares.firstOrNull()
-        if (first != null) LatLng(first.latitude, first.longitude)
-        else LatLng(9.9281, -84.0907) // San José, Costa Rica default
+        when {
+            first != null -> LatLng(first.latitude, first.longitude)
+            localUserLatLng != null -> localUserLatLng!!
+            else -> LatLng(9.9281, -84.0907) // San José, Costa Rica default
+        }
     }
     val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(initialCenter, if (activeShares.size <= 1) 14.5f else 13f)
+        position = CameraPosition.fromLatLngZoom(initialCenter, if (activeShares.size <= 1) 15f else 13.5f)
     }
 
-    LaunchedEffect(activeShares.size, hasValidMapsKey) {
-        if (!hasValidMapsKey) return@LaunchedEffect
+    val sharesCoordSignature = remember(activeShares) {
+        activeShares.joinToString("|") {
+            "${it.userId}:${String.format(Locale.US, "%.5f,%.5f", it.latitude, it.longitude)}"
+        }
+    }
+
+    suspend fun centerCameraOnActiveTarget() {
         runCatching {
-            if (activeShares.size == 1) {
-                val only = activeShares.first()
-                cameraPositionState.animate(
-                    CameraUpdateFactory.newLatLngZoom(LatLng(only.latitude, only.longitude), 15f)
-                )
-            } else if (activeShares.isNotEmpty() && focusedShare == null) {
-                val avgLat = activeShares.sumOf { it.latitude } / activeShares.size
-                val avgLng = activeShares.sumOf { it.longitude } / activeShares.size
-                cameraPositionState.animate(
-                    CameraUpdateFactory.newLatLngZoom(LatLng(avgLat, avgLng), 13.5f)
-                )
+            val targetFocused = focusedShare
+            when {
+                targetFocused != null -> {
+                    cameraPositionState.animate(
+                        CameraUpdateFactory.newLatLngZoom(
+                            LatLng(targetFocused.latitude, targetFocused.longitude),
+                            16f
+                        )
+                    )
+                }
+                activeShares.size == 1 -> {
+                    val only = activeShares.first()
+                    cameraPositionState.animate(
+                        CameraUpdateFactory.newLatLngZoom(LatLng(only.latitude, only.longitude), 15.5f)
+                    )
+                }
+                activeShares.size > 1 -> {
+                    val boundsBuilder = LatLngBounds.Builder()
+                    activeShares.forEach { boundsBuilder.include(LatLng(it.latitude, it.longitude)) }
+                    val bounds = boundsBuilder.build()
+                    val spanLat = kotlin.math.abs(bounds.northeast.latitude - bounds.southwest.latitude)
+                    val spanLng = kotlin.math.abs(bounds.northeast.longitude - bounds.southwest.longitude)
+                    if (spanLat > 0.0005 || spanLng > 0.0005) {
+                        cameraPositionState.animate(
+                            CameraUpdateFactory.newLatLngBounds(bounds, 120)
+                        )
+                    } else {
+                        val avgLat = activeShares.sumOf { it.latitude } / activeShares.size
+                        val avgLng = activeShares.sumOf { it.longitude } / activeShares.size
+                        cameraPositionState.animate(
+                            CameraUpdateFactory.newLatLngZoom(LatLng(avgLat, avgLng), 15f)
+                        )
+                    }
+                }
+                localUserLatLng != null -> {
+                    cameraPositionState.animate(
+                        CameraUpdateFactory.newLatLngZoom(localUserLatLng!!, 15f)
+                    )
+                }
             }
+        }
+    }
+
+    LaunchedEffect(isMapLoaded, sharesCoordSignature, focusedShareUid, localUserLatLng, hasValidMapsKey) {
+        if (!hasValidMapsKey || !isMapLoaded) return@LaunchedEffect
+        if (activeShares.isNotEmpty() || focusedShare != null) {
+            centerCameraOnActiveTarget()
+        } else if (localUserLatLng != null && !didAutoCenterLocalGps) {
+            didAutoCenterLocalGps = true
+            centerCameraOnActiveTarget()
         }
     }
 
@@ -369,19 +440,25 @@ fun LiveLocationChatMapSheet(
                         GoogleMap(
                             modifier = Modifier.fillMaxSize(),
                             cameraPositionState = cameraPositionState,
-                            properties = MapProperties(isMyLocationEnabled = hasLocationPermission),
+                            properties = MapProperties(
+                                isMyLocationEnabled = hasLocationPermission,
+                                mapStyleOptions = darkMapStyle
+                            ),
                             uiSettings = MapUiSettings(
                                 zoomControlsEnabled = true,
                                 myLocationButtonEnabled = hasLocationPermission,
                                 compassEnabled = true
-                            )
+                            ),
+                            onMapLoaded = { isMapLoaded = true }
                         ) {
                             clusters.forEach { cluster ->
                                 val pos = LatLng(cluster.latitude, cluster.longitude)
                                 if (cluster.isCluster) {
+                                    val clusterMarkerState = remember(cluster.id) { MarkerState(position = pos) }
+                                    LaunchedEffect(pos) { clusterMarkerState.position = pos }
                                     MarkerComposable(
-                                        keys = arrayOf<Any>(cluster.id, cluster.members.size),
-                                        state = MarkerState(position = pos),
+                                        keys = arrayOf<Any>(cluster.id, cluster.members.size, cluster.latitude, cluster.longitude),
+                                        state = clusterMarkerState,
                                         onClick = {
                                             val nextZoom = (cameraPositionState.position.zoom + 2.2f).coerceAtMost(19f)
                                             scope.launch {
@@ -398,11 +475,13 @@ fun LiveLocationChatMapSheet(
                                     }
                                 } else {
                                     val member = cluster.primaryMember
+                                    val memberMarkerState = remember(member.userId) { MarkerState(position = pos) }
+                                    LaunchedEffect(pos) { memberMarkerState.position = pos }
                                     MarkerComposable(
                                         keys = arrayOf<Any>(member.userId, member.latitude, member.longitude, member.avatarUrl ?: ""),
-                                        state = MarkerState(position = pos),
+                                        state = memberMarkerState,
                                         onClick = {
-                                            focusedShare = member
+                                            focusedShareUid = member.userId
                                             scope.launch {
                                                 runCatching {
                                                     cameraPositionState.animate(
@@ -419,6 +498,42 @@ fun LiveLocationChatMapSheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        // Floating recenter pill
+                        Surface(
+                            onClick = {
+                                focusedShareUid = null
+                                scope.launch { centerCameraOnActiveTarget() }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                                .heightIn(min = 40.dp)
+                                .testTag("live_location_recenter_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GpsFixed,
+                                    contentDescription = "Centrar mapa",
+                                    tint = vybColors.sinpeEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (activeShares.isNotEmpty()) "Centrar en vivo" else "Mi ubicación",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
                         }
                     } else {
@@ -535,17 +650,19 @@ fun LiveLocationChatMapSheet(
                                         )
                                     )
                                 } else null
-                                val isFocused = focusedShare?.userId == share.userId
+                                val isFocused = focusedShareUid == share.userId
                                 Surface(
                                     onClick = {
-                                        focusedShare = share
+                                        focusedShareUid = share.userId
                                         scope.launch {
-                                            cameraPositionState.animate(
-                                                CameraUpdateFactory.newLatLngZoom(
-                                                    LatLng(share.latitude, share.longitude),
-                                                    16f
+                                            runCatching {
+                                                cameraPositionState.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(
+                                                        LatLng(share.latitude, share.longitude),
+                                                        16f
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
                                     },
                                     shape = RoundedCornerShape(999.dp),

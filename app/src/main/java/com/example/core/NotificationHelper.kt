@@ -37,7 +37,7 @@ object ActiveChatTracker {
 }
 
 object NotificationHelper {
-    const val CHANNEL_CHAT = "vyb_chat_channel"
+    const val CHANNEL_CHAT = "vyb_messages_channel"
     const val CHANNEL_BUZZ = "vyb_buzz_channel"
     const val CHANNEL_CALL = "vyb_call_channel"
     const val CHANNEL_SINPE = "vyb_sinpe_channel"

@@ -12,7 +12,7 @@ enum class RegistrationStep(
         stepNumber = 1,
         totalSteps = 4,
         title = "Acceso a VYB",
-        subtitle = "Inicia sesión o regístrate con Google o SMS (+506)."
+        subtitle = "Regístrate con correo y clave, Google o SMS (+506)."
     ),
     IDENTITY(
         stepNumber = 2,
@@ -30,7 +30,7 @@ enum class RegistrationStep(
         stepNumber = 4,
         totalSteps = 4,
         title = "Tu contraseña de acceso",
-        subtitle = "Define una contraseña para entrar en otros dispositivos sin SMS."
+        subtitle = "Define o confirma tu clave para entrar en otros dispositivos sin SMS."
     )
 }
 
@@ -57,6 +57,7 @@ data class RegistrationUiModel(
     val avatarUrl: String? = null,
     val password: String = "",
     val confirmPassword: String = "",
+    val hasExistingPasswordProvider: Boolean = false,
     val isSaving: Boolean = false,
     val errorMessage: String? = null
 ) {
@@ -77,5 +78,12 @@ data class RegistrationUiModel(
             (phoneDigits.isBlank() || normalizedPhone != null)
 
     val isPasswordStepValid: Boolean
-        get() = password.length >= 8 && password == confirmPassword
+        get() {
+            val cleanPass = password.trim()
+            val cleanConfirm = confirmPassword.trim()
+            if (hasExistingPasswordProvider && cleanPass.isEmpty() && cleanConfirm.isEmpty()) {
+                return true
+            }
+            return cleanPass.length >= 8 && cleanPass == cleanConfirm
+        }
 }

@@ -307,6 +307,7 @@ class FeedRepository(
         text: String,
         explicitTags: List<String>,
         media: EncodedMediaPayload?,
+        locationLabel: String? = null,
         onProgress: (Float) -> Unit = {}
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
@@ -340,6 +341,7 @@ class FeedRepository(
                 "authorVerified" to author.verified,
                 "text" to text.trim().take(2000),
                 "hashtags" to mergedTags,
+                "locationLabel" to locationLabel?.trim()?.take(100)?.takeIf { it.isNotBlank() },
                 "mediaType" to when {
                     media == null -> "none"
                     media.isVideo -> "video"

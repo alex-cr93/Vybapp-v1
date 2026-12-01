@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.core.AuthCredentialHelper
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.data.model.DirectoryEntry
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -51,6 +53,7 @@ class UserRepository(
         emitAll(
             db.collection("users_public").document(uid)
                 .snapshots()
+                .filter { snap -> snap.exists() || !snap.metadata.isFromCache }
                 .map { snap -> snap.toObject(PublicUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -96,8 +99,9 @@ class UserRepository(
             db.collection("users").document(uid).collection("contacts")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(SavedContact::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.displayName.lowercase() }
+                    deduplicateContacts(
+                        snap.toObjects(SavedContact::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    )
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -631,15 +635,25 @@ class UserRepository(
         }
     }
 
+    fun hasEmailPasswordProvider(): Boolean {
+        val user = auth.currentUser ?: return false
+        return user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
+    }
+
     suspend fun linkPasswordCredential(
         password: String,
         contactEmail: String? = null,
-        existingAuthEmail: String? = null
+        existingAuthEmail: String? = null,
+        currentPassword: String? = null
     ): Result<String> {
         return try {
             val user = auth.currentUser
                 ?: return Result.failure(IllegalStateException("Debes iniciar sesión primero para definir tu contraseña."))
-            require(password.length >= 8) { "La contraseña debe tener al menos 8 caracteres." }
+            val cleanPassword = AuthCredentialHelper.sanitizePassword(password)
+            val passwordError = AuthCredentialHelper.validatePassword(cleanPassword)
+            if (passwordError != null) {
+                return Result.failure(IllegalArgumentException(passwordError))
+            }
 
             val resolvedAuthEmail = (
                 existingAuthEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
@@ -649,37 +663,71 @@ class UserRepository(
                 ).take(160)
 
             val hasEmailProvider = user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
+            val cleanCurrentPassword = currentPassword?.let { AuthCredentialHelper.sanitizePassword(it) }
+                ?.takeIf { it.isNotEmpty() }
+
             if (hasEmailProvider) {
-                user.updatePassword(password).await()
+                val reauthEmail = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ?: resolvedAuthEmail
+                if (cleanCurrentPassword != null) {
+                    val reauthCredential = EmailAuthProvider.getCredential(reauthEmail, cleanCurrentPassword)
+                    user.reauthenticate(reauthCredential).await()
+                }
+                user.updatePassword(cleanPassword).await()
             } else {
-                val credential = EmailAuthProvider.getCredential(resolvedAuthEmail, password)
+                val credential = EmailAuthProvider.getCredential(resolvedAuthEmail, cleanPassword)
                 user.linkWithCredential(credential).await()
             }
             Result.success(resolvedAuthEmail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseAuthException) {
-            val friendly = when (e.errorCode) {
-                "ERROR_OPERATION_NOT_ALLOWED" ->
-                    "Por ahora no pudimos guardar tu contraseña. Intenta de nuevo en unos momentos."
-                "ERROR_REQUIRES_RECENT_LOGIN" ->
-                    "Por seguridad, cierra sesión e inicia nuevamente con Google o SMS para actualizar tu contraseña."
-                "ERROR_WEAK_PASSWORD" ->
-                    "Elige una contraseña más segura de al menos 8 caracteres."
-                "ERROR_PROVIDER_ALREADY_LINKED" -> {
-                    return try {
-                        auth.currentUser?.updatePassword(password)?.await()
-                        val fallbackEmail = existingAuthEmail ?: auth.currentUser?.email ?: "u_${auth.currentUser?.uid?.lowercase()?.take(24)}@vyb.cr"
-                        Result.success(fallbackEmail)
-                    } catch (inner: Exception) {
-                        Result.failure(IllegalStateException(inner.localizedMessage ?: "No se pudo actualizar la contraseña."))
+            if (e.errorCode == "ERROR_PROVIDER_ALREADY_LINKED") {
+                val cleanPassword = AuthCredentialHelper.sanitizePassword(password)
+                val cleanCurrentPassword = currentPassword?.let { AuthCredentialHelper.sanitizePassword(it) }
+                    ?.takeIf { it.isNotEmpty() }
+                return try {
+                    val currentUser = auth.currentUser
+                        ?: return Result.failure(IllegalStateException("Debes iniciar sesión primero."))
+                    val fallbackEmail = (
+                        existingAuthEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                            ?: currentUser.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                            ?: contactEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                            ?: "u_${currentUser.uid.lowercase().take(24)}@vyb.cr"
+                        ).take(160)
+                    if (cleanCurrentPassword != null) {
+                        val reauthCred = EmailAuthProvider.getCredential(fallbackEmail, cleanCurrentPassword)
+                        currentUser.reauthenticate(reauthCred).await()
                     }
+                    currentUser.updatePassword(cleanPassword).await()
+                    Result.success(fallbackEmail)
+                } catch (inner: CancellationException) {
+                    throw inner
+                } catch (inner: Exception) {
+                    Result.failure(
+                        IllegalStateException(
+                            AuthCredentialHelper.mapFirebaseAuthError(
+                                inner,
+                                "No se pudo actualizar la contraseña."
+                            )
+                        )
+                    )
                 }
-                else -> e.localizedMessage ?: "No se pudo configurar la contraseña."
             }
+            val friendly = AuthCredentialHelper.mapFirebaseAuthError(
+                e,
+                "No se pudo configurar la contraseña."
+            )
             Result.failure(IllegalStateException(friendly))
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(e.localizedMessage ?: "No se pudo configurar la contraseña."))
+            Result.failure(
+                IllegalStateException(
+                    AuthCredentialHelper.mapFirebaseAuthError(
+                        e,
+                        "No se pudo configurar la contraseña."
+                    )
+                )
+            )
         }
     }
 
@@ -688,12 +736,27 @@ class UserRepository(
         username: String,
         phone: String?,
         contactEmail: String?,
-        existingAuthEmail: String?
+        existingAuthEmail: String?,
+        currentPassword: String? = null
     ): Result<String> {
+        val cleanNewPassword = AuthCredentialHelper.sanitizePassword(newPassword)
+        val validationError = AuthCredentialHelper.validatePassword(cleanNewPassword, "La nueva contraseña")
+        if (validationError != null) {
+            return Result.failure(IllegalArgumentException(validationError))
+        }
+        val cleanCurrentPassword = currentPassword?.let { AuthCredentialHelper.sanitizePassword(it) }
+            ?.takeIf { it.isNotEmpty() }
+        if (hasEmailPasswordProvider() && cleanCurrentPassword == null) {
+            return Result.failure(
+                IllegalArgumentException("Ingresa tu contraseña actual para confirmar el cambio por seguridad.")
+            )
+        }
+
         val linkResult = linkPasswordCredential(
-            password = newPassword,
+            password = cleanNewPassword,
             contactEmail = contactEmail,
-            existingAuthEmail = existingAuthEmail
+            existingAuthEmail = existingAuthEmail,
+            currentPassword = cleanCurrentPassword
         )
         val authEmail = linkResult.getOrElse { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
@@ -1115,8 +1178,21 @@ class UserRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
-            db.collection("users").document(uid).collection("contacts").document(entry.uid)
-                .set(payload).await()
+            val contactsCol = db.collection("users").document(uid).collection("contacts")
+            contactsCol.document(entry.uid).set(payload).await()
+            val normalizedNewPhone = normalizeCrPhone(resolvedPhone)
+            if (normalizedNewPhone != null) {
+                runCatching {
+                    val existingDocs = contactsCol.get().await().documents
+                    existingDocs.forEach { doc ->
+                        val docContactUid = doc.getString("contactUid").orEmpty()
+                        val docPhone = normalizeCrPhone(doc.getString("sinpePhone"))
+                        if (doc.id != entry.uid && (docContactUid == entry.uid || docPhone == normalizedNewPhone)) {
+                            doc.reference.delete().await()
+                        }
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1173,6 +1249,62 @@ class UserRepository(
         fun sha256Hex(raw: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * Deduplicates saved contacts by unique [SavedContact.contactUid] and normalized
+         * Costa Rican +506 phone number, retaining the richest / most recent record.
+         */
+        fun deduplicateContacts(contacts: List<SavedContact>): List<SavedContact> {
+            if (contacts.size <= 1) return contacts.sortedBy { it.displayName.lowercase() }
+
+            fun contactScore(c: SavedContact): Long {
+                var score = 0L
+                if (c.contactUid.isNotBlank() && c.id == c.contactUid) score += 10_000L
+                if (!c.sinpePhone.isNullOrBlank()) score += 500L
+                if (c.sinpeBank.isNotBlank()) score += 300L
+                if (!c.avatarUrl.isNullOrBlank()) score += 200L
+                if (c.username.isNotBlank()) score += 100L
+                return score
+            }
+
+            fun pickPreferred(a: SavedContact, b: SavedContact): SavedContact {
+                val aUpdated = a.updatedAt?.seconds ?: 0L
+                val bUpdated = b.updatedAt?.seconds ?: 0L
+                val scoreDiff = contactScore(a) - contactScore(b)
+                return when {
+                    scoreDiff > 0L -> a
+                    scoreDiff < 0L -> b
+                    bUpdated > aUpdated -> b
+                    else -> a
+                }
+            }
+
+            // 1. Deduplicate by contactUid (falling back to document id)
+            val byUid = linkedMapOf<String, SavedContact>()
+            for (contact in contacts) {
+                val uidKey = contact.contactUid.trim().ifBlank { contact.id.trim() }
+                if (uidKey.isBlank()) continue
+                val existing = byUid[uidKey]
+                byUid[uidKey] = if (existing == null) contact else pickPreferred(existing, contact)
+            }
+
+            // 2. Deduplicate by normalized +506 phone number (when present)
+            val byPhone = linkedMapOf<String, SavedContact>()
+            val withoutPhone = mutableListOf<SavedContact>()
+            for (contact in byUid.values) {
+                val phoneKey = normalizeCrPhone(contact.sinpePhone)
+                if (phoneKey == null) {
+                    withoutPhone.add(contact)
+                } else {
+                    val existing = byPhone[phoneKey]
+                    byPhone[phoneKey] = if (existing == null) contact else pickPreferred(existing, contact)
+                }
+            }
+
+            return (byPhone.values + withoutPhone)
+                .distinctBy { it.contactUid.trim().ifBlank { it.id.trim() } }
+                .sortedBy { it.displayName.lowercase() }
         }
     }
 }

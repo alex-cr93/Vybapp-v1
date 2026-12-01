@@ -24,23 +24,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.MapsConfigHelper
 import com.example.data.model.PrivateLocationInfo
 import com.example.ui.theme.LocalVybColors
-import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybMonoTabularStyle
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
@@ -55,6 +60,13 @@ fun VybMapsPanel(
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val hasValidMapsKey = remember(context) { MapsConfigHelper.hasValidMapsApiKey(context) }
+    val darkMapStyle = remember(context, vybColors.isDark) {
+        if (vybColors.isDark) {
+            runCatching { MapStyleOptions.loadRawResourceStyle(context, R.raw.vyb_map_style_dark) }.getOrNull()
+        } else {
+            null
+        }
+    }
 
     LaunchedEffect(hasValidMapsKey) {
         if (hasValidMapsKey) {
@@ -101,11 +113,20 @@ fun VybMapsPanel(
 
             if (hasValidMapsKey && locationInfo != null) {
                 val target = LatLng(locationInfo.latitude, locationInfo.longitude)
+                var isMapLoaded by remember { mutableStateOf(false) }
                 val cameraState = rememberCameraPositionState {
-                    position = CameraPosition.fromLatLngZoom(target, 14f)
+                    position = CameraPosition.fromLatLngZoom(target, 14.5f)
                 }
+                val markerState = remember { MarkerState(position = target) }
                 LaunchedEffect(target) {
-                    cameraState.animate(CameraUpdateFactory.newLatLngZoom(target, 14f))
+                    markerState.position = target
+                }
+                LaunchedEffect(target, isMapLoaded) {
+                    if (isMapLoaded) {
+                        runCatching {
+                            cameraState.animate(CameraUpdateFactory.newLatLngZoom(target, 14.5f))
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -116,10 +137,12 @@ fun VybMapsPanel(
                     GoogleMap(
                         modifier = Modifier.fillMaxSize(),
                         cameraPositionState = cameraState,
-                        uiSettings = MapUiSettings(zoomControlsEnabled = true)
+                        properties = MapProperties(mapStyleOptions = darkMapStyle),
+                        uiSettings = MapUiSettings(zoomControlsEnabled = true),
+                        onMapLoaded = { isMapLoaded = true }
                     ) {
                         Marker(
-                            state = MarkerState(position = target),
+                            state = markerState,
                             title = "Tu zona privada",
                             snippet = locationInfo.areaLabel
                         )

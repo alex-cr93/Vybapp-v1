@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
@@ -129,10 +130,10 @@ fun VybPostCard(
     val isLiked = currentUserId in post.likedBy
 
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+        border = BorderStroke(1.dp, vybColors.hairlineBorder),
         modifier = modifier
             .fillMaxWidth()
             .padding(outerPadding)
@@ -183,6 +184,27 @@ fun VybPostCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = vybColors.secondaryText
                         )
+                        if (!post.locationLabel.isNullOrBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = null,
+                                    tint = vybColors.sinpeEmerald,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = post.locationLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = vybColors.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
                 if (post.authorId == currentUserId) {

@@ -80,6 +80,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -175,6 +176,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -224,7 +226,11 @@ import com.example.data.model.SinpeProfile
 import com.example.data.model.SinpeVisibility
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
+import com.example.ui.components.ChatWallpaperPattern
+import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.InlineSinpeQuickCard
+import com.example.ui.components.SinpeBankAppHelper
 import com.example.ui.components.SinpeCard
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybAvatar
@@ -359,9 +365,11 @@ fun ChatsScreen(
                         showBackButton = false
                     )
                 } else {
+                    ChatWallpaperPattern()
                     EmptyStateView(
                         title = "Selecciona un chat",
                         subtitle = "Elige una conversación de la lista o busca contactos para empezar a vibrar.",
+                        illustration = EmptyIllustrationKind.CHATS,
                         modifier = Modifier.padding(24.dp)
                     )
                 }
@@ -479,14 +487,21 @@ private fun ChatListView(
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
 
     var showContactsSheet by remember { mutableStateOf(false) }
+    var showAllPendingRequests by remember { mutableStateOf(false) }
     var contextMenuChat by remember { mutableStateOf<Chat?>(null) }
     var blockTargetChat by remember { mutableStateOf<Chat?>(null) }
     var deleteDirectConfirmChat by remember { mutableStateOf<Chat?>(null) }
     var leaveGroupConfirmChat by remember { mutableStateOf<Chat?>(null) }
     var deleteGroupConfirmChat by remember { mutableStateOf<Chat?>(null) }
 
+    LaunchedEffect(Unit) {
+        if (chatFilter != ChatFilter.ALL) {
+            chatViewModel.setChatFilter(ChatFilter.ALL)
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header
+        // Streamlined Header (no filter chips row)
         Surface(color = MaterialTheme.colorScheme.background) {
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -496,7 +511,7 @@ private fun ChatListView(
                     modifier = Modifier
                         .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -514,43 +529,81 @@ private fun ChatListView(
                                 .size(48.dp)
                                 .testTag("chats_contacts_button")
                         ) {
-                            Icon(Icons.Filled.Contacts, contentDescription = "Contactos, solicitudes y grupos")
+                            Icon(
+                                imageVector = Icons.Filled.Contacts,
+                                contentDescription = "Contactos, solicitudes y grupos",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { chatViewModel.setChatSearch(it) },
-                        placeholder = { Text("Buscar conversaciones o solicitudes...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
+                    // Compact 44dp height, 12dp radius search bar
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("chats_search_input")
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ChatFilter.entries) { f ->
-                            val chipLabel = if (f == ChatFilter.REQUESTS && incomingPending.isNotEmpty()) {
-                                "${f.label} (${incomingPending.size})"
-                            } else {
-                                f.label
-                            }
-                            FilterChip(
-                                selected = chatFilter == f,
-                                onClick = { chatViewModel.setChatFilter(f) },
-                                label = { Text(chipLabel, style = MaterialTheme.typography.labelMedium) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("chat_filter_${f.name.lowercase()}")
+                            .height(44.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = vybColors.secondaryText,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Buscar nombre, @usuario o mensaje...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = vybColors.secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { chatViewModel.setChatSearch(it) },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(VybElectricBlue),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("chats_search_input")
+                                )
+                            }
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { chatViewModel.setChatSearch("") },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Limpiar búsqueda",
+                                        tint = vybColors.secondaryText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+        HorizontalDivider(thickness = 1.dp, color = vybColors.hairlineBorder)
 
         Box(
             modifier = Modifier
@@ -699,11 +752,13 @@ private fun ChatListView(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    TextButton(
-                                        onClick = { chatViewModel.setChatFilter(ChatFilter.REQUESTS) },
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text("Ver todas")
+                                    if (incomingPending.size > 1) {
+                                        TextButton(
+                                            onClick = { showAllPendingRequests = !showAllPendingRequests },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(if (showAllPendingRequests) "Ocultar" else "Ver todas")
+                                        }
                                     }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -769,6 +824,20 @@ private fun ChatListView(
                             }
                         }
                     }
+                    if (showAllPendingRequests && incomingPending.size > 1) {
+                        items(incomingPending.drop(1), key = { "extra_in_${it.id}" }) { req ->
+                            ChatRequestCard(
+                                request = req,
+                                currentUserId = currentUser.userId,
+                                isBusy = req.id in busyRequestIds,
+                                onAccept = { chatViewModel.acceptRequest(req, currentUser) },
+                                onReject = { chatViewModel.rejectRequest(req) },
+                                onDelete = { chatViewModel.deleteRequest(req) },
+                                onOpenChat = { chatId -> chatViewModel.openChat(chatId, readReceiptsEnabled) },
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+                    }
                 }
 
                 when (val state = chatsState) {
@@ -796,10 +865,21 @@ private fun ChatListView(
                         if (state.data.isEmpty()) {
                             item {
                                 EmptyStateView(
-                                    title = "Aún no tienes chats activos",
-                                    subtitle = "Busca a tus amigos por @usuario o número +506 para chatear al instante o cobrar por SINPE.",
-                                    actionLabel = "Buscar contactos",
-                                    onAction = { showContactsSheet = true }
+                                    title = if (searchQuery.isNotBlank()) {
+                                        "Sin coincidencias"
+                                    } else {
+                                        "Aún no tienes chats activos"
+                                    },
+                                    subtitle = if (searchQuery.isNotBlank()) {
+                                        "No encontramos chats con \"$searchQuery\" por nombre, @usuario o texto."
+                                    } else {
+                                        "Busca a tus amigos por @usuario o número +506 para chatear al instante o cobrar por SINPE."
+                                    },
+                                    illustration = EmptyIllustrationKind.CHATS,
+                                    actionLabel = if (searchQuery.isNotBlank()) null else "Buscar contactos",
+                                    onAction = if (searchQuery.isNotBlank()) null else {
+                                        { showContactsSheet = true }
+                                    }
                                 )
                             }
                         } else {
@@ -2136,35 +2216,14 @@ private fun ChatRoomScreen(
             )
         }
 
-        // Messages list over Midnight Navy (dark) or Ice Blue (light) backdrop
+        // Messages list over True AMOLED #000000 backdrop with subtle 3% geometric wallpaper
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(vybColors.chatCanvas)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val topAlpha = if (vybColors.isDark) 0.16f else 0.09f
-                val bottomAlpha = if (vybColors.isDark) 0.11f else 0.06f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(VybElectricBlue.copy(alpha = topAlpha), Color.Transparent),
-                        center = Offset(size.width * 0.18f, size.height * 0.12f),
-                        radius = size.maxDimension * 0.58f
-                    ),
-                    radius = size.maxDimension * 0.58f,
-                    center = Offset(size.width * 0.18f, size.height * 0.12f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(VybViolet.copy(alpha = bottomAlpha), Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.82f),
-                        radius = size.maxDimension * 0.52f
-                    ),
-                    radius = size.maxDimension * 0.52f,
-                    center = Offset(size.width * 0.88f, size.height * 0.82f)
-                )
-            }
+            ChatWallpaperPattern(modifier = Modifier.fillMaxSize())
 
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -2189,14 +2248,16 @@ private fun ChatRoomScreen(
                 item {
                     EmptyStateView(
                         title = "No se pudieron cargar los mensajes",
-                        subtitle = messagesState.message
+                        subtitle = messagesState.message,
+                        illustration = EmptyIllustrationKind.CHATS
                     )
                 }
             } else if (messages.isEmpty()) {
                 item {
                     EmptyStateView(
                         title = "Conversación lista",
-                        subtitle = "Envía tu primer mensaje, activa el modo bomba en texto o fotos, usa /cobrar [monto] o menciona @vyb."
+                        subtitle = "Envía tu primer mensaje, activa el modo bomba en texto o fotos, usa /cobrar [monto] o menciona @vyb.",
+                        illustration = EmptyIllustrationKind.CHATS
                     )
                 }
             }
@@ -4509,6 +4570,16 @@ private fun ChatMessageBubbleBody(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
                                 )
+                                val parsedSinpe = remember(msg.text) {
+                                    SinpeBankAppHelper.extractSinpeInfoFromText(msg.text)
+                                }
+                                if (parsedSinpe != null && !isSpotlightPreview) {
+                                    Spacer(Modifier.height(8.dp))
+                                    InlineSinpeQuickCard(
+                                        parsed = parsedSinpe,
+                                        senderName = msg.senderName.ifBlank { "Contacto VYB" }
+                                    )
+                                }
                             }
                         }
                     }

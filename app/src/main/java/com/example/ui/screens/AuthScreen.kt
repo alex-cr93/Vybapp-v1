@@ -47,9 +47,11 @@ import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -84,7 +86,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -98,6 +102,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.AuthCredentialHelper
+import com.example.core.findActivityOrNull
+import com.example.core.vybAutofill
 import com.example.data.model.RegistrationStep
 import com.example.data.model.SinpeVisibility
 import com.example.data.model.ThemeMode
@@ -117,12 +124,6 @@ import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.RegistrationViewModel
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 @Composable
 fun RegistrationStepHeader(
@@ -235,7 +236,7 @@ fun RegistrationStepHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun AuthScreen(
     authViewModel: AuthViewModel,
@@ -243,7 +244,7 @@ fun AuthScreen(
     onSelectTheme: (ThemeMode) -> Unit
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
+    val activity = remember(context) { context.findActivityOrNull() }
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val vybColors = LocalVybColors.current
     val scrollState = rememberScrollState()
@@ -254,9 +255,18 @@ fun AuthScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Iniciar sesión, 1 = Crear cuenta
     var passwordFocused by remember { mutableStateOf(false) }
     var showLoginPassword by remember { mutableStateOf(false) }
+    var showRegisterPassword by remember { mutableStateOf(false) }
+    var showRegisterConfirmPassword by remember { mutableStateOf(false) }
     var showSmsFallback by remember { mutableStateOf(false) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
     var resetIdentifier by remember { mutableStateOf("") }
+
+    LaunchedEffect(activity) {
+        if (activity != null) {
+            delay(350L)
+            authViewModel.requestSavedPasswordSignIn(activity, silentAutoAttempt = true)
+        }
+    }
 
     LaunchedEffect(passwordFocused, imeVisible, selectedTab) {
         if (selectedTab == 0 && passwordFocused) {
@@ -381,9 +391,9 @@ fun AuthScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = if (selectedTab == 0)
-                            "Entra con tu teléfono (+506), @usuario o correo y tu contraseña, sin esperar códigos SMS."
+                            "Entra con tu correo, @usuario o teléfono (+506) y tu contraseña, o usa una clave guardada."
                         else
-                            "Elige Google para acceso rápido o regístrate con tu número SMS (+506); luego configurarás tu perfil, SINPE y clave.",
+                            "Crea tu cuenta con correo y contraseña, Google o código SMS (+506). Podrás iniciar sesión en cualquier dispositivo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = vybColors.secondaryText
                     )
@@ -414,14 +424,23 @@ fun AuthScreen(
                                 Icon(Icons.Filled.Person, contentDescription = "Identificador de cuenta")
                             },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next
+                            ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .vybAutofill(
+                                    autofillTypes = listOf(AutofillType.EmailAddress, AutofillType.Username),
+                                    onFill = authViewModel::updateIdentifierInput
+                                )
                                 .testTag("login_identifier_input")
                         )
 
                         Spacer(Modifier.height(12.dp))
+                        val cleanLoginPassword = AuthCredentialHelper.sanitizePassword(uiState.passwordInput)
                         OutlinedTextField(
                             value = uiState.passwordInput,
                             onValueChange = authViewModel::updatePasswordInput,
@@ -445,7 +464,8 @@ fun AuthScreen(
                             },
                             trailingIcon = {
                                 IconButton(
-                                    onClick = { showLoginPassword = !showLoginPassword }
+                                    onClick = { showLoginPassword = !showLoginPassword },
+                                    modifier = Modifier.testTag("login_password_toggle")
                                 ) {
                                     Icon(
                                         imageVector = if (showLoginPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
@@ -456,6 +476,7 @@ fun AuthScreen(
                             visualTransformation = if (showLoginPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(
@@ -465,6 +486,10 @@ fun AuthScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .vybAutofill(
+                                    autofillTypes = listOf(AutofillType.Password),
+                                    onFill = authViewModel::updatePasswordInput
+                                )
                                 .bringIntoViewRequester(passwordSectionRequester)
                                 .onFocusChanged { focusState ->
                                     passwordFocused = focusState.isFocused
@@ -489,11 +514,11 @@ fun AuthScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(8.dp))
                         VybPrimaryGradientButton(
                             text = "Iniciar sesión",
                             onClick = { authViewModel.signInWithPassword(context) },
-                            enabled = uiState.identifierInput.isNotBlank() && uiState.passwordInput.length >= 8,
+                            enabled = uiState.identifierInput.trim().isNotBlank() && cleanLoginPassword.length >= AuthCredentialHelper.MIN_PASSWORD_LENGTH,
                             isLoading = uiState.isLoading && uiState.smsVerificationId == null,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -501,7 +526,30 @@ fun AuthScreen(
                             testTag = "password_sign_in_button"
                         )
 
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = {
+                                activity?.let {
+                                    authViewModel.requestSavedPasswordSignIn(it, silentAutoAttempt = false)
+                                }
+                            },
+                            enabled = !uiState.isLoading && activity != null,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("saved_password_credential_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Usar contraseña guardada")
+                        }
+
+                        Spacer(Modifier.height(16.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
@@ -560,19 +608,155 @@ fun AuthScreen(
                             )
                         }
                     } else {
-                        // Create account tab: Centered Google circle button
-                        Box(
+                        // Create account tab: Email & Password + Google + SMS (+506)
+                        val cleanRegEmail = AuthCredentialHelper.sanitizeEmail(uiState.registerEmailInput)
+                        val cleanRegPass = AuthCredentialHelper.sanitizePassword(uiState.registerPasswordInput)
+                        val cleanRegConfirm = AuthCredentialHelper.sanitizePassword(uiState.registerConfirmPasswordInput)
+                        val regEmailValid = AuthCredentialHelper.validateEmail(cleanRegEmail) == null
+                        val regPassLongEnough = cleanRegPass.length >= AuthCredentialHelper.MIN_PASSWORD_LENGTH
+                        val regPassMatch = cleanRegConfirm.isNotEmpty() && cleanRegPass == cleanRegConfirm
+
+                        OutlinedTextField(
+                            value = uiState.registerEmailInput,
+                            onValueChange = authViewModel::updateRegisterEmailInput,
+                            label = { Text("Correo electrónico") },
+                            placeholder = {
+                                Text(
+                                    text = "nombre@ejemplo.com",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Email, contentDescription = "Correo electrónico")
+                            },
+                            isError = uiState.registerEmailInput.isNotBlank() && !regEmailValid,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .vybAutofill(
+                                    autofillTypes = listOf(AutofillType.EmailAddress),
+                                    onFill = authViewModel::updateRegisterEmailInput
+                                )
+                                .testTag("register_email_input")
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = uiState.registerPasswordInput,
+                            onValueChange = authViewModel::updateRegisterPasswordInput,
+                            label = { Text("Contraseña") },
+                            placeholder = { Text("Mínimo 8 caracteres") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Lock, contentDescription = "Contraseña nueva")
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showRegisterPassword = !showRegisterPassword },
+                                    modifier = Modifier.testTag("register_password_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showRegisterPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showRegisterPassword) "Ocultar contraseña" else "Mostrar contraseña"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showRegisterPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next
+                            ),
+                            supportingText = {
+                                Text(
+                                    text = if (regPassLongEnough) {
+                                        "Longitud segura lista"
+                                    } else {
+                                        "Mínimo 8 caracteres (${cleanRegPass.length}/8)"
+                                    },
+                                    color = if (regPassLongEnough) vybColors.sinpeEmerald else vybColors.secondaryText
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .vybAutofill(
+                                    autofillTypes = listOf(AutofillType.NewPassword),
+                                    onFill = authViewModel::updateRegisterPasswordInput
+                                )
+                                .testTag("register_password_input")
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = uiState.registerConfirmPasswordInput,
+                            onValueChange = authViewModel::updateRegisterConfirmPasswordInput,
+                            label = { Text("Confirmar contraseña") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Lock, contentDescription = "Confirmar contraseña")
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showRegisterConfirmPassword = !showRegisterConfirmPassword },
+                                    modifier = Modifier.testTag("register_confirm_password_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showRegisterConfirmPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showRegisterConfirmPassword) "Ocultar confirmación" else "Mostrar confirmación"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showRegisterConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { authViewModel.signUpWithEmailAndPassword(context) }
+                            ),
+                            isError = uiState.registerConfirmPasswordInput.isNotEmpty() && !regPassMatch,
+                            supportingText = {
+                                val txt = when {
+                                    uiState.registerConfirmPasswordInput.isEmpty() -> "Repite tu contraseña para confirmarla"
+                                    regPassMatch -> "Las contraseñas coinciden"
+                                    else -> "Las contraseñas no coinciden"
+                                }
+                                val col = when {
+                                    regPassMatch -> vybColors.sinpeEmerald
+                                    uiState.registerConfirmPasswordInput.isNotEmpty() -> MaterialTheme.colorScheme.error
+                                    else -> vybColors.secondaryText
+                                }
+                                Text(txt, color = col)
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .vybAutofill(
+                                    autofillTypes = listOf(AutofillType.NewPassword),
+                                    onFill = authViewModel::updateRegisterConfirmPasswordInput
+                                )
+                                .testTag("register_confirm_password_input")
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+                        VybPrimaryGradientButton(
+                            text = "Crear cuenta con correo",
+                            onClick = { authViewModel.signUpWithEmailAndPassword(context) },
+                            enabled = regEmailValid && regPassLongEnough && regPassMatch,
+                            isLoading = uiState.isLoading && uiState.smsVerificationId == null,
                             modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VybGoogleCircleButton(
-                                onClick = { activity?.let { authViewModel.signInWithGoogle(it) } },
-                                enabled = !uiState.isLoading,
-                                isLoading = uiState.isLoading && uiState.smsVerificationId == null,
-                                contentDescription = "Crear cuenta con Google",
-                                testTag = "google_sign_in_button"
-                            )
-                        }
+                            testTag = "register_email_submit_button"
+                        )
 
                         Spacer(Modifier.height(16.dp))
                         Row(
@@ -584,13 +768,27 @@ fun AuthScreen(
                                 color = vybColors.hairlineBorder
                             )
                             Text(
-                                text = "  o por SMS (+506)  ",
+                                text = "  o regístrate con Google / SMS  ",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = vybColors.secondaryText
                             )
                             HorizontalDivider(
                                 modifier = Modifier.weight(1f),
                                 color = vybColors.hairlineBorder
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VybGoogleCircleButton(
+                                onClick = { activity?.let { authViewModel.signInWithGoogle(it) } },
+                                enabled = !uiState.isLoading,
+                                isLoading = uiState.isLoading && uiState.smsVerificationId == null,
+                                contentDescription = "Crear cuenta con Google",
+                                testTag = "google_sign_in_button"
                             )
                         }
                         Spacer(Modifier.height(14.dp))
@@ -784,8 +982,8 @@ fun AuthScreen(
                     )
                     OutlinedTextField(
                         value = resetIdentifier,
-                        onValueChange = { resetIdentifier = it },
-                        label = { Text("Teléfono, @usuario o correo") },
+                        onValueChange = { resetIdentifier = it.take(120) },
+                        label = { Text("Correo, @usuario o teléfono") },
                         placeholder = {
                             Text(
                                 text = "correo@ejemplo.com o @usuario",
@@ -794,10 +992,28 @@ fun AuthScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (resetIdentifier.trim().isNotBlank() && !uiState.isLoading) {
+                                    authViewModel.sendPasswordReset(context, resetIdentifier) {
+                                        showForgotPasswordDialog = false
+                                    }
+                                }
+                            }
+                        ),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .vybAutofill(
+                                autofillTypes = listOf(AutofillType.EmailAddress, AutofillType.Username),
+                                onFill = { resetIdentifier = it }
+                            )
                             .testTag("forgot_password_identifier_input")
                     )
                 }
@@ -809,7 +1025,7 @@ fun AuthScreen(
                             showForgotPasswordDialog = false
                         }
                     },
-                    enabled = resetIdentifier.isNotBlank() && !uiState.isLoading,
+                    enabled = resetIdentifier.trim().isNotBlank() && !uiState.isLoading,
                     modifier = Modifier.testTag("forgot_password_send_button")
                 ) {
                     Text(if (uiState.isLoading) "Enviando..." else "Enviar enlace")
@@ -827,7 +1043,7 @@ fun AuthScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun OnboardingProfileScreen(
     registrationViewModel: RegistrationViewModel,
@@ -838,6 +1054,7 @@ fun OnboardingProfileScreen(
     isAccountVerified: Boolean,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val uiState by registrationViewModel.uiState.collectAsStateWithLifecycle()
     var bankMenuExpanded by remember { mutableStateOf(false) }
@@ -1232,14 +1449,23 @@ fun OnboardingProfileScreen(
                         RegistrationStep.PASSWORD_SETUP -> {
                             var showPass by remember { mutableStateOf(false) }
                             var showConfirm by remember { mutableStateOf(false) }
-                            val passLongEnough = uiState.password.length >= 8
-                            val passesMatch = uiState.confirmPassword.isNotEmpty() && uiState.password == uiState.confirmPassword
+                            val cleanPass = AuthCredentialHelper.sanitizePassword(uiState.password)
+                            val cleanConfirm = AuthCredentialHelper.sanitizePassword(uiState.confirmPassword)
+                            val passLongEnough = cleanPass.length >= AuthCredentialHelper.MIN_PASSWORD_LENGTH
+                            val passesMatch = cleanConfirm.isNotEmpty() && cleanPass == cleanConfirm
 
                             Column(modifier = Modifier.padding(20.dp)) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = vybColors.nestedSurface,
-                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    color = if (uiState.hasExistingPasswordProvider) vybColors.sinpeContainer else vybColors.nestedSurface,
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        if (uiState.hasExistingPasswordProvider) {
+                                            vybColors.sinpeEmerald.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        }
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -1248,102 +1474,118 @@ fun OnboardingProfileScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Security,
+                                            imageVector = if (uiState.hasExistingPasswordProvider) Icons.Filled.CheckCircle else Icons.Filled.Security,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = if (uiState.hasExistingPasswordProvider) vybColors.sinpeEmerald else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
-                                            text = "Define una contraseña obligatoria. Con ella podrás iniciar sesión en cualquier dispositivo usando tu teléfono (+506), @${uiState.cleanUsername} o correo, sin depender de SMS.",
+                                            text = if (uiState.hasExistingPasswordProvider) {
+                                                "Tu contraseña ya quedó guardada con tu correo. Presiona \"Entrar a VYB\" para continuar o ingresa una nueva si deseas cambiarla."
+                                            } else {
+                                                "Define una contraseña obligatoria. Con ella podrás iniciar sesión en cualquier dispositivo usando tu teléfono (+506), @${uiState.cleanUsername} o correo, sin depender de SMS."
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = vybColors.secondaryText
+                                            color = if (uiState.hasExistingPasswordProvider) vybColors.sinpeOnContainer else vybColors.secondaryText
                                         )
                                     }
                                 }
 
-                                Spacer(Modifier.height(14.dp))
-                                OutlinedTextField(
-                                    value = uiState.password,
-                                    onValueChange = registrationViewModel::updatePassword,
-                                    label = { Text("Contraseña de acceso") },
-                                    placeholder = {
-                                        Text(
-                                            text = "Mínimo 8 caracteres",
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                                    trailingIcon = {
-                                        IconButton(onClick = { showPass = !showPass }) {
-                                            Icon(
-                                                imageVector = if (showPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                                contentDescription = if (showPass) "Ocultar contraseña" else "Mostrar contraseña"
+                                if (!uiState.hasExistingPasswordProvider) {
+                                    Spacer(Modifier.height(14.dp))
+                                    OutlinedTextField(
+                                        value = uiState.password,
+                                        onValueChange = registrationViewModel::updatePassword,
+                                        label = { Text("Contraseña de acceso") },
+                                        placeholder = {
+                                            Text(
+                                                text = "Mínimo 8 caracteres",
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        }
-                                    },
-                                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    supportingText = {
-                                        Text(
-                                            text = if (passLongEnough) {
-                                                "Longitud segura lista"
-                                            } else {
-                                                "Mínimo 8 caracteres (${uiState.password.length}/8)"
-                                            },
-                                            color = if (passLongEnough) vybColors.sinpeEmerald else vybColors.secondaryText
-                                        )
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("onboarding_password_input")
-                                )
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { showPass = !showPass }) {
+                                                Icon(
+                                                    imageVector = if (showPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = if (showPass) "Ocultar contraseña" else "Mostrar contraseña"
+                                                )
+                                            }
+                                        },
+                                        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Password,
+                                            autoCorrectEnabled = false,
+                                            imeAction = ImeAction.Next
+                                        ),
+                                        supportingText = {
+                                            Text(
+                                                text = if (passLongEnough) {
+                                                    "Longitud segura lista"
+                                                } else {
+                                                    "Mínimo 8 caracteres (${cleanPass.length}/8)"
+                                                },
+                                                color = if (passLongEnough) vybColors.sinpeEmerald else vybColors.secondaryText
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .vybAutofill(
+                                                autofillTypes = listOf(AutofillType.NewPassword),
+                                                onFill = registrationViewModel::updatePassword
+                                            )
+                                            .testTag("onboarding_password_input")
+                                    )
 
-                                Spacer(Modifier.height(10.dp))
-                                OutlinedTextField(
-                                    value = uiState.confirmPassword,
-                                    onValueChange = registrationViewModel::updateConfirmPassword,
-                                    label = { Text("Confirma tu contraseña") },
-                                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                                    trailingIcon = {
-                                        IconButton(onClick = { showConfirm = !showConfirm }) {
-                                            Icon(
-                                                imageVector = if (showConfirm) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                                contentDescription = if (showConfirm) "Ocultar confirmación" else "Mostrar confirmación"
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedTextField(
+                                        value = uiState.confirmPassword,
+                                        onValueChange = registrationViewModel::updateConfirmPassword,
+                                        label = { Text("Confirma tu contraseña") },
+                                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { showConfirm = !showConfirm }) {
+                                                Icon(
+                                                    imageVector = if (showConfirm) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = if (showConfirm) "Ocultar confirmación" else "Mostrar confirmación"
+                                                )
+                                            }
+                                        },
+                                        visualTransformation = if (showConfirm) VisualTransformation.None else PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Password,
+                                            autoCorrectEnabled = false,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        isError = uiState.confirmPassword.isNotEmpty() && !passesMatch,
+                                        supportingText = {
+                                            val msg = when {
+                                                uiState.confirmPassword.isEmpty() -> "Repite tu contraseña para confirmarla"
+                                                passesMatch -> "Las contraseñas coinciden"
+                                                else -> "Las contraseñas aún no coinciden"
+                                            }
+                                            val col = when {
+                                                passesMatch -> vybColors.sinpeEmerald
+                                                uiState.confirmPassword.isNotEmpty() -> MaterialTheme.colorScheme.error
+                                                else -> vybColors.secondaryText
+                                            }
+                                            Text(msg, color = col)
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .vybAutofill(
+                                                autofillTypes = listOf(AutofillType.NewPassword),
+                                                onFill = registrationViewModel::updateConfirmPassword
                                             )
-                                        }
-                                    },
-                                    visualTransformation = if (showConfirm) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    isError = uiState.confirmPassword.isNotEmpty() && !passesMatch,
-                                    supportingText = {
-                                        val msg = when {
-                                            uiState.confirmPassword.isEmpty() -> "Repite tu contraseña para confirmarla"
-                                            passesMatch -> "Las contraseñas coinciden"
-                                            else -> "Las contraseñas aún no coinciden"
-                                        }
-                                        val col = when {
-                                            passesMatch -> vybColors.sinpeEmerald
-                                            uiState.confirmPassword.isNotEmpty() -> MaterialTheme.colorScheme.error
-                                            else -> vybColors.secondaryText
-                                        }
-                                        Text(msg, color = col)
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("onboarding_confirm_password_input")
-                                )
+                                            .testTag("onboarding_confirm_password_input")
+                                    )
+                                }
 
                                 Spacer(Modifier.height(12.dp))
                                 Surface(
@@ -1396,7 +1638,7 @@ fun OnboardingProfileScreen(
                                             uiState.isSinpeStepValid &&
                                             uiState.isPasswordStepValid,
                                         isLoading = uiState.isSaving,
-                                        onClick = { registrationViewModel.submitRegistration(isAccountVerified) },
+                                        onClick = { registrationViewModel.submitRegistration(context, isAccountVerified) },
                                         modifier = Modifier.weight(1f),
                                         testTag = "complete_onboarding_button"
                                     )

@@ -87,6 +87,7 @@ import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.PublicUser
 import com.example.data.model.UiState
+import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.formatRelativeTime
@@ -220,7 +221,8 @@ fun CallsScreen(
                         subtitle = state.message,
                         actionLabel = "Reintentar",
                         onAction = { callViewModel.retryCallHistory() },
-                        actionTestTag = "calls_retry_button"
+                        actionTestTag = "calls_retry_button",
+                        illustration = EmptyIllustrationKind.CALLS
                     )
                 }
             }
@@ -234,14 +236,16 @@ fun CallsScreen(
                             title = "Sin llamadas todavía",
                             subtitle = "Inicia una llamada de voz o video desde cualquiera de tus chats.",
                             actionLabel = "Ir a Chats",
-                            onAction = onGoToChats
+                            onAction = onGoToChats,
+                            illustration = EmptyIllustrationKind.CALLS
                         )
                     }
                 } else if (filteredCalls.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         EmptyStateView(
                             title = "Sin llamadas perdidas",
-                            subtitle = "No tienes llamadas perdidas registradas en tu historial."
+                            subtitle = "No tienes llamadas perdidas registradas en tu historial.",
+                            illustration = EmptyIllustrationKind.CALLS
                         )
                     }
                 } else {
@@ -396,17 +400,23 @@ private fun CallHistoryCard(
         }
     }
 
+    val directionTint = when {
+        isMissedOrRejected -> vybColors.missedAccent
+        isOutgoing -> MaterialTheme.colorScheme.primary
+        else -> vybColors.sinpeEmerald
+    }
+
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+        border = BorderStroke(1.dp, vybColors.hairlineBorder),
         modifier = modifier
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(contentAlignment = Alignment.BottomEnd) {
@@ -440,18 +450,19 @@ private fun CallHistoryCard(
                     text = peerName,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = directionIcon,
                         contentDescription = null,
-                        tint = if (isMissedOrRejected) vybColors.missedAccent else vybColors.sinpeEmerald,
-                        modifier = Modifier.size(14.dp)
+                        tint = directionTint,
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
                     val prefixText = if (call.groupCall) {
                         "Grupo (${call.participantUids.size}) · ${if (call.callType == "video") "Video" else "Audio"} · "
                     } else {
@@ -510,13 +521,41 @@ private fun CallHistoryCard(
                     onClick = { onCallAudio(peerUid, peerName, peerAvatar) },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Filled.Call, contentDescription = "Llamar por voz", tint = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Call,
+                                contentDescription = "Llamar por voz",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
                 IconButton(
                     onClick = { onCallVideo(peerUid, peerName, peerAvatar) },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Filled.Videocam, contentDescription = "Llamar por video", tint = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Videocam,
+                                contentDescription = "Llamar por video",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

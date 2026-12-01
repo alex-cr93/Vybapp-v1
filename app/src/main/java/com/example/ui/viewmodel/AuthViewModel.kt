@@ -11,6 +11,8 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.core.AuthCredentialHelper
+import com.example.core.SavedPasswordResult
 import com.example.data.repository.UserRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -19,14 +21,12 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +46,9 @@ data class AuthUiState(
     val infoMessage: String? = null,
     val identifierInput: String = "",
     val passwordInput: String = "",
+    val registerEmailInput: String = "",
+    val registerPasswordInput: String = "",
+    val registerConfirmPasswordInput: String = "",
     val phoneDigits: String = "",
     val smsVerificationId: String? = null,
     val otpCode: String = "",
@@ -60,6 +63,7 @@ class AuthViewModel(
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
     private var forceResendingToken: PhoneAuthProvider.ForceResendingToken? = null
+    private var autoCredentialCheckDone: Boolean = false
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
@@ -70,7 +74,19 @@ class AuthViewModel(
     }
 
     fun updatePasswordInput(raw: String) {
-        _uiState.update { it.copy(passwordInput = raw.take(64), errorMessage = null) }
+        _uiState.update { it.copy(passwordInput = raw.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH), errorMessage = null) }
+    }
+
+    fun updateRegisterEmailInput(raw: String) {
+        _uiState.update { it.copy(registerEmailInput = raw.take(120), errorMessage = null) }
+    }
+
+    fun updateRegisterPasswordInput(raw: String) {
+        _uiState.update { it.copy(registerPasswordInput = raw.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH), errorMessage = null) }
+    }
+
+    fun updateRegisterConfirmPasswordInput(raw: String) {
+        _uiState.update { it.copy(registerConfirmPasswordInput = raw.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH), errorMessage = null) }
     }
 
     fun updatePhoneDigits(raw: String) {
@@ -84,26 +100,33 @@ class AuthViewModel(
     }
 
     fun signInWithPassword(context: Context) {
-        val identifier = _uiState.value.identifierInput.trim()
-        val password = _uiState.value.passwordInput
+        val identifier = AuthCredentialHelper.sanitizeEmailOrIdentifier(_uiState.value.identifierInput)
+        val password = AuthCredentialHelper.sanitizePassword(_uiState.value.passwordInput)
         if (identifier.isBlank()) {
             _uiState.update {
                 it.copy(errorMessage = "Ingresa tu teléfono (+506), @usuario o correo.")
             }
             return
         }
-        if (password.length < 8) {
-            _uiState.update {
-                it.copy(errorMessage = "Ingresa tu contraseña definida (mínimo 8 caracteres).")
-            }
+        val passwordErr = AuthCredentialHelper.validatePassword(password)
+        if (passwordErr != null) {
+            _uiState.update { it.copy(errorMessage = passwordErr) }
             return
         }
 
+        performPasswordSignIn(context, identifier, password)
+    }
+
+    private fun performPasswordSignIn(
+        context: Context,
+        cleanIdentifier: String,
+        cleanPassword: String
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
                 val repo = UserRepository(context.applicationContext)
-                val lookupResult = repo.resolveAuthEmailForIdentifier(identifier)
+                val lookupResult = repo.resolveAuthEmailForIdentifier(cleanIdentifier)
                 val resolvedEmail = lookupResult.getOrNull()
                 if (resolvedEmail.isNullOrBlank()) {
                     _uiState.update {
@@ -115,30 +138,128 @@ class AuthViewModel(
                     return@launch
                 }
 
-                auth.signInWithEmailAndPassword(resolvedEmail, password).await()
+                auth.signInWithEmailAndPassword(resolvedEmail, cleanPassword).await()
+                AuthCredentialHelper.commitAutofill(context)
                 _uiState.update { it.copy(isLoading = false, passwordInput = "") }
-            } catch (e: FirebaseAuthInvalidCredentialsException) {
-                _uiState.update {
-                    it.copy(isLoading = false, errorMessage = "Usuario o contraseña incorrectos.")
-                }
-            } catch (e: FirebaseAuthInvalidUserException) {
-                _uiState.update {
-                    it.copy(isLoading = false, errorMessage = "No existe una cuenta activa con esas credenciales.")
-                }
-            } catch (e: FirebaseAuthException) {
-                val msg = if (e.errorCode == "ERROR_OPERATION_NOT_ALLOWED") {
-                    "Esta opción de acceso aún no está disponible. Prueba con Google o con SMS."
-                } else {
-                    e.localizedMessage ?: "No se pudo iniciar sesión con contraseña."
-                }
-                _uiState.update { it.copy(isLoading = false, errorMessage = msg) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Password sign-in failed", e)
+                Log.w(TAG, "Password sign-in failed (${e.javaClass.simpleName})")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "No se pudo iniciar sesión."
+                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                            e,
+                            "No se pudo iniciar sesión con contraseña."
+                        )
                     )
+                }
+            }
+        }
+    }
+
+    fun signUpWithEmailAndPassword(context: Context) {
+        val cleanEmail = AuthCredentialHelper.sanitizeEmail(_uiState.value.registerEmailInput)
+        val cleanPassword = AuthCredentialHelper.sanitizePassword(_uiState.value.registerPasswordInput)
+        val cleanConfirm = AuthCredentialHelper.sanitizePassword(_uiState.value.registerConfirmPasswordInput)
+
+        val emailErr = AuthCredentialHelper.validateEmail(cleanEmail)
+        if (emailErr != null) {
+            _uiState.update { it.copy(errorMessage = emailErr) }
+            return
+        }
+        val passErr = AuthCredentialHelper.validatePassword(cleanPassword)
+        if (passErr != null) {
+            _uiState.update { it.copy(errorMessage = passErr) }
+            return
+        }
+        val confirmErr = AuthCredentialHelper.validatePasswordConfirmation(cleanPassword, cleanConfirm)
+        if (confirmErr != null) {
+            _uiState.update { it.copy(errorMessage = confirmErr) }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            try {
+                auth.createUserWithEmailAndPassword(cleanEmail, cleanPassword).await()
+                // Trigger OS Password Manager / Google Password Manager / Samsung Pass save prompt
+                AuthCredentialHelper.savePasswordCredential(
+                    context = context,
+                    id = cleanEmail,
+                    password = cleanPassword
+                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        registerPasswordInput = "",
+                        registerConfirmPasswordInput = ""
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Email/password sign-up failed (${e.javaClass.simpleName})")
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                            e,
+                            "No se pudo crear tu cuenta con correo y contraseña."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestSavedPasswordSignIn(
+        activity: Activity,
+        silentAutoAttempt: Boolean = false
+    ) {
+        if (auth.currentUser != null) return
+        if (silentAutoAttempt && autoCredentialCheckDone) return
+        if (silentAutoAttempt) {
+            autoCredentialCheckDone = true
+        }
+
+        viewModelScope.launch {
+            if (!silentAutoAttempt) {
+                _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            }
+            when (val result = AuthCredentialHelper.requestSavedPasswordCredential(activity)) {
+                is SavedPasswordResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            identifierInput = result.id,
+                            passwordInput = "",
+                            isLoading = false,
+                            errorMessage = null
+                        )
+                    }
+                    performPasswordSignIn(activity, result.id, result.password)
+                }
+                SavedPasswordResult.Cancelled -> {
+                    if (!silentAutoAttempt) {
+                        _uiState.update { it.copy(isLoading = false) }
+                    }
+                }
+                SavedPasswordResult.NoCredentials -> {
+                    if (!silentAutoAttempt) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                infoMessage = "Aún no hay contraseñas guardadas para VYB en este dispositivo."
+                            )
+                        }
+                    }
+                }
+                is SavedPasswordResult.Error -> {
+                    if (!silentAutoAttempt) {
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = result.message)
+                        }
+                    }
                 }
             }
         }
@@ -149,7 +270,7 @@ class AuthViewModel(
         rawIdentifier: String,
         onSent: () -> Unit = {}
     ) {
-        val identifier = rawIdentifier.trim()
+        val identifier = AuthCredentialHelper.sanitizeEmailOrIdentifier(rawIdentifier)
         if (identifier.isBlank()) {
             _uiState.update {
                 it.copy(errorMessage = "Ingresa tu correo electrónico, @usuario o teléfono (+506).")
@@ -162,6 +283,11 @@ class AuthViewModel(
             try {
                 val repo = UserRepository(context.applicationContext)
                 val resolvedEmail = repo.resolveAuthEmailForIdentifier(identifier).getOrNull()
+                    ?: if (AuthCredentialHelper.validateEmail(identifier) == null) {
+                        AuthCredentialHelper.sanitizeEmail(identifier)
+                    } else {
+                        null
+                    }
                 if (resolvedEmail.isNullOrBlank()) {
                     _uiState.update {
                         it.copy(
@@ -189,19 +315,17 @@ class AuthViewModel(
                     )
                 }
                 onSent()
-            } catch (e: FirebaseAuthInvalidUserException) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "No existe una cuenta registrada con ese correo."
-                    )
-                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Password reset failed", e)
+                Log.w(TAG, "Password reset failed (${e.javaClass.simpleName})")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "No se pudo enviar el correo de recuperación."
+                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                            e,
+                            "No se pudo enviar el correo de recuperación."
+                        )
                     )
                 }
             }
@@ -272,11 +396,14 @@ class AuthViewModel(
                 Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
                 _uiState.update { it.copy(isLoading = false) }
             } catch (e: Exception) {
-                Log.e(TAG, "Google Sign-In failed", e)
+                Log.w(TAG, "Google Sign-In failed (${e.javaClass.simpleName})")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "No se pudo iniciar sesión con Google."
+                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                            e,
+                            "No se pudo iniciar sesión con Google."
+                        )
                     )
                 }
             }
@@ -305,7 +432,10 @@ class AuthViewModel(
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                errorMessage = e.localizedMessage ?: "Error al verificar el teléfono."
+                                errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                                    e,
+                                    "Error al verificar el teléfono."
+                                )
                             )
                         }
                     }
@@ -313,12 +443,14 @@ class AuthViewModel(
             }
 
             override fun onVerificationFailed(e: FirebaseException) {
-                Log.e(TAG, "Phone verification failed", e)
+                Log.w(TAG, "Phone verification failed (${e.javaClass.simpleName})")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage
-                            ?: "No se pudo enviar el SMS en este momento. Puedes probar con Google."
+                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                            e,
+                            "No se pudo enviar el SMS en este momento. Puedes probar con correo o Google."
+                        )
                     )
                 }
             }
@@ -350,7 +482,7 @@ class AuthViewModel(
 
     fun verifyOtpCode() {
         val verId = _uiState.value.smsVerificationId
-        val code = _uiState.value.otpCode
+        val code = _uiState.value.otpCode.trim()
         if (verId.isNullOrBlank() || code.length != 6) {
             _uiState.update { it.copy(errorMessage = "Ingresa el código OTP de 6 dígitos.") }
             return
@@ -366,7 +498,10 @@ class AuthViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Código incorrecto o expirado."
+                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
+                            e,
+                            "Código incorrecto o expirado."
+                        )
                     )
                 }
             }
@@ -388,6 +523,7 @@ class AuthViewModel(
 
     fun signOut(context: Context, onComplete: () -> Unit = {}) {
         val credentialManager = CredentialManager.create(context)
+        autoCredentialCheckDone = false
         viewModelScope.launch {
             withContext(NonCancellable) {
                 try {

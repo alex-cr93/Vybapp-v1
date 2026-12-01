@@ -257,6 +257,7 @@ data class Post(
     val authorVerified: Boolean = false,
     val text: String = "",
     val hashtags: List<String> = emptyList(),
+    val locationLabel: String? = null,
     val mediaType: String = "none",
     val mediaId: String? = null,
     val mediaPreviewData: String? = null,

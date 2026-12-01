@@ -127,6 +127,7 @@ import com.example.data.model.Post
 import com.example.data.model.PublicUser
 import com.example.data.model.Story
 import com.example.data.model.UiState
+import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybAvatar
@@ -174,6 +175,7 @@ fun HomeFeedScreen(
     val comments by feedViewModel.commentsState.collectAsStateWithLifecycle()
     val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
     val hasAddedContacts by feedViewModel.hasAddedContacts.collectAsStateWithLifecycle()
+    val recentMediaUris by feedViewModel.recentComposerMediaUris.collectAsStateWithLifecycle()
 
     var showSearchBar by remember { mutableStateOf(false) }
     var quickPostText by remember { mutableStateOf("") }
@@ -504,6 +506,11 @@ fun HomeFeedScreen(
                                         !hasAddedContacts -> "Aún no tienes contactos agregados ni publicaciones propias. Agrega contactos en VYB para ver sus publicaciones e historias, o comparte la primera."
                                         else -> "Aún no hay publicaciones tuyas ni de tus contactos agregados. Comparte la primera idea, foto o video."
                                     },
+                                    illustration = if (!hasAddedContacts && !hasFilter) {
+                                        EmptyIllustrationKind.CONTACTS
+                                    } else {
+                                        EmptyIllustrationKind.MEDIA
+                                    },
                                     actionLabel = if (hasFilter) null else "Crear publicación",
                                     onAction = if (hasFilter) null else {
                                         { showCreatePostModal = true }
@@ -603,17 +610,27 @@ fun HomeFeedScreen(
     }
 
     if (showCreatePostModal) {
-        CreatePostModal(
+        CreatePostBottomSheet(
+            defaultLocation = privateAreaLabel ?: currentUser.locationLabel.orEmpty(),
+            recentMediaUris = recentMediaUris,
             uploadProgress = uploadProgress,
             uploadStageLabel = uploadStageLabel,
             publishError = publishError,
             onClearError = feedViewModel::clearPublishError,
+            onRememberMediaUri = feedViewModel::rememberComposerMediaUri,
             onDismiss = {
                 feedViewModel.clearPublishError()
                 showCreatePostModal = false
             },
-            onPublish = { text, tags, uri ->
-                feedViewModel.publishPost(context, currentUser, text, tags, uri) {
+            onPublish = { text, tags, uri, locationLabel ->
+                feedViewModel.publishPost(
+                    context = context,
+                    author = currentUser,
+                    text = text,
+                    tagsRaw = tags,
+                    mediaUri = uri,
+                    locationLabel = locationLabel
+                ) {
                     showCreatePostModal = false
                 }
             }
@@ -621,12 +638,14 @@ fun HomeFeedScreen(
     }
 
     if (showCreateStoryModal) {
-        CreateStoryModal(
+        CreateStoryBottomSheet(
             defaultLocation = privateAreaLabel ?: currentUser.locationLabel.orEmpty(),
+            recentMediaUris = recentMediaUris,
             uploadProgress = uploadProgress,
             uploadStageLabel = uploadStageLabel,
             publishError = publishError,
             onClearError = feedViewModel::clearPublishError,
+            onRememberMediaUri = feedViewModel::rememberComposerMediaUri,
             onDismiss = {
                 feedViewModel.clearPublishError()
                 showCreateStoryModal = false
@@ -746,576 +765,7 @@ fun HomeFeedScreen(
 }
 
 
-@Composable
-private fun SelectedMediaPreviewCard(
-    uri: Uri,
-    isBusy: Boolean,
-    onRemove: () -> Unit
-) {
-    val context = LocalContext.current
-    val vybColors = LocalVybColors.current
-    val mediaInfo by produceState<ResolvedMediaInfo?>(initialValue = null, key1 = uri) {
-        value = MediaUtils.inspectMediaUri(context, uri)
-    }
-    val previewBmp by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = uri) {
-        value = MediaUtils.loadComposerPreviewBitmap(context, uri)
-    }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = vybColors.nestedSurface),
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                val bmp = previewBmp
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Vista previa seleccionada",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (mediaInfo?.isVideo == true) Icons.Filled.Videocam else Icons.Filled.PermMedia,
-                        contentDescription = null,
-                        tint = vybColors.linkAccent
-                    )
-                }
-                if (mediaInfo?.isVideo == true) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayCircleFilled,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = mediaInfo?.displayName ?: "Archivo listo",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val info = mediaInfo
-                val subtitle = buildString {
-                    append(if (info?.isVideo == true) "Video (se optimizará a MP4 HD)" else "Imagen")
-                    if (info != null && info.sizeBytes > 0L) {
-                        append(" · ")
-                        append(MediaUtils.formatByteSize(info.sizeBytes))
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (!isBusy) {
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Quitar archivo",
-                        tint = vybColors.secondaryText
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineModalErrorBanner(
-    error: String?,
-    onDismiss: () -> Unit
-) {
-    AnimatedVisibility(visible = !error.isNullOrBlank()) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = error.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Cerrar error",
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreatePostModal(
-    uploadProgress: Float?,
-    uploadStageLabel: String?,
-    publishError: String?,
-    onClearError: () -> Unit,
-    onDismiss: () -> Unit,
-    onPublish: (text: String, tagsRaw: String, mediaUri: Uri?) -> Unit
-) {
-    val context = LocalContext.current
-    var text by remember { mutableStateOf("") }
-    var tags by remember { mutableStateOf("") }
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var showCameraChoice by remember { mutableStateOf(false) }
-    var pendingCaptureVideo by remember { mutableStateOf(false) }
-
-    val mediaPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onClearError()
-            selectedUri = uri
-        }
-    }
-
-    val documentPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onClearError()
-            selectedUri = uri
-        }
-    }
-
-    val takePicture = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicture()
-    ) { ok ->
-        if (ok) {
-            onClearError()
-            selectedUri = tempCameraUri
-        }
-    }
-
-    val captureVideo = rememberLauncherForActivityResult(
-        ActivityResultContracts.CaptureVideo()
-    ) { ok ->
-        if (ok) {
-            onClearError()
-            selectedUri = tempCameraUri
-        }
-    }
-
-    val cameraPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            if (pendingCaptureVideo) {
-                val uri = MediaUtils.createTempCameraVideoUri(context)
-                tempCameraUri = uri
-                captureVideo.launch(uri)
-            } else {
-                val uri = MediaUtils.createTempCameraUri(context)
-                tempCameraUri = uri
-                takePicture.launch(uri)
-            }
-        } else {
-            Toast.makeText(context, "Activa el permiso de cámara para capturar.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    Dialog(onDismissRequest = { if (uploadProgress == null) onDismiss() }) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
-                Text("Nueva publicación", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = {
-                        onClearError()
-                        text = it.take(2000)
-                    },
-                    label = { Text("¿Qué quieres compartir?") },
-                    minLines = 3,
-                    maxLines = 6,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = tags,
-                    onValueChange = { tags = it },
-                    label = { Text("Etiquetas (separadas por comas)") },
-                    placeholder = { Text("diseño, café, tecnología") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(12.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            mediaPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        },
-                        enabled = uploadProgress == null,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("post_picker_gallery_button")
-                    ) {
-                        Icon(Icons.Filled.PermMedia, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Galería", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { documentPicker.launch(arrayOf("image/*", "video/*")) },
-                        enabled = uploadProgress == null,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("post_picker_files_button")
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Archivos", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { showCameraChoice = true },
-                        enabled = uploadProgress == null,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("post_picker_camera_button")
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Cámara", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-
-                if (selectedUri != null) {
-                    Spacer(Modifier.height(12.dp))
-                    SelectedMediaPreviewCard(
-                        uri = selectedUri!!,
-                        isBusy = uploadProgress != null,
-                        onRemove = {
-                            onClearError()
-                            selectedUri = null
-                        }
-                    )
-                }
-
-                InlineModalErrorBanner(error = publishError, onDismiss = onClearError)
-
-                if (uploadProgress != null) {
-                    Spacer(Modifier.height(12.dp))
-                    if (!uploadStageLabel.isNullOrBlank()) {
-                        Text(
-                            text = uploadStageLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    LinearProgressIndicator(progress = { uploadProgress }, modifier = Modifier.fillMaxWidth())
-                }
-
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        enabled = uploadProgress == null,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("Cancelar") }
-                    Spacer(Modifier.width(8.dp))
-                    VybPrimaryGradientButton(
-                        text = "Publicar",
-                        enabled = (text.isNotBlank() || selectedUri != null) && uploadProgress == null,
-                        isLoading = uploadProgress != null,
-                        onClick = { onPublish(text, tags, selectedUri) },
-                        modifier = Modifier
-                            .width(136.dp)
-                            .testTag("post_publish_button")
-                    )
-                }
-            }
-        }
-    }
-
-    if (showCameraChoice) {
-        AlertDialog(
-            onDismissRequest = { showCameraChoice = false },
-            title = { Text("Capturar con cámara") },
-            text = { Text("Elige si deseas tomar una fotografía o grabar un video.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showCameraChoice = false
-                        pendingCaptureVideo = false
-                        cameraPermission.launch(android.Manifest.permission.CAMERA)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Tomar foto")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showCameraChoice = false
-                        pendingCaptureVideo = true
-                        cameraPermission.launch(android.Manifest.permission.CAMERA)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Grabar video")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun CreateStoryModal(
-    defaultLocation: String,
-    uploadProgress: Float?,
-    uploadStageLabel: String?,
-    publishError: String?,
-    onClearError: () -> Unit,
-    onDismiss: () -> Unit,
-    onPublish: (uri: Uri, caption: String, location: String) -> Unit
-) {
-    val context = LocalContext.current
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var caption by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf(defaultLocation) }
-    var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
-
-    val galleryPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onClearError()
-            selectedUri = uri
-        }
-    }
-
-    val documentPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onClearError()
-            selectedUri = uri
-        }
-    }
-
-    val takePicture = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicture()
-    ) { ok ->
-        if (ok) {
-            onClearError()
-            selectedUri = tempCameraUri
-        }
-    }
-
-    val cameraPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val uri = MediaUtils.createTempCameraUri(context)
-            tempCameraUri = uri
-            takePicture.launch(uri)
-        } else {
-            Toast.makeText(context, "Activa el permiso de cámara para capturar.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    Dialog(onDismissRequest = { if (uploadProgress == null) onDismiss() }) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
-                Text("Crear historia (24 h)", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            galleryPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        },
-                        enabled = uploadProgress == null,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Icon(Icons.Filled.PermMedia, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Galería", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { documentPicker.launch(arrayOf("image/*", "video/*")) },
-                        enabled = uploadProgress == null,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Archivos", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { cameraPermission.launch(android.Manifest.permission.CAMERA) },
-                        enabled = uploadProgress == null,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Cámara", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (selectedUri != null) {
-                    Spacer(Modifier.height(12.dp))
-                    SelectedMediaPreviewCard(
-                        uri = selectedUri!!,
-                        isBusy = uploadProgress != null,
-                        onRemove = {
-                            onClearError()
-                            selectedUri = null
-                        }
-                    )
-                }
-                InlineModalErrorBanner(error = publishError, onDismiss = onClearError)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { caption = it.take(300) },
-                    label = { Text("Texto o descripción") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = location,
-                    onValueChange = { location = it.take(100) },
-                    label = { Text("Ubicación (opcional)") },
-                    leadingIcon = { Icon(Icons.Filled.LocationOn, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (uploadProgress != null) {
-                    Spacer(Modifier.height(12.dp))
-                    if (!uploadStageLabel.isNullOrBlank()) {
-                        Text(
-                            text = uploadStageLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    LinearProgressIndicator(progress = { uploadProgress }, modifier = Modifier.fillMaxWidth())
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(
-                        onClick = onDismiss,
-                        enabled = uploadProgress == null,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("Cancelar") }
-                    Spacer(Modifier.width(8.dp))
-                    VybPrimaryGradientButton(
-                        text = "Subir historia",
-                        enabled = selectedUri != null && uploadProgress == null,
-                        isLoading = uploadProgress != null,
-                        onClick = { selectedUri?.let { onPublish(it, caption, location) } },
-                        modifier = Modifier.width(150.dp)
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun StoryViewerDialog(

@@ -1,7 +1,9 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AuthCredentialHelper
 import com.example.data.model.RegistrationStep
 import com.example.data.model.RegistrationUiModel
 import com.example.data.model.SinpeVisibility
@@ -31,22 +33,27 @@ class RegistrationViewModel(
         displayName: String,
         email: String?,
         phone: String?,
-        avatarUrl: String?
+        avatarUrl: String?,
+        hasExistingPasswordProvider: Boolean = userRepository.hasEmailPasswordProvider()
     ) {
         if (seeded) return
         seeded = true
-        val suggestedUsername = UserRepository.normalizeUsername(displayName).take(18)
+        val fallbackName = displayName.trim().ifBlank {
+            email?.substringBefore("@")?.replace('.', ' ')?.replace('_', ' ')?.trim().orEmpty()
+        }
+        val suggestedUsername = UserRepository.normalizeUsername(fallbackName).take(18)
         val phone8 = phone?.filter { it.isDigit() }?.takeLast(8) ?: ""
         _uiState.update {
             it.copy(
                 step = RegistrationStep.IDENTITY,
-                displayName = displayName.take(60),
+                displayName = fallbackName.take(60),
                 username = suggestedUsername,
                 phoneDigits = phone8,
-                email = email,
+                email = email?.trim()?.lowercase()?.takeIf { e -> e.isNotBlank() },
                 avatarUrl = avatarUrl,
                 sinpeBank = VybConstants.SINPE_BANKS.first(),
-                quickStatus = VybConstants.QUICK_STATUSES.first()
+                quickStatus = VybConstants.QUICK_STATUSES.first(),
+                hasExistingPasswordProvider = hasExistingPasswordProvider
             )
         }
         if (suggestedUsername.length >= 3) {
@@ -170,7 +177,7 @@ class RegistrationViewModel(
         _uiState.update { it.copy(step = RegistrationStep.SINPE_SETUP, errorMessage = null) }
     }
 
-    fun submitRegistration(isVerified: Boolean) {
+    fun submitRegistration(context: Context, isVerified: Boolean) {
         val state = _uiState.value
         if (!state.isIdentityStepValid) {
             _uiState.update { it.copy(step = RegistrationStep.IDENTITY) }
@@ -185,33 +192,45 @@ class RegistrationViewModel(
             }
             return
         }
-        if (state.password.length < 8) {
-            _uiState.update {
-                it.copy(errorMessage = "Define una contraseña de al menos 8 caracteres para continuar.")
+
+        val cleanPassword = AuthCredentialHelper.sanitizePassword(state.password)
+        val cleanConfirm = AuthCredentialHelper.sanitizePassword(state.confirmPassword)
+        val keepExistingPassword = state.hasExistingPasswordProvider &&
+            cleanPassword.isEmpty() &&
+            cleanConfirm.isEmpty()
+
+        if (!keepExistingPassword) {
+            val passError = AuthCredentialHelper.validatePassword(cleanPassword)
+            if (passError != null) {
+                _uiState.update { it.copy(errorMessage = passError) }
+                return
             }
-            return
-        }
-        if (state.password != state.confirmPassword) {
-            _uiState.update {
-                it.copy(errorMessage = "Las contraseñas no coinciden.")
+            val confirmError = AuthCredentialHelper.validatePasswordConfirmation(cleanPassword, cleanConfirm)
+            if (confirmError != null) {
+                _uiState.update { it.copy(errorMessage = confirmError) }
+                return
             }
-            return
         }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
-            val linkResult = userRepository.linkPasswordCredential(
-                password = state.password,
-                contactEmail = state.email
-            )
-            val authEmail = linkResult.getOrElse { err ->
-                _uiState.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = err.localizedMessage ?: "No se pudo guardar la contraseña."
-                    )
+            val authEmail = if (keepExistingPassword) {
+                state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ?: "u_${currentUserId.lowercase().take(24)}@vyb.cr"
+            } else {
+                val linkResult = userRepository.linkPasswordCredential(
+                    password = cleanPassword,
+                    contactEmail = state.email
+                )
+                linkResult.getOrElse { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = err.localizedMessage ?: "No se pudo guardar la contraseña."
+                        )
+                    }
+                    return@launch
                 }
-                return@launch
             }
 
             val result = userRepository.saveFullProfile(
@@ -230,7 +249,18 @@ class RegistrationViewModel(
                 sinpeVisibility = state.sinpeVisibility
             )
             if (result.isSuccess) {
-                _uiState.update { it.copy(isSaving = false) }
+                if (!keepExistingPassword) {
+                    val savedLoginId = state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                        ?: "@${state.cleanUsername}"
+                    AuthCredentialHelper.savePasswordCredential(
+                        context = context,
+                        id = savedLoginId,
+                        password = cleanPassword
+                    )
+                } else {
+                    AuthCredentialHelper.commitAutofill(context)
+                }
+                _uiState.update { it.copy(isSaving = false, password = "", confirmPassword = "") }
             } else {
                 _uiState.update {
                     it.copy(

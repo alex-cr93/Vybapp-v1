@@ -40,21 +40,21 @@ data class VybExtendedColors(
 
 val LocalVybColors = staticCompositionLocalOf {
     VybExtendedColors(
-        isDark = false,
-        hairlineBorder = LightBorder,
-        sinpeEmerald = SinpeEmeraldDark,
-        sinpeContainer = SinpeEmeraldTintLight,
-        sinpeOnContainer = SinpeEmeraldDark,
-        subtleSurface = LightSubtleSurface,
-        nestedSurface = LightNestedSurface,
-        secondaryText = LightTextSecondary,
-        chatCanvas = LightChatCanvas,
-        incomingBubbleBg = LightSurface,
-        incomingBubbleBorder = LightIncomingBubbleBorder,
-        senderBubbleBorder = Color(0x4DFFFFFF),
-        cardElevationDp = 2.dp,
-        linkAccent = LightLinkAccent,
-        missedAccent = VybErrorLight
+        isDark = true,
+        hairlineBorder = AmoledBorder,
+        sinpeEmerald = SinpeEmeraldBright,
+        sinpeContainer = SinpeEmeraldTintDark,
+        sinpeOnContainer = Color(0xFFA7F3D0),
+        subtleSurface = DarkSubtleSurface,
+        nestedSurface = DarkNestedSurface,
+        secondaryText = DarkTextSecondary,
+        chatCanvas = DarkChatCanvas,
+        incomingBubbleBg = AmoledSurface,
+        incomingBubbleBorder = AmoledBorder,
+        senderBubbleBorder = Color(0x3DFFFFFF),
+        cardElevationDp = 0.dp,
+        linkAccent = DarkLinkAccent,
+        missedAccent = VybErrorDark
     )
 }
 
@@ -63,11 +63,11 @@ private val VybLightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE0E7FF),
     onPrimaryContainer = VybDeepIndigo,
-    secondary = VybViolet,
+    secondary = VybIndigo,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF3E8FF),
-    onSecondaryContainer = Color(0xFF4C1D95),
-    tertiary = VybMagenta,
+    secondaryContainer = Color(0xFFE0E7FF),
+    onSecondaryContainer = Color(0xFF312E81),
+    tertiary = SinpeEmeraldDark,
     onTertiary = Color.White,
     background = LightCanvas,
     onBackground = LightTextPrimary,
@@ -82,16 +82,16 @@ private val VybLightColorScheme = lightColorScheme(
 )
 
 private val VybAmoledDarkColorScheme = darkColorScheme(
-    primary = VybSkyBlue,
+    primary = VybElectricBlue,
     onPrimary = Color.White,
     primaryContainer = Color(0xFF172554),
-    onPrimaryContainer = Color(0xFFBAE6FD),
-    secondary = VybViolet,
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = VybIndigo,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFF2E1065),
-    onSecondaryContainer = Color(0xFFE9D5FF),
-    tertiary = VybMagenta,
-    onTertiary = Color.White,
+    secondaryContainer = Color(0xFF1E1B4B),
+    onSecondaryContainer = Color(0xFFE0E7FF),
+    tertiary = SinpeEmeraldBright,
+    onTertiary = Color.Black,
     background = AmoledCanvas,
     onBackground = DarkTextPrimary,
     surface = AmoledSurface,
@@ -101,20 +101,20 @@ private val VybAmoledDarkColorScheme = darkColorScheme(
     outline = AmoledBorder,
     outlineVariant = AmoledBorder,
     error = VybErrorDark,
-    onError = Color.Black
+    onError = Color.White
 )
 
 val VybShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
 fun VYBTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.AMOLED,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -136,9 +136,9 @@ fun VYBTheme(
             nestedSurface = DarkNestedSurface,
             secondaryText = DarkTextSecondary,
             chatCanvas = DarkChatCanvas,
-            incomingBubbleBg = AmoledSurfaceVariant,
-            incomingBubbleBorder = Color(0x3D6488EA),
-            senderBubbleBorder = Color(0x47FFFFFF),
+            incomingBubbleBg = AmoledSurface,
+            incomingBubbleBorder = AmoledBorder,
+            senderBubbleBorder = Color(0x3DFFFFFF),
             cardElevationDp = 0.dp,
             linkAccent = DarkLinkAccent,
             missedAccent = VybErrorDark

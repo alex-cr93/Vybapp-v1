@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -89,6 +90,7 @@ import com.example.data.model.VybConstants
 import com.example.data.repository.UserRepository
 import com.example.ui.components.ThemeSelectorRow
 import com.example.ui.components.VybAvatar
+import com.example.ui.components.VybLogoBadge
 import com.example.ui.theme.LocalVybColors
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
@@ -233,11 +235,11 @@ fun ProfileSettingsNavigator(
                         ProfileSettingsPage.LIST -> {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(22.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
-                                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -300,6 +302,32 @@ fun ProfileSettingsNavigator(
                                             onClick = { onSelectPage(ProfileSettingsPage.ACCOUNT) }
                                         )
                                     }
+                                }
+                            }
+                            item(key = "settings_brand_footer") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 20.dp, bottom = 8.dp)
+                                        .testTag("settings_brand_footer"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VybLogoBadge(size = 42.dp)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "VYB — Conecta · Comparte · Vibra",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Versión 1.0.0",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = vybColors.secondaryText,
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                             }
                         }

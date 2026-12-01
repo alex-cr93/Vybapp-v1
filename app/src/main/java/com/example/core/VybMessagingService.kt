@@ -69,19 +69,21 @@ class VybMessagingService : FirebaseMessagingService() {
         val title = data["title"]?.takeIf { it.isNotBlank() }
             ?: notif?.title?.takeIf { it.isNotBlank() }
             ?: data["senderName"]?.takeIf { it.isNotBlank() }
-            ?: when (channelType) {
-                "call" -> "Llamada entrante VYB"
-                "sinpe" -> "Cobro SINPE Móvil"
-                "request" -> "Nueva solicitud de chat"
-                "buzz" -> "Nuevo bip en VYB"
+            ?: when {
+                rawType == "live_location" -> "Ubicación en tiempo real"
+                channelType == "call" -> "Llamada entrante VYB"
+                channelType == "sinpe" -> "Cobro SINPE Móvil"
+                channelType == "request" -> "Nueva solicitud de chat"
+                channelType == "buzz" -> "Nuevo bip en VYB"
                 else -> "Nuevo mensaje en VYB"
             }
 
         val body = data["body"]?.takeIf { it.isNotBlank() }
             ?: notif?.body?.takeIf { it.isNotBlank() }
             ?: data["text"]?.takeIf { it.isNotBlank() }
-            ?: when (channelType) {
-                "buzz" -> "Te envió un bip"
+            ?: when {
+                rawType == "live_location" -> "Compartió su ubicación en tiempo real."
+                channelType == "buzz" -> "Te envió un bip"
                 else -> "Tienes un mensaje nuevo en VYB."
             }
 

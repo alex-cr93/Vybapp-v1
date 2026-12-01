@@ -158,14 +158,28 @@ class ChatViewModel(
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
+    val contactsState: StateFlow<List<SavedContact>> = userRepository.observeContacts(currentUserId)
+        .catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val filteredChatsState: StateFlow<UiState<List<Chat>>> = combine(
         rawChatsState,
         _chatSearch,
-        _chatFilter
-    ) { state, query, filter ->
+        _chatFilter,
+        _peerProfiles,
+        contactsState
+    ) { state, query, filter, peerProfilesMap, contacts ->
         when (state) {
             is UiState.Success -> {
                 val q = query.trim().lowercase()
+                val qNoAt = q.removePrefix("@")
+                val contactsByUid = contacts.associateBy { it.contactUid }
                 val filtered = state.data.filter { chat ->
                     val matchesType = when (filter) {
                         ChatFilter.ALL -> true
@@ -173,11 +187,32 @@ class ChatViewModel(
                         ChatFilter.GROUP -> chat.chatType == "group"
                         ChatFilter.REQUESTS -> false
                     }
-                    val displayTitle = resolveChatDisplayTitle(chat, currentUserId).lowercase()
-                    val matchesQuery = q.isBlank() ||
-                        displayTitle.contains(q) ||
-                        chat.lastMessageText.lowercase().contains(q)
-                    matchesType && matchesQuery
+                    if (!matchesType) return@filter false
+                    if (q.isBlank()) return@filter true
+
+                    val peerUid = if (chat.chatType == "direct") {
+                        resolvePeerUid(chat, currentUserId)
+                    } else null
+                    val livePeer = peerUid?.let { peerProfilesMap[it] }
+                    val savedPeer = peerUid?.let { contactsByUid[it] }
+
+                    val displayTitle = (livePeer?.displayName?.takeIf { it.isNotBlank() }
+                        ?: resolveChatDisplayTitle(chat, currentUserId)).lowercase()
+                    val peerUsername = (livePeer?.username?.takeIf { it.isNotBlank() }
+                        ?: savedPeer?.username.orEmpty()).lowercase()
+                    val participantNamesMatch = chat.participantNames.values.any {
+                        it.lowercase().contains(q)
+                    }
+                    val participantUsernamesMatch = chat.participantUids.any { uid ->
+                        val u = (peerProfilesMap[uid]?.username ?: contactsByUid[uid]?.username).orEmpty().lowercase()
+                        u.isNotBlank() && (u.contains(qNoAt) || "@$u".contains(q))
+                    }
+
+                    displayTitle.contains(q) ||
+                        chat.lastMessageText.lowercase().contains(q) ||
+                        (peerUsername.isNotBlank() && (peerUsername.contains(qNoAt) || "@$peerUsername".contains(q))) ||
+                        participantNamesMatch ||
+                        participantUsernamesMatch
                 }
                 UiState.Success(filtered)
             }
@@ -192,16 +227,6 @@ class ChatViewModel(
             } else 0L
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0L)
-
-    val contactsState: StateFlow<List<SavedContact>> = userRepository.observeContacts(currentUserId)
-        .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val selectedChat: StateFlow<Chat?> = combine(rawChatsState, _selectedChatId) { state, chatId ->
         if (state is UiState.Success && chatId != null) {

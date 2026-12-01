@@ -31,6 +31,7 @@ class PreferencesStore(private val context: Context) {
         val LAST_BG_SYNC_EPOCH_MS = longPreferencesKey("last_bg_sync_epoch_ms")
         val NOTIFIED_EVENT_KEYS = stringSetPreferencesKey("notified_event_keys")
         val REQUESTED_PERMISSIONS = stringSetPreferencesKey("requested_permissions")
+        val RECENT_COMPOSER_URIS = stringPreferencesKey("recent_composer_uris")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -43,7 +44,7 @@ class PreferencesStore(private val context: Context) {
 
     val themeMode: Flow<ThemeMode> = safeData.map { prefs ->
         val raw = prefs[Keys.THEME_MODE]
-        ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.SYSTEM
+        ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.AMOLED
     }
 
     val aiModel: Flow<AiModelChoice> = safeData.map { prefs ->
@@ -65,6 +66,28 @@ class PreferencesStore(private val context: Context) {
 
     val requestedPermissions: Flow<Set<String>> = safeData.map { prefs ->
         prefs[Keys.REQUESTED_PERMISSIONS] ?: emptySet()
+    }
+
+    val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
+        prefs[Keys.RECENT_COMPOSER_URIS]
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+    }
+
+    suspend fun rememberComposerMediaUri(uriString: String) {
+        val clean = uriString.trim()
+        if (clean.isBlank()) return
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_COMPOSER_URIS]
+                ?.split("\n")
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val updated = (listOf(clean) + current.filterNot { it == clean }).take(10)
+            prefs[Keys.RECENT_COMPOSER_URIS] = updated.joinToString("\n")
+        }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

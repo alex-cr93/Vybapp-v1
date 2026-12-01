@@ -84,7 +84,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -92,6 +94,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -100,7 +103,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.AuthCredentialHelper
 import com.example.core.QrCodeEncoder
+import com.example.core.vybAutofill
 import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PrivateUser
@@ -743,11 +748,17 @@ fun ProfileScreen(
     }
 
     if (showPasswordModal) {
+        val requiresCurrentPassword = remember(showPasswordModal, privateUser?.hasPasswordAuth) {
+            profileViewModel.hasEmailPasswordProvider()
+        }
         UpdatePasswordDialog(
             username = publicUser.username,
+            requiresCurrentPassword = requiresCurrentPassword,
             isSaving = isSaving,
-            onConfirm = { newPass ->
+            onConfirm = { currentPass, newPass ->
                 profileViewModel.updateAccountPassword(
+                    context = context,
+                    currentPassword = currentPass,
                     newPassword = newPass,
                     currentPublic = publicUser,
                     currentPrivate = privateUser,
@@ -1002,40 +1013,92 @@ private fun EditProfileDialog(
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun UpdatePasswordDialog(
+internal fun UpdatePasswordDialog(
     username: String,
+    requiresCurrentPassword: Boolean,
     isSaving: Boolean,
-    onConfirm: (String) -> Unit,
+    onConfirm: (currentPassword: String?, newPassword: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val vybColors = LocalVybColors.current
+    var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+    var showCurrent by remember { mutableStateOf(false) }
     var showNew by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
 
-    val longEnough = newPassword.length >= 8
-    val matches = confirmPassword.isNotEmpty() && newPassword == confirmPassword
-    val valid = longEnough && matches
+    val cleanCurrent = AuthCredentialHelper.sanitizePassword(currentPassword)
+    val cleanNew = AuthCredentialHelper.sanitizePassword(newPassword)
+    val cleanConfirm = AuthCredentialHelper.sanitizePassword(confirmPassword)
+    val currentOk = !requiresCurrentPassword || cleanCurrent.isNotEmpty()
+    val longEnough = cleanNew.length >= AuthCredentialHelper.MIN_PASSWORD_LENGTH
+    val matches = cleanConfirm.isNotEmpty() && cleanNew == cleanConfirm
+    val valid = currentOk && longEnough && matches
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Contraseña de acceso") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Úsala junto con @$username, tu teléfono (+506) o tu correo para iniciar sesión en otros dispositivos.",
+                    text = if (requiresCurrentPassword) {
+                        "Por seguridad, confirma tu contraseña actual antes de guardar la nueva. Se actualizará en todos tus dispositivos."
+                    } else {
+                        "Úsala junto con @$username, tu teléfono (+506) o tu correo para iniciar sesión en otros dispositivos."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = vybColors.secondaryText
                 )
+                if (requiresCurrentPassword) {
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH) },
+                        label = { Text("Contraseña actual") },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showCurrent = !showCurrent },
+                                modifier = Modifier.testTag("profile_current_password_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showCurrent) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showCurrent) "Ocultar contraseña actual" else "Mostrar contraseña actual"
+                                )
+                            }
+                        },
+                        visualTransformation = if (showCurrent) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next
+                        ),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .vybAutofill(
+                                autofillTypes = listOf(AutofillType.Password),
+                                onFill = { currentPassword = it }
+                            )
+                            .testTag("profile_current_password_input")
+                    )
+                }
                 OutlinedTextField(
                     value = newPassword,
-                    onValueChange = { newPassword = it.take(64) },
+                    onValueChange = { newPassword = it.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH) },
                     label = { Text("Nueva contraseña") },
                     leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                     trailingIcon = {
-                        IconButton(onClick = { showNew = !showNew }) {
+                        IconButton(
+                            onClick = { showNew = !showNew },
+                            modifier = Modifier.testTag("profile_new_password_toggle")
+                        ) {
                             Icon(
                                 imageVector = if (showNew) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                 contentDescription = if (showNew) "Ocultar" else "Mostrar"
@@ -1043,10 +1106,14 @@ private fun UpdatePasswordDialog(
                         }
                     },
                     visualTransformation = if (showNew) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next
+                    ),
                     supportingText = {
                         Text(
-                            text = if (longEnough) "Longitud segura lista" else "Mínimo 8 caracteres (${newPassword.length}/8)",
+                            text = if (longEnough) "Longitud segura lista" else "Mínimo 8 caracteres (${cleanNew.length}/8)",
                             color = if (longEnough) vybColors.sinpeEmerald else vybColors.secondaryText
                         )
                     },
@@ -1054,15 +1121,22 @@ private fun UpdatePasswordDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .vybAutofill(
+                            autofillTypes = listOf(AutofillType.NewPassword),
+                            onFill = { newPassword = it }
+                        )
                         .testTag("profile_new_password_input")
                 )
                 OutlinedTextField(
                     value = confirmPassword,
-                    onValueChange = { confirmPassword = it.take(64) },
+                    onValueChange = { confirmPassword = it.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH) },
                     label = { Text("Confirmar contraseña") },
                     leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                     trailingIcon = {
-                        IconButton(onClick = { showConfirm = !showConfirm }) {
+                        IconButton(
+                            onClick = { showConfirm = !showConfirm },
+                            modifier = Modifier.testTag("profile_confirm_password_toggle")
+                        ) {
                             Icon(
                                 imageVector = if (showConfirm) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                 contentDescription = if (showConfirm) "Ocultar" else "Mostrar"
@@ -1070,7 +1144,11 @@ private fun UpdatePasswordDialog(
                         }
                     },
                     visualTransformation = if (showConfirm) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done
+                    ),
                     isError = confirmPassword.isNotEmpty() && !matches,
                     supportingText = {
                         val txt = when {
@@ -1089,13 +1167,17 @@ private fun UpdatePasswordDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .vybAutofill(
+                            autofillTypes = listOf(AutofillType.NewPassword),
+                            onFill = { confirmPassword = it }
+                        )
                         .testTag("profile_confirm_password_input")
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(newPassword) },
+                onClick = { onConfirm(cleanCurrent.takeIf { requiresCurrentPassword }, cleanNew) },
                 enabled = valid && !isSaving,
                 modifier = Modifier.testTag("profile_save_password_button")
             ) {

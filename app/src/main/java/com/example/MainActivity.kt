@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
             val preferencesStore = remember { PreferencesStore(context.applicationContext) }
             val connectivityObserver = remember { ConnectivityObserver(context.applicationContext) }
 
-            val themeMode by preferencesStore.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val themeMode by preferencesStore.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.AMOLED)
             val isOnline by connectivityObserver.observeIsOnline().collectAsStateWithLifecycle(initialValue = true)
 
             val auth = remember { Firebase.auth }
@@ -1137,7 +1137,7 @@ private fun VybMainScaffold(
             target.openCallsTab -> navigateToRoute(RouteLlamadas)
             target.openRequestsTab -> {
                 chatViewModel.openChat(null)
-                chatViewModel.setChatFilter(ChatFilter.REQUESTS)
+                chatViewModel.setChatFilter(ChatFilter.ALL)
                 navigateToRoute(RouteChats)
             }
             !target.targetChatId.isNullOrBlank() -> {
@@ -1173,11 +1173,11 @@ private fun VybMainScaffold(
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(28.dp),
+                            shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                            tonalElevation = 4.dp,
-                            shadowElevation = 6.dp
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            tonalElevation = vybColors.cardElevationDp,
+                            shadowElevation = 4.dp
                         ) {
                             NavigationBar(
                                 containerColor = Color.Transparent,
@@ -1198,7 +1198,7 @@ private fun VybMainScaffold(
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.primary,
                                             selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                                             unselectedIconColor = vybColors.secondaryText,
                                             unselectedTextColor = vybColors.secondaryText
                                         ),
@@ -1259,7 +1259,7 @@ private fun VybMainScaffold(
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                                     unselectedIconColor = vybColors.secondaryText,
                                     unselectedTextColor = vybColors.secondaryText
                                 ),
@@ -1453,7 +1453,7 @@ private fun VybMainScaffold(
                                 when {
                                     banner.openRequestsTab -> {
                                         chatViewModel.openChat(null)
-                                        chatViewModel.setChatFilter(ChatFilter.REQUESTS)
+                                        chatViewModel.setChatFilter(ChatFilter.ALL)
                                         navigateToRoute(RouteChats)
                                     }
                                     !banner.targetChatId.isNullOrBlank() -> {

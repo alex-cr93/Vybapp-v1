@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AuthCredentialHelper
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.PreferencesStore
@@ -349,24 +350,47 @@ class ProfileViewModel(
         }
     }
 
+    fun hasEmailPasswordProvider(): Boolean = userRepository.hasEmailPasswordProvider()
+
     fun updateAccountPassword(
+        context: Context,
+        currentPassword: String?,
         newPassword: String,
         currentPublic: PublicUser,
         currentPrivate: PrivateUser?,
         onSuccess: () -> Unit = {}
     ) {
+        val cleanNew = AuthCredentialHelper.sanitizePassword(newPassword)
+        val validationErr = AuthCredentialHelper.validatePassword(cleanNew, "La nueva contraseña")
+        if (validationErr != null) {
+            _actionMessage.value = validationErr
+            return
+        }
+        val cleanCurrent = currentPassword?.let { AuthCredentialHelper.sanitizePassword(it) }
+            ?.takeIf { it.isNotEmpty() }
+
         viewModelScope.launch {
             _isSaving.value = true
             val res = userRepository.updatePasswordAndSyncAliases(
-                newPassword = newPassword,
+                newPassword = cleanNew,
                 username = currentPublic.username,
                 phone = currentPrivate?.phone,
                 contactEmail = currentPrivate?.email,
-                existingAuthEmail = currentPrivate?.authEmail
+                existingAuthEmail = currentPrivate?.authEmail,
+                currentPassword = cleanCurrent
             )
             _isSaving.value = false
             if (res.isSuccess) {
-                _actionMessage.value = "Contraseña guardada. Ya puedes usarla en cualquier dispositivo."
+                val savedAuthEmail = res.getOrNull()
+                val credentialId = currentPrivate?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ?: savedAuthEmail?.takeIf { !it.endsWith("@vyb.cr", ignoreCase = true) }
+                    ?: "@${currentPublic.username}"
+                AuthCredentialHelper.savePasswordCredential(
+                    context = context,
+                    id = credentialId,
+                    password = cleanNew
+                )
+                _actionMessage.value = "Contraseña guardada y sincronizada. Ya puedes usarla en cualquier dispositivo."
                 onSuccess()
             } else {
                 _actionMessage.value = res.exceptionOrNull()?.localizedMessage
