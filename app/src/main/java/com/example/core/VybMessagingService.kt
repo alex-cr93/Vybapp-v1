@@ -75,7 +75,7 @@ class VybMessagingService : FirebaseMessagingService() {
             ?: when {
                 rawType == "live_location" -> "Ubicación en tiempo real"
                 channelType == "call" -> "Llamada entrante VYB"
-                channelType == "sinpe" -> "Cobro SINPE Móvil"
+                channelType == "sinpe" -> "Cuenta compartida"
                 channelType == "request" -> "Nueva solicitud de chat"
                 channelType == "buzz" -> "Nuevo bip en VYB"
                 else -> "Nuevo mensaje en VYB"

@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
@@ -59,7 +60,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Home
@@ -129,16 +129,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.ActiveChatTracker
+import com.example.core.AppUpdateDialog
+import com.example.core.AppUpdateManager
+import com.example.core.AppUpdateUiState
 import com.example.core.CallSoundManager
 import com.example.core.ConnectivityObserver
 import com.example.core.CrashDiagnosticReport
 import com.example.core.FirebaseInitStatus
 import com.example.core.NotificationHelper
 import com.example.core.NotificationNavTarget
+import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PermissionFeature
+import com.example.core.PermissionHelper
 import com.example.core.PreferencesStore
 import com.example.core.PushNotificationRegistrar
 import com.example.core.StartupCrashGuard
-import com.example.core.VybPermissionsHelper
 import com.example.core.configureAppCheck
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -163,7 +168,6 @@ import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.HomeFeedScreen
 import com.example.ui.screens.OnboardingProfileScreen
-import com.example.ui.screens.PermissionsOnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VYBTheme
@@ -299,7 +303,7 @@ class MainActivity : ComponentActivity() {
 
             var showLaunchSplash by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) {
-                delay(1250L)
+                delay(380L)
                 showLaunchSplash = false
             }
 
@@ -560,9 +564,9 @@ private fun VybPreviousCrashDialog(
 private fun VybLaunchSplashOverlay(visible: Boolean) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(150)),
-        exit = fadeOut(tween(340, easing = FastOutSlowInEasing)) +
-            scaleOut(targetScale = 1.08f, animationSpec = tween(340, easing = FastOutSlowInEasing))
+        enter = fadeIn(tween(110)),
+        exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 1.05f, animationSpec = tween(220, easing = FastOutSlowInEasing))
     ) {
         val logoScale = remember { Animatable(0.72f) }
         val haloAlpha = remember { Animatable(0f) }
@@ -677,16 +681,11 @@ private fun AuthenticatedVybShell(
     onConsumeNavTarget: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? ComponentActivity
     val vybColors = LocalVybColors.current
     val dbId = remember { context.applicationContext.getString(R.string.firestore_database_id) }
     val db = remember(dbId) { FirebaseFirestore.getInstance(dbId) }
 
     val userRepo = remember(db) { UserRepository(db) }
-    val requestedPermissionsHistory by preferencesStore.requestedPermissions.collectAsStateWithLifecycle(initialValue = emptySet())
-    val permissionsSnapshot = remember(permissionCheckNonce, requestedPermissionsHistory) {
-        VybPermissionsHelper.snapshot(context, activity, requestedPermissionsHistory)
-    }
 
     LaunchedEffect(fbUser.uid) {
         PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
@@ -815,13 +814,6 @@ private fun AuthenticatedVybShell(
                     isAccountVerified = fbUser.isEmailVerified || !fbUser.phoneNumber.isNullOrBlank(),
                     onSignOut = { authViewModel.signOut(context) }
                 )
-            } else if (!permissionsSnapshot.allRequiredGranted) {
-                PermissionsOnboardingScreen(
-                    snapshot = permissionsSnapshot,
-                    preferencesStore = preferencesStore,
-                    onRefreshPermissions = onRefreshPermissions,
-                    onSignOut = { authViewModel.signOut(context) }
-                )
             } else {
                 VybMainScaffold(
                     db = db,
@@ -928,8 +920,15 @@ private fun VybMainScaffold(
 
     var assistantRequest by remember { mutableStateOf<AssistantLaunchRequest?>(null) }
     var pendingCall by remember { mutableStateOf<PendingAnyCallRequest?>(null) }
+    var callPermissionDenialFeature by remember { mutableStateOf<PermissionFeature?>(null) }
     var lastNotifiedCallId by remember { mutableStateOf<String?>(null) }
     var inAppBanner by remember { mutableStateOf<InAppNotificationBannerData?>(null) }
+
+    val appUpdateManager = remember(context, preferencesStore) {
+        AppUpdateManager(context, preferencesStore)
+    }
+    val updateUiState by appUpdateManager.state.collectAsStateWithLifecycle()
+    var manualUpdateCheckRequested by remember { mutableStateOf(false) }
 
     var chatsHydrated by remember(publicUser.userId) { mutableStateOf(false) }
     var seenChatMsgTimestamps by remember(publicUser.userId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -981,23 +980,50 @@ private fun VybMainScaffold(
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            scope.launch {
+        scope.launch {
+            if (granted) {
+                PermissionHelper.recordGranted(context, Manifest.permission.POST_NOTIFICATIONS)
                 PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
             }
         }
     }
 
-    LaunchedEffect(publicUser.userId) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    // Prompt POST_NOTIFICATIONS cleanly once on the Home screen (Android 13+)
+    LaunchedEffect(publicUser.userId, currentDest?.route) {
+        val onHomeScreen = currentDest == null || currentDest.hasRoute<RouteInicio>()
+        if (onHomeScreen &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !notificationPermissionAsked &&
             !NotificationHelper.hasNotificationPermission(context)
         ) {
             notificationPermissionAsked = true
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val alreadyPrompted = preferencesStore.hasPromptedNotificationsOnce()
+            if (!alreadyPrompted) {
+                preferencesStore.markNotificationsPromptedOnce()
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
+    }
+
+    // Silent OTA update check (every 24h) + push sync
+    LaunchedEffect(publicUser.userId) {
         PushNotificationRegistrar.scheduleBackgroundSync(context)
         PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+        appUpdateManager.checkForUpdatesSilentlyIfDue()
+    }
+
+    LaunchedEffect(updateUiState, manualUpdateCheckRequested) {
+        if (manualUpdateCheckRequested && updateUiState is AppUpdateUiState.UpToDate) {
+            manualUpdateCheckRequested = false
+            Toast.makeText(
+                context,
+                "VYB ya está en su versión más reciente.",
+                Toast.LENGTH_SHORT
+            ).show()
+            appUpdateManager.dismissDialog()
+        } else if (manualUpdateCheckRequested && updateUiState !is AppUpdateUiState.Checking) {
+            manualUpdateCheckRequested = false
+        }
     }
 
     LaunchedEffect(privateUser?.userId, cachedFcmToken) {
@@ -1013,9 +1039,16 @@ private fun VybMainScaffold(
         val req = pendingCall
         pendingCall = null
         if (req != null) {
-            val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true
-            val videoOk = !req.isVideo || grants[Manifest.permission.CAMERA] == true
+            val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
+                PermissionHelper.hasAudioPermission(context)
+            val videoOk = !req.isVideo ||
+                grants[Manifest.permission.CAMERA] == true ||
+                PermissionHelper.hasCameraPermission(context)
             if (audioOk && videoOk) {
+                scope.launch {
+                    PermissionHelper.recordGranted(context, Manifest.permission.RECORD_AUDIO)
+                    if (req.isVideo) PermissionHelper.recordGranted(context, Manifest.permission.CAMERA)
+                }
                 when (req) {
                     is PendingAnyCallRequest.Direct -> {
                         callViewModel.startOutgoingCall(
@@ -1043,11 +1076,23 @@ private fun VybMainScaffold(
                     }
                 }
             } else {
-                Toast.makeText(
-                    context,
-                    "Se requieren permisos de micrófono y cámara para iniciar la llamada.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val missingPerm = if (!audioOk) {
+                    Manifest.permission.RECORD_AUDIO
+                } else {
+                    Manifest.permission.CAMERA
+                }
+                val feature = if (!audioOk) PermissionFeature.MICROPHONE else PermissionFeature.CAMERA
+                scope.launch {
+                    if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, missingPerm)) {
+                        callPermissionDenialFeature = feature
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Activa micrófono y cámara para iniciar la llamada.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
         }
     }
@@ -1223,10 +1268,11 @@ private fun VybMainScaffold(
         seenChatMsgTimestamps = currentMap
 
         if (updatedUnreadChat != null) {
-            val isSinpe = updatedUnreadChat.lastMessageText.contains("SINPE", ignoreCase = true) ||
+            val isBillSplit = updatedUnreadChat.lastMessageText.contains("Dividir cuenta", ignoreCase = true) ||
+                updatedUnreadChat.lastMessageText.contains("Cuenta compartida", ignoreCase = true) ||
                 updatedUnreadChat.lastMessageText.contains("₡")
             val isBuzz = ChatViewModel.isBuzzPreviewText(updatedUnreadChat.lastMessageText)
-            val shouldAlert = if (isSinpe) {
+            val shouldAlert = if (isBillSplit) {
                 privateUser?.sinpeAlertsEnabled != false
             } else {
                 privateUser?.soundEnabled != false
@@ -1243,7 +1289,7 @@ private fun VybMainScaffold(
                 }
                 val channelType = when {
                     isBuzz -> "buzz"
-                    isSinpe -> "sinpe"
+                    isBillSplit -> "sinpe"
                     else -> "chat"
                 }
                 if (isNewEvent) {
@@ -1526,6 +1572,10 @@ private fun VybMainScaffold(
                     NavHost(
                         navController = navController,
                         startDestination = RouteInicio,
+                        enterTransition = { fadeIn(tween(170, easing = FastOutSlowInEasing)) },
+                        exitTransition = { fadeOut(tween(130, easing = FastOutSlowInEasing)) },
+                        popEnterTransition = { fadeIn(tween(170, easing = FastOutSlowInEasing)) },
+                        popExitTransition = { fadeOut(tween(130, easing = FastOutSlowInEasing)) },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         composable<RouteInicio> {
@@ -1614,6 +1664,10 @@ private fun VybMainScaffold(
                                 isAccountVerified = isAccountVerified,
                                 fcmToken = privateUser?.fcmToken ?: cachedFcmToken,
                                 widthSizeClass = widthSizeClass,
+                                onCheckForUpdates = {
+                                    manualUpdateCheckRequested = true
+                                    scope.launch { appUpdateManager.checkForUpdates(silent = false) }
+                                },
                                 onSignOut = onSignOut
                             )
                         }
@@ -1647,13 +1701,13 @@ private fun VybMainScaffold(
                 val banner = inAppBanner
                 if (banner != null) {
                     val accentColor = when (banner.channelType) {
-                        "sinpe" -> vybColors.sinpeEmerald
-                        "call" -> vybColors.sinpeEmerald
-                        "buzz" -> Color(0xFF00B4FF)
-                        else -> VybElectricBlue
+                        "sinpe" -> vybColors.sageGreen
+                        "call" -> vybColors.sageGreen
+                        "buzz" -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.primary
                     }
                     val bannerIcon = when (banner.channelType) {
-                        "sinpe" -> Icons.Filled.PhoneAndroid
+                        "sinpe" -> Icons.AutoMirrored.Filled.ReceiptLong
                         "request" -> Icons.Filled.MarkChatUnread
                         "call" -> Icons.Filled.Call
                         "buzz" -> Icons.Filled.Bolt
@@ -1760,30 +1814,25 @@ private fun VybMainScaffold(
                 },
                 onInsertToneIntoChat = { rewrittenText ->
                     req.chat?.let { c ->
-                        val effectiveBank = privateUser?.sinpeBank?.takeIf { it.isNotBlank() }
-                            ?: publicUser.sinpeBank.ifBlank { "BAC Credomatic" }
                         chatViewModel.sendMessageOrCommand(
                             chat = c,
                             sender = publicUser,
                             senderPhone = privateUser?.phone,
                             rawText = rewrittenText,
-                            senderBank = effectiveBank,
+                            senderBank = "",
                             onMentionAssistant = {}
                         )
                     }
                 },
                 onSendSinpeFromReceipt = { totalAmount, splitCount, reason ->
                     req.chat?.let { c ->
-                        val effectiveBank = privateUser?.sinpeBank?.takeIf { it.isNotBlank() }
-                            ?: publicUser.sinpeBank.ifBlank { "BAC Credomatic" }
-                        chatViewModel.sendSinpeCard(
+                        chatViewModel.sendBillSplit(
                             chat = c,
                             sender = publicUser,
-                            senderPhone = privateUser?.phone,
-                            totalAmount = totalAmount,
-                            splitCount = splitCount,
-                            reason = reason,
-                            senderBank = effectiveBank
+                            title = reason.ifBlank { "Cuenta compartida" },
+                            subtotalColones = totalAmount,
+                            includeServiceTenPercent = false,
+                            splitCount = splitCount.coerceAtLeast(1)
                         )
                     }
                 },
@@ -1800,6 +1849,29 @@ private fun VybMainScaffold(
                 activeCall = activeCall,
                 currentUserId = publicUser.userId,
                 callViewModel = callViewModel
+            )
+        }
+
+        // Native OTA APK self-updater dialog
+        AppUpdateDialog(
+            state = updateUiState,
+            onUpdateNow = { release ->
+                scope.launch { appUpdateManager.downloadAndInstall(context, release) }
+            },
+            onInstallReadyApk = { apkFile ->
+                appUpdateManager.launchApkInstaller(context, apkFile)
+            },
+            onDismiss = { appUpdateManager.dismissDialog() }
+        )
+
+        // Optional permanent-denial bottom sheet for call permissions
+        callPermissionDenialFeature?.let { feature ->
+            PermissionDenialBottomSheet(
+                feature = feature,
+                onDismiss = { callPermissionDenialFeature = null },
+                onOpenSettings = {
+                    PermissionHelper.openAppSettings(context)
+                }
             )
         }
     }

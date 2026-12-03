@@ -138,10 +138,10 @@ object NotificationHelper {
                     },
                     NotificationChannel(
                         CHANNEL_SINPE,
-                        "Alertas SINPE Móvil",
+                        "Cuentas compartidas",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "Cobros y confirmaciones SINPE en tus chats"
+                        description = "Divisiones de cuentas y actualizaciones en tus chats"
                         enableLights(true)
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0L, 220L, 100L, 220L)

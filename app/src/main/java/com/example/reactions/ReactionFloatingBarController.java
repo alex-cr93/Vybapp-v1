@@ -48,20 +48,20 @@ public final class ReactionFloatingBarController {
         void onReactionSelected(@NonNull VybReaction reaction);
     }
 
-    private static final int DARK_BAR_BG = Color.argb(232, 17, 19, 24);
-    private static final int DARK_BAR_BORDER = Color.argb(190, 31, 36, 48);
-    private static final int DARK_LABEL_BG = Color.argb(244, 17, 19, 24);
-    private static final int DARK_LABEL_BORDER = Color.argb(185, 37, 99, 235);
+    private static final int DARK_BAR_BG = Color.argb(238, 20, 20, 20);
+    private static final int DARK_BAR_BORDER = Color.argb(220, 38, 41, 48);
+    private static final int DARK_LABEL_BG = Color.argb(246, 20, 20, 20);
+    private static final int DARK_LABEL_BORDER = Color.argb(215, 37, 99, 235);
     private static final int DARK_LABEL_TEXT = Color.parseColor("#FFFFFF");
-    private static final int DARK_ACTIVE_SLOT_GLOW = Color.argb(56, 37, 99, 235);
+    private static final int DARK_ACTIVE_SLOT_GLOW = Color.argb(68, 37, 99, 235);
     private static final int DARK_ACTIVE_SLOT_BORDER = Color.parseColor("#2563EB");
 
     private static final int LIGHT_BAR_BG = Color.argb(246, 255, 255, 255);
     private static final int LIGHT_BAR_BORDER = Color.argb(54, 15, 23, 42);
     private static final int LIGHT_LABEL_BG = Color.argb(250, 255, 255, 255);
-    private static final int LIGHT_LABEL_BORDER = Color.argb(90, 37, 99, 235);
+    private static final int LIGHT_LABEL_BORDER = Color.argb(120, 37, 99, 235);
     private static final int LIGHT_LABEL_TEXT = Color.parseColor("#0F172A");
-    private static final int LIGHT_ACTIVE_SLOT_GLOW = Color.argb(28, 37, 99, 235);
+    private static final int LIGHT_ACTIVE_SLOT_GLOW = Color.argb(36, 37, 99, 235);
     private static final int LIGHT_ACTIVE_SLOT_BORDER = Color.parseColor("#2563EB");
 
     private static final long HAPTIC_DURATION_MS = 20L;

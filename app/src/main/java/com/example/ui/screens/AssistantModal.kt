@@ -143,7 +143,7 @@ enum class AssistantToolTab(val label: String) {
     CHAT("Asistente"),
     SUMMARY("Resumen"),
     TONE("Selector de Tono"),
-    RECEIPT("Escáner SINPE")
+    RECEIPT("Dividir cuenta")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -649,7 +649,7 @@ fun AssistantModal(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    "Envíala aquí o escanéala como SINPE",
+                                                    "Envíala aquí o escanéala para dividir cuenta",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = vybColors.secondaryText,
                                                     maxLines = 2,
@@ -659,8 +659,8 @@ fun AssistantModal(
                                             Spacer(Modifier.width(6.dp))
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
-                                                color = vybColors.sinpeEmerald.copy(alpha = 0.14f),
-                                                border = BorderStroke(0.75.dp, vybColors.sinpeEmerald.copy(alpha = 0.45f)),
+                                                color = vybColors.sageGreen.copy(alpha = 0.14f),
+                                                border = BorderStroke(0.75.dp, vybColors.sageGreen.copy(alpha = 0.45f)),
                                                 modifier = Modifier
                                                     .minimumInteractiveComponentSize()
                                                     .heightIn(min = 38.dp)
@@ -679,7 +679,7 @@ fun AssistantModal(
                                                             )
                                                         }
                                                     }
-                                                    .testTag("assistant_quick_scan_sinpe")
+                                                    .testTag("assistant_quick_scan_receipt")
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -689,14 +689,14 @@ fun AssistantModal(
                                                     Icon(
                                                         imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                                         contentDescription = null,
-                                                        tint = vybColors.sinpeEmerald,
+                                                        tint = vybColors.sageGreen,
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
-                                                        text = "Escanear SINPE",
+                                                        text = "Dividir factura",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = vybColors.sinpeEmerald,
+                                                        color = vybColors.sageGreen,
                                                         maxLines = 1,
                                                         softWrap = false
                                                     )
@@ -757,7 +757,7 @@ fun AssistantModal(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Filled.AddAPhoto,
-                                                        contentDescription = "Tomar o subir foto de factura SINPE",
+                                                        contentDescription = "Tomar o subir foto de factura",
                                                         tint = VybElectricBlue
                                                     )
                                                 }
@@ -1117,16 +1117,16 @@ fun AssistantModal(
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = vybColors.sinpeEmerald)
+                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = vybColors.sageGreen)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Escáner de facturas SINPE",
+                                        "Escáner para dividir cuenta",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Text(
-                                    "Sube la foto de una factura para leer el total en colones (₡), dividir la cuenta y cobrar por SINPE Móvil.",
+                                    "Sube la foto de una factura para leer el total en colones (₡) y dividir la cuenta entre amigos.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = vybColors.secondaryText
                                 )
@@ -1196,7 +1196,7 @@ fun AssistantModal(
                                         ) {
                                             AsyncImage(
                                                 model = receiptUri,
-                                                contentDescription = "Factura SINPE adjunta",
+                                                contentDescription = "Factura adjunta",
                                                 modifier = Modifier
                                                     .size(56.dp)
                                                     .clip(RoundedCornerShape(10.dp))
@@ -1233,8 +1233,8 @@ fun AssistantModal(
 
                                     Card(
                                         shape = RoundedCornerShape(20.dp),
-                                        colors = CardDefaults.cardColors(containerColor = vybColors.sinpeContainer),
-                                        border = BorderStroke(1.5.dp, vybColors.sinpeEmerald)
+                                        colors = CardDefaults.cardColors(containerColor = vybColors.sageContainer),
+                                        border = BorderStroke(1.5.dp, vybColors.sageGreen)
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(16.dp),
@@ -1244,7 +1244,7 @@ fun AssistantModal(
                                                 Icon(
                                                     Icons.Filled.CheckCircle,
                                                     contentDescription = null,
-                                                    tint = vybColors.sinpeEmerald
+                                                    tint = vybColors.sageGreen
                                                 )
                                                 Spacer(Modifier.width(6.dp))
                                                 Text(
@@ -1268,7 +1268,7 @@ fun AssistantModal(
                                             Text(
                                                 text = "Por persona: ${formatColones(perPerson)}",
                                                 style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                                color = vybColors.sinpeEmerald,
+                                                color = vybColors.sageGreen,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             if (activeChat != null) {
@@ -1282,22 +1282,22 @@ fun AssistantModal(
                                                         onDismiss()
                                                     },
                                                     colors = ButtonDefaults.buttonColors(
-                                                        containerColor = vybColors.sinpeEmerald,
+                                                        containerColor = vybColors.sageGreen,
                                                         contentColor = Color.White
                                                     ),
                                                     shape = RoundedCornerShape(14.dp),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .height(48.dp)
-                                                        .testTag("assistant_send_sinpe_from_receipt")
+                                                        .testTag("assistant_send_bill_split_from_receipt")
                                                 ) {
-                                                    Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
                                                     Spacer(Modifier.width(8.dp))
-                                                    Text("Enviar cobro SINPE al chat")
+                                                    Text("Enviar división de cuenta al chat")
                                                 }
                                             } else {
                                                 Text(
-                                                    "Abre un chat para enviar este cobro SINPE.",
+                                                    "Abre un chat para compartir esta cuenta dividida.",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = vybColors.secondaryText
                                                 )
@@ -1390,9 +1390,9 @@ private fun AssistantHeroWelcomeCard(
                 )
                 AssistantCapabilityItem(
                     icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                    title = "Escanear facturas para SINPE",
+                    title = "Escanear facturas y dividir cuenta",
                     subtitle = "Lee el monto de un recibo y divide la cuenta entre amigos.",
-                    accentColor = vybColors.sinpeEmerald,
+                    accentColor = vybColors.sageGreen,
                     onClick = onOpenReceipt,
                     testTag = "assistant_card_receipt"
                 )

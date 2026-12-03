@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -75,6 +77,9 @@ import com.example.core.LiveLocationCluster
 import com.example.core.LiveLocationClusterer
 import com.example.core.LocationHelper
 import com.example.core.MapsConfigHelper
+import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PermissionFeature
+import com.example.core.PermissionHelper
 import com.example.data.model.Chat
 import com.example.data.model.LiveLocationScope
 import com.example.data.model.LiveLocationShare
@@ -121,8 +126,8 @@ fun LiveLocationActiveBanner(
 
     Surface(
         onClick = onOpenMap,
-        color = vybColors.sinpeEmerald.copy(alpha = 0.12f),
-        border = BorderStroke(0.75.dp, vybColors.sinpeEmerald.copy(alpha = 0.35f)),
+        color = vybColors.sageGreen.copy(alpha = 0.14f),
+        border = BorderStroke(0.75.dp, vybColors.sageGreen.copy(alpha = 0.38f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("chat_live_location_banner")
@@ -138,13 +143,13 @@ fun LiveLocationActiveBanner(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .background(vybColors.sinpeEmerald.copy(alpha = 0.2f)),
+                    .background(vybColors.sageGreen.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.GpsFixed,
                     contentDescription = "Ubicación en vivo",
-                    tint = vybColors.sinpeEmerald,
+                    tint = vybColors.sageGreen,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -153,7 +158,7 @@ fun LiveLocationActiveBanner(
                     text = countLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = vybColors.sinpeEmerald,
+                    color = vybColors.sageGreen,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -167,7 +172,7 @@ fun LiveLocationActiveBanner(
             }
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = vybColors.sinpeEmerald
+                color = vybColors.sageGreen
             ) {
                 Text(
                     text = "Ver mapa",
@@ -202,9 +207,54 @@ fun LiveLocationChatMapSheet(
     val vybColors = LocalVybColors.current
     val scope = rememberCoroutineScope()
     val hasValidMapsKey = remember(context) { MapsConfigHelper.hasValidMapsApiKey(context) }
-    val hasLocationPermission = remember(context) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    var hasLocationPermission by remember(context) {
+        mutableStateOf(PermissionHelper.hasAnyLocationPermission(context))
+    }
+    var showLocationDenialSheet by remember { mutableStateOf(false) }
+    var pendingLocationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            PermissionHelper.hasAnyLocationPermission(context)
+        hasLocationPermission = granted
+        if (granted) {
+            scope.launch {
+                PermissionHelper.recordGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                PermissionHelper.recordGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            val action = pendingLocationAction
+            pendingLocationAction = null
+            action?.invoke()
+        } else {
+            pendingLocationAction = null
+            scope.launch {
+                val showSheet = PermissionHelper.recordDenialAndCheckShouldShowSheet(
+                    context = context,
+                    permission = Manifest.permission.ACCESS_FINE_LOCATION
+                )
+                if (showSheet) {
+                    showLocationDenialSheet = true
+                }
+            }
+        }
+    }
+
+    fun runWithLocationPermission(action: () -> Unit) {
+        if (PermissionHelper.hasAnyLocationPermission(context)) {
+            hasLocationPermission = true
+            action()
+        } else {
+            pendingLocationAction = action
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
     }
 
     val darkMapStyle = remember(context, vybColors.isDark) {
@@ -322,7 +372,23 @@ fun LiveLocationChatMapSheet(
     }
 
     LaunchedEffect(isMapLoaded, sharesCoordSignature, focusedShareUid, localUserLatLng, hasValidMapsKey) {
-        if (!hasValidMapsKey || !isMapLoaded) return@LaunchedEffect
+        if (!hasValidMapsKey) return@LaunchedEffect
+        val immediateTarget = focusedShare?.let { LatLng(it.latitude, it.longitude) }
+            ?: activeShares.firstOrNull()?.let { LatLng(it.latitude, it.longitude) }
+            ?: localUserLatLng
+        if (!isMapLoaded) {
+            if (immediateTarget != null) {
+                runCatching {
+                    cameraPositionState.move(
+                        CameraUpdateFactory.newLatLngZoom(
+                            immediateTarget,
+                            if (activeShares.size <= 1) 15.5f else 13.5f
+                        )
+                    )
+                }
+            }
+            return@LaunchedEffect
+        }
         if (activeShares.isNotEmpty() || focusedShare != null) {
             centerCameraOnActiveTarget()
         } else if (localUserLatLng != null && !didAutoCenterLocalGps) {
@@ -505,7 +571,19 @@ fun LiveLocationChatMapSheet(
                         Surface(
                             onClick = {
                                 focusedShareUid = null
-                                scope.launch { centerCameraOnActiveTarget() }
+                                if (activeShares.isEmpty() && !hasLocationPermission) {
+                                    runWithLocationPermission {
+                                        scope.launch {
+                                            val info = runCatching { LocationHelper(context).fetchPrivateLocation().getOrNull() }.getOrNull()
+                                            if (info != null) {
+                                                localUserLatLng = LatLng(info.latitude, info.longitude)
+                                                centerCameraOnActiveTarget()
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    scope.launch { centerCameraOnActiveTarget() }
+                                }
                             },
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -525,7 +603,7 @@ fun LiveLocationChatMapSheet(
                                 Icon(
                                     imageVector = Icons.Filled.GpsFixed,
                                     contentDescription = "Centrar mapa",
-                                    tint = vybColors.sinpeEmerald,
+                                    tint = vybColors.sageGreen,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -673,7 +751,7 @@ fun LiveLocationChatMapSheet(
                                     },
                                     border = BorderStroke(
                                         1.dp,
-                                        if (share.userId == currentUid) vybColors.sinpeEmerald else vybColors.hairlineBorder
+                                        if (share.userId == currentUid) vybColors.sageGreen else vybColors.hairlineBorder
                                     ),
                                     shadowElevation = 2.dp
                                 ) {
@@ -698,7 +776,7 @@ fun LiveLocationChatMapSheet(
                                                 Text(
                                                     text = distLabel,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = vybColors.sinpeEmerald,
+                                                    color = vybColors.sageGreen,
                                                     maxLines = 1
                                                 )
                                             }
@@ -798,7 +876,11 @@ fun LiveLocationChatMapSheet(
                         } else {
                             Button(
                                 enabled = !isStarting && privacyScope != LiveLocationScope.NOBODY && !groupAtCapacity,
-                                onClick = { tryStartWithPrivacyRules() },
+                                onClick = {
+                                    runWithLocationPermission {
+                                        tryStartWithPrivacyRules()
+                                    }
+                                },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1.3f)
@@ -820,8 +902,10 @@ fun LiveLocationChatMapSheet(
                         }
                         OutlinedButton(
                             onClick = {
-                                onSendStaticLocation()
-                                onDismiss()
+                                runWithLocationPermission {
+                                    onSendStaticLocation()
+                                    onDismiss()
+                                }
                             },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -867,6 +951,16 @@ fun LiveLocationChatMapSheet(
             }
         )
     }
+    if (showLocationDenialSheet) {
+        PermissionDenialBottomSheet(
+            feature = PermissionFeature.LOCATION,
+            onDismiss = { showLocationDenialSheet = false },
+            onOpenSettings = {
+                showLocationDenialSheet = false
+                PermissionHelper.openAppSettings(context)
+            }
+        )
+    }
 }
 
 @Composable
@@ -875,7 +969,7 @@ private fun UserAvatarMapMarker(
     isSelf: Boolean
 ) {
     val vybColors = LocalVybColors.current
-    val ringColor = if (isSelf) vybColors.sinpeEmerald else MaterialTheme.colorScheme.primary
+    val ringColor = if (isSelf) vybColors.sageGreen else MaterialTheme.colorScheme.primary
     val avatarBitmap = remember(share.avatarUrl) {
         LiveLocationClusterer.decodeOptimizedMarkerAvatar(share.avatarUrl, targetSizePx = 88)
     }

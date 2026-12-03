@@ -13,13 +13,19 @@ import com.example.data.model.SavedContact
 import com.example.data.model.SinpeProfile
 import com.example.data.model.SinpeVisibility
 import com.google.firebase.Firebase
+import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
@@ -215,7 +221,7 @@ class UserRepository(
         val trimmedPhoneInput = rawPhone?.trim().orEmpty()
         val cleanPhone = normalizeCrPhone(rawPhone)
         val cleanStatus = quickStatus.trim().ifBlank { "Disponible" }.take(40)
-        val cleanBank = sinpeBank.trim().ifBlank { "BAC Credomatic" }.take(60)
+        val cleanBank = sinpeBank.trim().take(60)
         val cleanEmail = email?.trim()?.lowercase()?.take(120)?.takeIf { it.isNotBlank() }
         var publicPath = "users_public/unauthenticated"
         return try {
@@ -224,7 +230,7 @@ class UserRepository(
             require(displayName.trim().isNotEmpty()) { "El nombre visible es obligatorio." }
             require(cleanUser.length in 3..30) { "El @usuario debe tener entre 3 y 30 caracteres (letras, números o _)." }
             require(trimmedPhoneInput.isEmpty() || cleanPhone != null) {
-                "El número SINPE Móvil debe tener exactamente 8 dígitos (formato XXXX-XXXX)."
+                "El número de teléfono debe tener exactamente 8 dígitos (formato XXXX-XXXX)."
             }
 
             val existingPublic = db.collection("users_public").document(uid).get().await()
@@ -458,7 +464,7 @@ class UserRepository(
                 privSnap.getString("sinpeBank")?.takeIf { it.isNotBlank() }
                     ?: sinpeSnap?.getString("sinpeBank")?.takeIf { it.isNotBlank() }
                     ?: pubSnap.getString("sinpeBank")?.takeIf { it.isNotBlank() }
-                    ?: "BAC Credomatic"
+                    ?: ""
                 ).take(60)
             val rawPhone = privSnap.getString("phone") ?: sinpeSnap?.getString("sinpePhone")
             val formattedPhone = normalizeCrPhone(rawPhone)?.let { formatCrPhone(it) }
@@ -556,7 +562,7 @@ class UserRepository(
                 val bank = (
                     privSnap.getString("sinpeBank")?.takeIf { it.isNotBlank() }
                         ?: pubSnap.getString("sinpeBank")?.takeIf { it.isNotBlank() }
-                        ?: "BAC Credomatic"
+                        ?: ""
                     ).take(60)
                 val phone = normalizeCrPhone(privSnap.getString("phone"))?.let { formatCrPhone(it) }
                 val create = mapOf<String, Any?>(
@@ -1214,6 +1220,191 @@ class UserRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    fun getLinkedProviderIds(): List<String> {
+        val user = auth.currentUser ?: return emptyList()
+        return user.providerData
+            .map { it.providerId }
+            .filter { it != "firebase" && it.isNotBlank() }
+            .distinct()
+    }
+
+    suspend fun syncLinkedProvidersToFirestore(): Result<List<String>> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Debes iniciar sesión."))
+        val uid = user.uid
+        return try {
+            val linked = getLinkedProviderIds()
+            val email = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr") }
+            val phone = user.phoneNumber?.trim()?.takeIf { it.isNotBlank() }
+            val formattedPhone = formatCrPhone(phone)
+            val hasPassword = EmailAuthProvider.PROVIDER_ID in linked
+
+            // 1. Update single users/{uid} document with phoneNumber, email, and linkedProviders
+            val identityDoc = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "linkedProviders" to linked,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!email.isNullOrBlank()) identityDoc["email"] = email.take(160)
+            if (!phone.isNullOrBlank()) identityDoc["phoneNumber"] = phone.take(24)
+            db.collection("users").document(uid)
+                .set(identityDoc, SetOptions.merge())
+                .await()
+
+            // 2. Keep users_private/{uid} aligned if it exists
+            val privateRef = db.collection("users_private").document(uid)
+            val privateSnap = privateRef.get().await()
+            if (privateSnap.exists()) {
+                val privateUpdates = mutableMapOf<String, Any>(
+                    "linkedProviders" to linked,
+                    "hasPasswordAuth" to hasPassword,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!email.isNullOrBlank()) {
+                    privateUpdates["email"] = email.take(120)
+                    privateUpdates["authEmail"] = email.take(160)
+                }
+                if (!phone.isNullOrBlank()) {
+                    privateUpdates["phoneNumber"] = phone.take(20)
+                    if (formattedPhone != null) {
+                        privateUpdates["phone"] = formattedPhone.take(20)
+                    }
+                }
+                privateRef.update(privateUpdates).await()
+            }
+
+            // 3. Keep auth_aliases updated so sign-in by email/phone resolves cleanly across devices
+            val effectiveAuthEmail = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            if (hasPassword && !effectiveAuthEmail.isNullOrBlank()) {
+                if (!email.isNullOrBlank()) {
+                    writeAuthAlias(uid = uid, key = "email:$email", authEmail = effectiveAuthEmail, entryType = "email")
+                }
+                val crDigits = normalizeCrPhone(phone)
+                if (crDigits != null) {
+                    writeAuthAlias(uid = uid, key = "phone:$crDigits", authEmail = effectiveAuthEmail, entryType = "phone")
+                }
+            }
+
+            Result.success(linked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun writeAuthAlias(
+        uid: String,
+        key: String,
+        authEmail: String,
+        entryType: String
+    ) {
+        val hash = sha256Hex(key)
+        val ref = db.collection("auth_aliases").document(hash)
+        runCatching {
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "uid" to uid,
+                        "authEmail" to authEmail.take(160),
+                        "entryType" to entryType,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else if (snap.getString("uid") == uid) {
+                ref.update(
+                    mapOf(
+                        "authEmail" to authEmail.take(160),
+                        "entryType" to entryType,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+    }
+
+    suspend fun linkCredentialToCurrentUser(credential: AuthCredential): Result<List<String>> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Debes iniciar sesión primero."))
+        return try {
+            user.linkWithCredential(credential).await()
+            runCatching { user.reload().await() }
+            syncLinkedProvidersToFirestore()
+            Result.success(getLinkedProviderIds())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthUserCollisionException) {
+            Result.failure(
+                IllegalStateException("Este método de acceso ya está vinculado a otra cuenta de VYB.")
+            )
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    AuthCredentialHelper.mapFirebaseAuthError(
+                        e,
+                        "No se pudo vincular este método de inicio de sesión."
+                    )
+                )
+            )
+        }
+    }
+
+    suspend fun linkEmailPasswordToCurrentUser(
+        rawEmail: String,
+        rawPassword: String
+    ): Result<List<String>> {
+        val email = AuthCredentialHelper.sanitizeEmail(rawEmail)
+        val password = AuthCredentialHelper.sanitizePassword(rawPassword)
+        val emailErr = AuthCredentialHelper.validateEmail(email)
+        if (emailErr != null) return Result.failure(IllegalArgumentException(emailErr))
+        val passErr = AuthCredentialHelper.validatePassword(password)
+        if (passErr != null) return Result.failure(IllegalArgumentException(passErr))
+        val credential = EmailAuthProvider.getCredential(email, password)
+        return linkCredentialToCurrentUser(credential)
+    }
+
+    suspend fun linkGoogleIdTokenToCurrentUser(idToken: String): Result<List<String>> {
+        if (idToken.isBlank()) {
+            return Result.failure(IllegalArgumentException("Token de Google inválido."))
+        }
+        return linkCredentialToCurrentUser(GoogleAuthProvider.getCredential(idToken, null))
+    }
+
+    suspend fun linkPhoneCredentialToCurrentUser(credential: PhoneAuthCredential): Result<List<String>> {
+        return linkCredentialToCurrentUser(credential)
+    }
+
+    suspend fun unlinkProviderFromCurrentUser(providerId: String): Result<List<String>> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Debes iniciar sesión primero."))
+        val activeProviders = getLinkedProviderIds()
+        if (providerId !in activeProviders) {
+            return Result.failure(IllegalStateException("Este método no está vinculado a tu cuenta."))
+        }
+        if (activeProviders.size <= 1) {
+            return Result.failure(
+                IllegalStateException("Debes mantener al menos un método de inicio de sesión activo para no perder acceso a tu cuenta.")
+            )
+        }
+        return try {
+            user.unlink(providerId).await()
+            runCatching { user.reload().await() }
+            syncLinkedProvidersToFirestore()
+            Result.success(getLinkedProviderIds())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    AuthCredentialHelper.mapFirebaseAuthError(
+                        e,
+                        "No se pudo desvincular este método de acceso."
+                    )
+                )
+            )
         }
     }
 

@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -8,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +25,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,24 +41,39 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.ShareLocation
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -64,13 +86,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,36 +106,37 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
+import com.example.core.AuthCredentialHelper
+import com.example.core.BuildDiagnosticsHelper
 import com.example.core.NotificationHelper
+import com.example.core.vybAutofill
 import com.example.data.model.AiModelChoice
 import com.example.data.model.LiveLocationScope
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
-import com.example.data.model.SinpeVisibility
 import com.example.data.model.ThemeMode
 import com.example.data.model.VybConstants
 import com.example.data.repository.UserRepository
+import com.example.ui.components.CostaRicaPhoneVisualTransformation
 import com.example.ui.components.ThemeSelectorRow
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.theme.LocalVybColors
+import com.example.ui.theme.VybMonoTabularStyle
+import com.example.ui.viewmodel.AccountLinkingUiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.material.icons.filled.ShareLocation
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
 
 enum class ProfileSettingsPage(val title: String) {
     LIST("Configuración"),
     APPEARANCE("Apariencia"),
     ASSISTANT("Asistente VYB"),
     PRIVACY_ALERTS("Privacidad y Alertas"),
-    SINPE_PRIVACY("Privacidad de datos SINPE"),
     BLOCKED("Contactos Bloqueados"),
     ACCOUNT("Cuenta y Sesión")
 }
@@ -119,8 +148,15 @@ fun ProfileSettingsNavigator(
     onCloseSettings: () -> Unit,
     publicUser: PublicUser,
     privateUser: PrivateUser?,
-    formattedSinpePhone: String?,
-    effectiveSinpeVisibility: SinpeVisibility,
+    formattedPhone: String?,
+    accountLinkingState: AccountLinkingUiState = AccountLinkingUiState(),
+    onLinkEmailPassword: (email: String, password: String, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
+    onLinkGoogle: (Activity) -> Unit = {},
+    onSendPhoneLinkOtp: (Activity, String) -> Unit = { _, _ -> },
+    onVerifyPhoneLinkOtp: (String, () -> Unit) -> Unit = { _, _ -> },
+    onCancelPhoneLink: () -> Unit = {},
+    onUnlinkProvider: (String) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
     themeMode: ThemeMode,
     onSelectThemeMode: (ThemeMode) -> Unit,
     privateLocationEnabled: Boolean,
@@ -134,14 +170,13 @@ fun ProfileSettingsNavigator(
         showOnline: Boolean,
         soundEnabled: Boolean,
         callAlerts: Boolean,
-        sinpeAlerts: Boolean
+        billSplitAlerts: Boolean
     ) -> Unit,
     onUpdateLiveLocationPrivacy: (
         scope: LiveLocationScope,
         durationMin: Int,
         showDistance: Boolean
     ) -> Unit,
-    onUpdateSinpeVisibility: (String) -> Unit,
     blockedProfiles: List<PublicUser>,
     blockedPhones: List<String>,
     onUnblockUser: (String) -> Unit,
@@ -254,7 +289,7 @@ fun ProfileSettingsNavigator(
                                         SettingsRowDivider()
                                         SettingsMenuRow(
                                             icon = Icons.Filled.AutoAwesome,
-                                            iconTint = Color(0xFF7C3AED),
+                                            iconTint = vybColors.steelBlue,
                                             title = "Asistente VYB",
                                             subtitle = aiModel.label,
                                             testTag = "settings_row_assistant",
@@ -263,26 +298,17 @@ fun ProfileSettingsNavigator(
                                         SettingsRowDivider()
                                         SettingsMenuRow(
                                             icon = Icons.Filled.Notifications,
-                                            iconTint = vybColors.linkAccent,
+                                            iconTint = vybColors.sageGreen,
                                             title = "Privacidad y Alertas",
                                             subtitle = "Ubicación privada, en vivo y notificaciones",
                                             testTag = "settings_row_privacy_alerts",
                                             onClick = { onSelectPage(ProfileSettingsPage.PRIVACY_ALERTS) }
                                         )
                                         SettingsRowDivider()
-                                        SettingsMenuRow(
-                                            icon = Icons.Filled.PhoneAndroid,
-                                            iconTint = vybColors.sinpeEmerald,
-                                            title = "Privacidad de datos SINPE",
-                                            subtitle = effectiveSinpeVisibility.label,
-                                            testTag = "settings_row_sinpe_privacy",
-                                            onClick = { onSelectPage(ProfileSettingsPage.SINPE_PRIVACY) }
-                                        )
-                                        SettingsRowDivider()
                                         val totalBlockedCount = blockedProfiles.size + blockedPhones.size
                                         SettingsMenuRow(
                                             icon = Icons.Filled.Block,
-                                            iconTint = MaterialTheme.colorScheme.error,
+                                            iconTint = vybColors.missedAccent,
                                             title = "Contactos Bloqueados",
                                             subtitle = if (totalBlockedCount == 0) {
                                                 "Ninguno bloqueado"
@@ -297,7 +323,7 @@ fun ProfileSettingsNavigator(
                                             icon = Icons.AutoMirrored.Filled.ExitToApp,
                                             iconTint = vybColors.secondaryText,
                                             title = "Cuenta y Sesión",
-                                            subtitle = "Contraseña de acceso y cerrar sesión",
+                                            subtitle = "Métodos de acceso, contraseña y sesión",
                                             testTag = "settings_row_account",
                                             onClick = { onSelectPage(ProfileSettingsPage.ACCOUNT) }
                                         )
@@ -311,10 +337,9 @@ fun ProfileSettingsNavigator(
                                         .padding(top = 20.dp, bottom = 8.dp)
                                         .testTag("settings_brand_footer"),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     VybLogoBadge(size = 42.dp)
-                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = "VYB — Conecta · Comparte · Vibra",
                                         style = MaterialTheme.typography.labelLarge,
@@ -323,12 +348,32 @@ fun ProfileSettingsNavigator(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Versión 1.0.0",
+                                        text = "Versión ${BuildConfig.VERSION_NAME}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = vybColors.secondaryText,
                                         textAlign = TextAlign.Center
                                     )
+                                    OutlinedButton(
+                                        onClick = onCheckForUpdates,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("settings_check_updates_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = vybColors.steelBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Buscar actualizaciones")
+                                    }
                                 }
+                            }
+                            item(key = "settings_build_diagnostics") {
+                                BuildHealthDiagnosticsCard()
                             }
                         }
 
@@ -400,15 +445,6 @@ fun ProfileSettingsNavigator(
                             }
                         }
 
-                        ProfileSettingsPage.SINPE_PRIVACY -> {
-                            item {
-                                SinpePrivacySubmenuContent(
-                                    effectiveSinpeVisibility = effectiveSinpeVisibility,
-                                    onUpdateSinpeVisibility = onUpdateSinpeVisibility
-                                )
-                            }
-                        }
-
                         ProfileSettingsPage.BLOCKED -> {
                             item {
                                 BlockedContactsSubmenuContent(
@@ -426,7 +462,14 @@ fun ProfileSettingsNavigator(
                                 AccountAndSessionSubmenuContent(
                                     publicUser = publicUser,
                                     privateUser = privateUser,
-                                    formattedSinpePhone = formattedSinpePhone,
+                                    formattedPhone = formattedPhone,
+                                    accountLinkingState = accountLinkingState,
+                                    onLinkEmailPassword = onLinkEmailPassword,
+                                    onLinkGoogle = onLinkGoogle,
+                                    onSendPhoneLinkOtp = onSendPhoneLinkOtp,
+                                    onVerifyPhoneLinkOtp = onVerifyPhoneLinkOtp,
+                                    onCancelPhoneLink = onCancelPhoneLink,
+                                    onUnlinkProvider = onUnlinkProvider,
                                     onOpenPasswordModal = onOpenPasswordModal,
                                     onSignOut = onSignOut
                                 )
@@ -772,9 +815,9 @@ private fun PrivacyAndAlertsSubmenuContent(
             onUpdatePrivacySettings(readReceipts, showOnline, soundEnabled, v, sinpeAlerts)
         }
         SettingSwitchRow(
-            label = "Alertas de cobros SINPE",
+            label = "Alertas de cuentas compartidas",
             checked = sinpeAlerts,
-            testTag = "privacy_switch_sinpe_alerts"
+            testTag = "privacy_switch_bill_split_alerts"
         ) { v ->
             if (v && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1004,171 +1047,469 @@ private fun BlockedContactsSubmenuContent(
     }
 }
 
-@Composable
-private fun SinpePrivacySubmenuContent(
-    effectiveSinpeVisibility: SinpeVisibility,
-    onUpdateSinpeVisibility: (String) -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    SettingsSubmenuCard(
-        title = "Privacidad de datos SINPE",
-        icon = Icons.Filled.Lock
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("profile_sinpe_privacy_section"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Decide quién puede ver tu número SINPE y tu banco desde el directorio o tus publicaciones.",
-                style = MaterialTheme.typography.bodySmall,
-                color = vybColors.secondaryText
-            )
-            SinpeVisibility.entries.forEach { vis ->
-                val selected = effectiveSinpeVisibility == vis
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selected) {
-                        vybColors.sinpeEmerald.copy(alpha = 0.12f)
-                    } else {
-                        vybColors.nestedSurface
-                    },
-                    border = BorderStroke(
-                        if (selected) 1.dp else 0.75.dp,
-                        if (selected) vybColors.sinpeEmerald else vybColors.hairlineBorder
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onUpdateSinpeVisibility(vis.key) }
-                        .testTag("profile_sinpe_vis_${vis.key}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { onUpdateSinpeVisibility(vis.key) }
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = vis.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                            Text(
-                                text = vis.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = vybColors.secondaryText
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun AccountAndSessionSubmenuContent(
     publicUser: PublicUser,
     privateUser: PrivateUser?,
-    formattedSinpePhone: String?,
+    formattedPhone: String?,
+    accountLinkingState: AccountLinkingUiState,
+    onLinkEmailPassword: (email: String, password: String, onSuccess: () -> Unit) -> Unit,
+    onLinkGoogle: (Activity) -> Unit,
+    onSendPhoneLinkOtp: (Activity, String) -> Unit,
+    onVerifyPhoneLinkOtp: (String, () -> Unit) -> Unit,
+    onCancelPhoneLink: () -> Unit,
+    onUnlinkProvider: (String) -> Unit,
     onOpenPasswordModal: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
     val vybColors = LocalVybColors.current
-    val hasPasswordAuth = remember(privateUser?.hasPasswordAuth) {
-        privateUser?.hasPasswordAuth == true ||
+
+    var showLinkEmailDialog by remember { mutableStateOf(false) }
+    var showLinkPhoneDialog by remember { mutableStateOf(false) }
+
+    val hasPasswordAuth = remember(privateUser?.hasPasswordAuth, accountLinkingState.hasEmailPassword) {
+        accountLinkingState.hasEmailPassword ||
+            privateUser?.hasPasswordAuth == true ||
             runCatching {
                 Firebase.auth.currentUser?.providerData?.any {
                     it.providerId == EmailAuthProvider.PROVIDER_ID
                 } == true
             }.getOrDefault(false)
     }
-    SettingsSubmenuCard(
-        title = "Cuenta y Sesión",
-        icon = Icons.AutoMirrored.Filled.ExitToApp
-    ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = vybColors.nestedSurface,
-            border = BorderStroke(
-                0.75.dp,
-                if (hasPasswordAuth) vybColors.sinpeEmerald.copy(alpha = 0.45f) else vybColors.hairlineBorder
-            ),
-            modifier = Modifier.fillMaxWidth()
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Unified Multi-Provider Account Linking Card
+        SettingsSubmenuCard(
+            title = "Métodos de inicio de sesión",
+            icon = Icons.Filled.AccountCircle,
+            modifier = Modifier.testTag("settings_login_methods_card")
         ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Text(
+                text = "Vincula tu teléfono, correo y Google a una sola cuenta VYB para entrar desde cualquier dispositivo sin duplicar tus chats.",
+                style = MaterialTheme.typography.bodySmall,
+                color = vybColors.secondaryText
+            )
+
+            // 1. Phone (+506)
+            LoginMethodRow(
+                icon = Icons.Filled.PhoneAndroid,
+                title = "Teléfono (+506)",
+                detail = accountLinkingState.linkedPhone ?: formattedPhone ?: "Sin vincular",
+                isLinked = accountLinkingState.hasPhone,
+                canUnlink = accountLinkingState.canUnlinkAny,
+                isBusy = accountLinkingState.isBusy,
+                testTagPrefix = "provider_phone",
+                onLink = { showLinkPhoneDialog = true },
+                onUnlink = { onUnlinkProvider(PhoneAuthProvider.PROVIDER_ID) }
+            )
+
+            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+            // 2. Email & Password
+            LoginMethodRow(
+                icon = Icons.Filled.Email,
+                title = "Correo y contraseña",
+                detail = accountLinkingState.linkedEmail
+                    ?: privateUser?.email?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
+                    ?: "Sin vincular",
+                isLinked = accountLinkingState.hasEmailPassword,
+                canUnlink = accountLinkingState.canUnlinkAny,
+                isBusy = accountLinkingState.isBusy,
+                testTagPrefix = "provider_email",
+                onLink = { showLinkEmailDialog = true },
+                onUnlink = { onUnlinkProvider(EmailAuthProvider.PROVIDER_ID) }
+            )
+
+            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+            // 3. Google
+            LoginMethodRow(
+                icon = Icons.Filled.AccountCircle,
+                title = "Google",
+                detail = if (accountLinkingState.hasGoogle) "Acceso con un toque activo" else "Sin vincular",
+                isLinked = accountLinkingState.hasGoogle,
+                canUnlink = accountLinkingState.canUnlinkAny,
+                isBusy = accountLinkingState.isBusy,
+                testTagPrefix = "provider_google",
+                onLink = {
+                    if (activity != null) {
+                        onLinkGoogle(activity)
+                    } else {
+                        Toast.makeText(context, "No se pudo abrir el selector de Google.", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onUnlink = { onUnlinkProvider(GoogleAuthProvider.PROVIDER_ID) }
+            )
+        }
+
+        SettingsSubmenuCard(
+            title = "Cuenta y Sesión",
+            icon = Icons.AutoMirrored.Filled.ExitToApp
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = vybColors.nestedSurface,
+                border = BorderStroke(
+                    0.75.dp,
+                    if (hasPasswordAuth) vybColors.sageGreen.copy(alpha = 0.45f) else vybColors.hairlineBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Acceso en otros dispositivos",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (hasPasswordAuth) {
-                            vybColors.sinpeEmerald.copy(alpha = 0.14f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (hasPasswordAuth) "Contraseña activa" else "Sin contraseña",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (hasPasswordAuth) vybColors.sinpeEmerald else vybColors.secondaryText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            text = "Contraseña de acceso",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (hasPasswordAuth) {
+                                vybColors.sageContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Text(
+                                text = if (hasPasswordAuth) "Activa" else "Sin contraseña",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasPasswordAuth) vybColors.sageGreen else vybColors.secondaryText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (hasPasswordAuth) {
+                            val phoneLabel = formattedPhone ?: "teléfono +506"
+                            "Puedes iniciar sesión con tu @${publicUser.username}, $phoneLabel o correo usando tu contraseña."
+                        } else {
+                            "Define una contraseña para entrar en otro teléfono sin depender de códigos SMS."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vybColors.secondaryText
+                    )
+                    OutlinedButton(
+                        onClick = onOpenPasswordModal,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_password_button")
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (hasPasswordAuth) "Cambiar contraseña de acceso" else "Definir contraseña de acceso")
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onSignOut,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("profile_signout_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Cerrar sesión en este dispositivo")
+            }
+        }
+    }
+
+    if (showLinkEmailDialog) {
+        var emailInput by remember { mutableStateOf(privateUser?.email.orEmpty()) }
+        var passInput by remember { mutableStateOf("") }
+        var showPass by remember { mutableStateOf(false) }
+        val cleanEmail = AuthCredentialHelper.sanitizeEmail(emailInput)
+        val cleanPass = AuthCredentialHelper.sanitizePassword(passInput)
+        val emailOk = cleanEmail.contains("@") && cleanEmail.contains(".")
+        val passOk = cleanPass.length >= AuthCredentialHelper.MIN_PASSWORD_LENGTH
+
+        AlertDialog(
+            onDismissRequest = { showLinkEmailDialog = false },
+            containerColor = if (vybColors.isDark) Color(0xFF141414) else MaterialTheme.colorScheme.surface,
+            title = { Text("Vincular correo y contraseña") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Agrega un correo electrónico y una contraseña segura a tu cuenta actual.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vybColors.secondaryText
+                    )
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it.take(100) },
+                        label = { Text("Correo electrónico") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .vybAutofill(listOf(AutofillType.EmailAddress)) { emailInput = it }
+                            .testTag("link_email_input")
+                    )
+                    OutlinedTextField(
+                        value = passInput,
+                        onValueChange = { passInput = it.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH) },
+                        label = { Text("Contraseña (mín. 8 caracteres)") },
+                        singleLine = true,
+                        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPass = !showPass }) {
+                                Icon(
+                                    imageVector = if (showPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showPass) "Ocultar" else "Mostrar"
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .vybAutofill(listOf(AutofillType.NewPassword)) { passInput = it }
+                            .testTag("link_password_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = emailOk && passOk && !accountLinkingState.isBusy,
+                    onClick = {
+                        onLinkEmailPassword(cleanEmail, cleanPass) {
+                            showLinkEmailDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("link_email_confirm_button")
+                ) {
+                    Text(if (accountLinkingState.isBusy) "Vinculando..." else "Vincular")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLinkEmailDialog = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    if (showLinkPhoneDialog) {
+        var phoneDigits by remember {
+            mutableStateOf(
+                UserRepository.normalizeCrPhone(privateUser?.phoneNumber ?: privateUser?.phone) ?: ""
+            )
+        }
+        var otpCode by remember { mutableStateOf("") }
+        val phoneMask = remember { CostaRicaPhoneVisualTransformation() }
+        val awaitingOtp = !accountLinkingState.pendingPhoneVerificationId.isNullOrBlank()
+
+        AlertDialog(
+            onDismissRequest = {
+                onCancelPhoneLink()
+                showLinkPhoneDialog = false
+            },
+            containerColor = if (vybColors.isDark) Color(0xFF141414) else MaterialTheme.colorScheme.surface,
+            title = { Text("Vincular teléfono (+506)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!awaitingOtp) {
+                        Text(
+                            text = "Te enviaremos un código SMS de 6 dígitos para verificar y vincular este número a tu cuenta.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = vybColors.secondaryText
+                        )
+                        OutlinedTextField(
+                            value = phoneDigits,
+                            onValueChange = { phoneDigits = it.filter { c -> c.isDigit() }.take(8) },
+                            label = { Text("Número de Costa Rica") },
+                            prefix = { Text("+506 ", style = VybMonoTabularStyle) },
+                            placeholder = { Text("8888-8888") },
+                            visualTransformation = phoneMask,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            textStyle = VybMonoTabularStyle,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_phone_input")
+                        )
+                    } else {
+                        Text(
+                            text = "Ingresa el código SMS enviado a ${accountLinkingState.pendingPhoneNumber ?: "+506"}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = vybColors.secondaryText
+                        )
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = { otpCode = it.filter { c -> c.isDigit() }.take(6) },
+                            label = { Text("Código SMS (6 dígitos)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            textStyle = VybMonoTabularStyle,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_phone_otp_input")
                         )
                     }
                 }
-                Text(
-                    text = if (hasPasswordAuth) {
-                        val phoneLabel = formattedSinpePhone ?: "teléfono +506"
-                        "Puedes iniciar sesión con tu @${publicUser.username}, $phoneLabel o correo usando tu contraseña."
-                    } else {
-                        "Define una contraseña para entrar en otro teléfono sin depender de códigos SMS o correo."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText
-                )
-                OutlinedButton(
-                    onClick = onOpenPasswordModal,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("profile_password_button")
+            },
+            confirmButton = {
+                if (!awaitingOtp) {
+                    Button(
+                        enabled = phoneDigits.length == 8 && !accountLinkingState.isBusy,
+                        onClick = {
+                            if (activity != null) {
+                                onSendPhoneLinkOtp(activity, phoneDigits)
+                            }
+                        },
+                        modifier = Modifier.testTag("link_phone_send_otp_button")
+                    ) {
+                        Text(if (accountLinkingState.isBusy) "Enviando..." else "Enviar SMS")
+                    }
+                } else {
+                    Button(
+                        enabled = otpCode.length == 6 && !accountLinkingState.isBusy,
+                        onClick = {
+                            onVerifyPhoneLinkOtp(otpCode) {
+                                showLinkPhoneDialog = false
+                            }
+                        },
+                        modifier = Modifier.testTag("link_phone_verify_button")
+                    ) {
+                        Text(if (accountLinkingState.isBusy) "Verificando..." else "Verificar y vincular")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onCancelPhoneLink()
+                        showLinkPhoneDialog = false
+                    }
                 ) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (hasPasswordAuth) "Cambiar contraseña de acceso" else "Definir contraseña de acceso")
+                    Text("Cancelar")
                 }
             }
-        }
+        )
+    }
+}
 
-        OutlinedButton(
-            onClick = onSignOut,
-            shape = RoundedCornerShape(14.dp),
+@Composable
+private fun LoginMethodRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    isLinked: Boolean,
+    canUnlink: Boolean,
+    isBusy: Boolean,
+    testTagPrefix: String,
+    onLink: () -> Unit,
+    onUnlink: () -> Unit
+) {
+    val vybColors = LocalVybColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("profile_signout_button")
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isLinked) vybColors.sageContainer else vybColors.nestedSurface
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Cerrar sesión en este dispositivo")
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isLinked) vybColors.sageGreen else vybColors.secondaryText,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isLinked) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vybColors.sageContainer,
+                        border = BorderStroke(0.75.dp, vybColors.sageGreen.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("${testTagPrefix}_linked_badge")
+                    ) {
+                        Text(
+                            text = "Vinculado",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = vybColors.sageGreen,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = vybColors.secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (isLinked) {
+            if (canUnlink) {
+                TextButton(
+                    onClick = onUnlink,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${testTagPrefix}_unlink_button")
+                ) {
+                    Text("Desvincular", color = vybColors.missedAccent)
+                }
+            }
+        } else {
+            OutlinedButton(
+                onClick = onLink,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .testTag("${testTagPrefix}_link_button")
+            ) {
+                Text("Vincular", style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }
@@ -1225,3 +1566,181 @@ private fun SettingSwitchRow(
         )
     }
 }
+
+@Composable
+private fun BuildHealthDiagnosticsCard() {
+    val context = LocalContext.current
+    val vybColors = LocalVybColors.current
+    val snapshot = remember(context) { BuildDiagnosticsHelper.getHealthSummary(context) }
+    var expanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = vybColors.cardElevationDp,
+        shadowElevation = vybColors.cardElevationDp,
+        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_build_diagnostics_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("settings_build_diagnostics_toggle"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(vybColors.steelBlue.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = null,
+                        tint = vybColors.steelBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Estado técnico y firma (CI)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${snapshot.buildType} · v${snapshot.versionName} (${snapshot.versionCode})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = vybColors.secondaryText
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Ocultar diagnóstico" else "Mostrar diagnóstico",
+                    tint = vybColors.secondaryText
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+                    DiagnosticsStatusRow(
+                        label = "Firebase Core",
+                        ok = snapshot.firebaseReady,
+                        okLabel = "Conectado",
+                        warnLabel = "Sin inicializar"
+                    )
+                    DiagnosticsStatusRow(
+                        label = "App Check",
+                        ok = snapshot.appCheckConfigured,
+                        okLabel = if (snapshot.buildType == "Release") "Play Integrity" else "Token Debug listo",
+                        warnLabel = "Debug automático"
+                    )
+                    DiagnosticsStatusRow(
+                        label = "Google Maps",
+                        ok = snapshot.mapsConfigured,
+                        okLabel = "Activo",
+                        warnLabel = "Falta MAPS_API_KEY"
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Huella SHA-1 activa de esta APK",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.secondaryText
+                            )
+                            Text(
+                                text = snapshot.signingSha1,
+                                style = VybMonoTabularStyle.copy(
+                                    fontSize = MaterialTheme.typography.labelSmall.fontSize
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("settings_active_sha1_text")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("VYB SHA-1", snapshot.signingSha1))
+                                    Toast.makeText(context, "SHA-1 copiado", Toast.LENGTH_SHORT).show()
+                                },
+                                enabled = snapshot.signingSha1 != "No disponible",
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("settings_copy_sha1_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = null,
+                                    tint = vybColors.steelBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Copiar SHA-1")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsStatusRow(
+    label: String,
+    ok: Boolean,
+    okLabel: String,
+    warnLabel: String
+) {
+    val vybColors = LocalVybColors.current
+    val badgeColor = if (ok) vybColors.sageGreen else vybColors.secondaryText
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = badgeColor.copy(alpha = 0.16f)
+        ) {
+            Text(
+                text = if (ok) okLabel else warnLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = badgeColor,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+

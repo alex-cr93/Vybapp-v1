@@ -188,8 +188,8 @@ fun RegistrationStepHeader(
             ) {
                 listOf(
                     RegistrationStep.CREDENTIAL to "Acceso",
-                    RegistrationStep.IDENTITY to "Perfil",
-                    RegistrationStep.SINPE_SETUP to "SINPE",
+                    RegistrationStep.IDENTITY to "Identidad",
+                    RegistrationStep.SINPE_SETUP to "Detalles",
                     RegistrationStep.PASSWORD_SETUP to "Clave"
                 ).forEach { (itemStep, label) ->
                     val completed = itemStep.stepNumber < step.stepNumber
@@ -1253,7 +1253,7 @@ fun OnboardingProfileScreen(
 
                                 Spacer(Modifier.height(18.dp))
                                 VybPrimaryGradientButton(
-                                    text = "Continuar a SINPE",
+                                    text = "Continuar",
                                     enabled = uiState.isIdentityStepValid,
                                     onClick = registrationViewModel::advanceToSinpeStep,
                                     modifier = Modifier.fillMaxWidth(),
@@ -1264,47 +1264,12 @@ fun OnboardingProfileScreen(
 
                         RegistrationStep.SINPE_SETUP -> {
                             Column(modifier = Modifier.padding(20.dp)) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    OutlinedTextField(
-                                        value = uiState.sinpeBank,
-                                        onValueChange = {},
-                                        readOnly = true,
-                                        label = { Text("Banco SINPE Móvil") },
-                                        leadingIcon = { Icon(Icons.Filled.AccountBalance, contentDescription = null) },
-                                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = "Elegir banco") },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { bankMenuExpanded = true }
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .matchParentSize()
-                                            .clickable { bankMenuExpanded = true }
-                                    )
-                                    DropdownMenu(
-                                        expanded = bankMenuExpanded,
-                                        onDismissRequest = { bankMenuExpanded = false }
-                                    ) {
-                                        VybConstants.SINPE_BANKS.forEach { bank ->
-                                            DropdownMenuItem(
-                                                text = { Text(bank) },
-                                                onClick = {
-                                                    registrationViewModel.updateSinpeBank(bank)
-                                                    bankMenuExpanded = false
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(12.dp))
                                 val onboardingPhoneMask = remember { CostaRicaPhoneVisualTransformation() }
                                 val onboardingPhoneError = uiState.phoneDigits.isNotEmpty() && uiState.phoneDigits.length < 8
                                 OutlinedTextField(
                                     value = uiState.phoneDigits,
                                     onValueChange = registrationViewModel::updatePhoneDigits,
-                                    label = { Text("Teléfono SINPE Móvil (+506, opcional)") },
+                                    label = { Text("Teléfono (+506, opcional)") },
                                     placeholder = {
                                         Text(
                                             text = "8888-8888",
@@ -1365,61 +1330,39 @@ fun OnboardingProfileScreen(
                                 )
 
                                 Spacer(Modifier.height(14.dp))
-                                Text(
-                                    text = "¿Quién puede ver tu banco y número SINPE?",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    SinpeVisibility.entries.forEach { vis ->
-                                        FilterChip(
-                                            selected = uiState.sinpeVisibility == vis.key,
-                                            onClick = { registrationViewModel.updateSinpeVisibility(vis.key) },
-                                            label = { Text(vis.shortBadge) },
-                                            modifier = Modifier.testTag("onboarding_sinpe_vis_${vis.key}")
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = SinpeVisibility.fromKey(uiState.sinpeVisibility).description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText
-                                )
-
-                                Spacer(Modifier.height(14.dp))
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = vybColors.sinpeContainer,
+                                    color = vybColors.sageContainer,
+                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
                                         Text(
                                             text = "Resumen de tu registro",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = vybColors.sinpeOnContainer,
+                                            color = vybColors.sageOnContainer,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = "${uiState.displayName} (@${uiState.cleanUsername}) · ${uiState.sinpeBank}",
+                                            text = "${uiState.displayName} (@${uiState.cleanUsername})",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = vybColors.sinpeOnContainer
+                                            color = vybColors.sageOnContainer
                                         )
                                         if (uiState.normalizedPhone != null) {
                                             Text(
-                                                text = "SINPE Móvil: ${formatCostaRicaPhone(uiState.normalizedPhone)}",
+                                                text = "Teléfono: ${formatCostaRicaPhone(uiState.normalizedPhone)}",
                                                 style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                                                color = vybColors.sinpeOnContainer
+                                                color = vybColors.sageOnContainer
                                             )
                                         }
-                                        Text(
-                                            text = "Privacidad SINPE: ${SinpeVisibility.fromKey(uiState.sinpeVisibility).label}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = vybColors.sinpeOnContainer
-                                        )
+                                        if (uiState.locationLabel.isNotBlank()) {
+                                            Text(
+                                                text = "Zona: ${uiState.locationLabel}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = vybColors.sageOnContainer
+                                            )
+                                        }
                                     }
                                 }
 

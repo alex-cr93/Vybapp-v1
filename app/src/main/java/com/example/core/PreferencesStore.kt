@@ -32,6 +32,9 @@ class PreferencesStore(private val context: Context) {
         val NOTIFIED_EVENT_KEYS = stringSetPreferencesKey("notified_event_keys")
         val REQUESTED_PERMISSIONS = stringSetPreferencesKey("requested_permissions")
         val RECENT_COMPOSER_URIS = stringPreferencesKey("recent_composer_uris")
+        val HAS_PROMPTED_NOTIFICATIONS_ONCE = booleanPreferencesKey("has_prompted_notifications_once")
+        val LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
+        val PERMISSION_DENIAL_COUNTS = stringPreferencesKey("permission_denial_counts")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -114,6 +117,65 @@ class PreferencesStore(private val context: Context) {
     suspend fun setPrivateLocationEnabled(enabled: Boolean) {
         context.vybDataStore.edit { it[Keys.PRIVATE_LOCATION_ENABLED] = enabled }
     }
+
+    suspend fun hasPromptedNotificationsOnce(): Boolean {
+        return safeData.first()[Keys.HAS_PROMPTED_NOTIFICATIONS_ONCE] ?: false
+    }
+
+    suspend fun markNotificationsPromptedOnce() {
+        context.vybDataStore.edit { it[Keys.HAS_PROMPTED_NOTIFICATIONS_ONCE] = true }
+    }
+
+    suspend fun getLastUpdateCheckEpochMs(): Long {
+        return safeData.first()[Keys.LAST_UPDATE_CHECK_EPOCH_MS] ?: 0L
+    }
+
+    suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
+        context.vybDataStore.edit { it[Keys.LAST_UPDATE_CHECK_EPOCH_MS] = epochMs }
+    }
+
+    suspend fun incrementPermissionDenialCount(permission: String): Int {
+        var nextCount = 1
+        context.vybDataStore.edit { prefs ->
+            val map = parseCountMap(prefs[Keys.PERMISSION_DENIAL_COUNTS])
+            nextCount = (map[permission] ?: 0) + 1
+            map[permission] = nextCount
+            prefs[Keys.PERMISSION_DENIAL_COUNTS] = serializeCountMap(map)
+        }
+        return nextCount
+    }
+
+    suspend fun getPermissionDenialCount(permission: String): Int {
+        val raw = safeData.first()[Keys.PERMISSION_DENIAL_COUNTS]
+        return parseCountMap(raw)[permission] ?: 0
+    }
+
+    suspend fun resetPermissionDenialCount(permission: String) {
+        context.vybDataStore.edit { prefs ->
+            val map = parseCountMap(prefs[Keys.PERMISSION_DENIAL_COUNTS])
+            if (map.remove(permission) != null) {
+                prefs[Keys.PERMISSION_DENIAL_COUNTS] = serializeCountMap(map)
+            }
+        }
+    }
+
+    private fun parseCountMap(raw: String?): MutableMap<String, Int> {
+        val map = linkedMapOf<String, Int>()
+        raw?.split(";")?.forEach { entry ->
+            val idx = entry.indexOf('=')
+            if (idx > 0) {
+                val key = entry.substring(0, idx).trim()
+                val value = entry.substring(idx + 1).trim().toIntOrNull()
+                if (key.isNotEmpty() && value != null) {
+                    map[key] = value
+                }
+            }
+        }
+        return map
+    }
+
+    private fun serializeCountMap(map: Map<String, Int>): String =
+        map.entries.joinToString(";") { "${it.key}=${it.value}" }
 
     suspend fun setFcmToken(token: String?) {
         context.vybDataStore.edit { prefs ->

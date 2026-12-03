@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -40,53 +41,63 @@ enum class EmptyIllustrationKind {
 fun ChatWallpaperPattern(
     modifier: Modifier = Modifier
 ) {
-    val vybColors = LocalVybColors.current
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val patternColor = if (vybColors.isDark) {
-            Color.White.copy(alpha = 0.03f)
-        } else {
-            VybElectricBlue.copy(alpha = 0.04f)
-        }
-        val dotColor = if (vybColors.isDark) {
-            Color.White.copy(alpha = 0.035f)
-        } else {
-            VybIndigo.copy(alpha = 0.05f)
-        }
-        val step = 34.dp.toPx()
-        val diamondHalf = 4.5.dp.toPx()
-        val dotRadius = 1.15.dp.toPx()
-        val stroke = Stroke(width = 0.9.dp.toPx())
-
-        var row = 0
-        var y = step * 0.5f
-        while (y < size.height + step) {
-            val xOffset = if (row % 2 == 0) 0f else step * 0.5f
-            var col = 0
-            var x = xOffset
-            while (x < size.width + step) {
-                if ((row + col) % 2 == 0) {
-                    val diamond = Path().apply {
-                        moveTo(x, y - diamondHalf)
-                        lineTo(x + diamondHalf, y)
-                        lineTo(x, y + diamondHalf)
-                        lineTo(x - diamondHalf, y)
-                        close()
-                    }
-                    drawPath(path = diamond, color = patternColor, style = stroke)
-                } else {
-                    drawCircle(
-                        color = dotColor,
-                        radius = dotRadius,
-                        center = Offset(x, y)
-                    )
-                }
-                x += step
-                col++
-            }
-            y += step
-            row++
-        }
+    val isDark = LocalVybColors.current.isDark
+    val patternColor = if (isDark) {
+        Color.White.copy(alpha = 0.03f)
+    } else {
+        VybElectricBlue.copy(alpha = 0.04f)
     }
+    val dotColor = if (isDark) {
+        Color.White.copy(alpha = 0.035f)
+    } else {
+        VybIndigo.copy(alpha = 0.05f)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val step = 34.dp.toPx()
+                val diamondHalf = 4.5.dp.toPx()
+                val dotRadius = 1.15.dp.toPx()
+                val stroke = Stroke(width = 0.9.dp.toPx())
+                val mergedDiamonds = Path()
+                val dots = ArrayList<Offset>(256)
+
+                var row = 0
+                var y = step * 0.5f
+                while (y < size.height + step) {
+                    val xOffset = if (row % 2 == 0) 0f else step * 0.5f
+                    var col = 0
+                    var x = xOffset
+                    while (x < size.width + step) {
+                        if ((row + col) % 2 == 0) {
+                            mergedDiamonds.moveTo(x, y - diamondHalf)
+                            mergedDiamonds.lineTo(x + diamondHalf, y)
+                            mergedDiamonds.lineTo(x, y + diamondHalf)
+                            mergedDiamonds.lineTo(x - diamondHalf, y)
+                            mergedDiamonds.close()
+                        } else {
+                            dots.add(Offset(x, y))
+                        }
+                        x += step
+                        col++
+                    }
+                    y += step
+                    row++
+                }
+
+                onDrawBehind {
+                    drawPath(path = mergedDiamonds, color = patternColor, style = stroke)
+                    for (i in 0 until dots.size) {
+                        drawCircle(
+                            color = dotColor,
+                            radius = dotRadius,
+                            center = dots[i]
+                        )
+                    }
+                }
+            }
+    )
 }
 
 /**
@@ -118,10 +129,10 @@ fun VybEmptyStateIllustration(
         return
     }
 
-    val ringBg = if (vybColors.isDark) Color(0xFF111318) else Color(0xFFF3F6FD)
+    val ringBg = if (vybColors.isDark) Color(0xFF141414) else Color(0xFFF3F6FD)
     val ringBorder = vybColors.hairlineBorder
     val accentBrush = Brush.linearGradient(listOf(VybElectricBlue, VybIndigo))
-    val emerald = vybColors.sinpeEmerald
+    val emerald = vybColors.sageGreen
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
@@ -133,7 +144,7 @@ fun VybEmptyStateIllustration(
         // Outer subtle backdrop halo
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(VybElectricBlue.copy(alpha = 0.14f), Color.Transparent),
+                colors = listOf(VybElectricBlue.copy(alpha = 0.10f), Color.Transparent),
                 center = center,
                 radius = radius
             ),

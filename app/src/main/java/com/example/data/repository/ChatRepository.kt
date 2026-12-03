@@ -211,7 +211,7 @@ class ChatRepository(
                     val bank = (
                         privSnap.getString("sinpeBank")?.takeIf { it.isNotBlank() }
                             ?: currentUser.sinpeBank.takeIf { it.isNotBlank() }
-                            ?: "BAC Credomatic"
+                            ?: ""
                         ).take(60)
                     val phone = UserRepository.normalizeCrPhone(privSnap.getString("phone"))
                         ?.let { UserRepository.formatCrPhone(it) }
@@ -1622,11 +1622,11 @@ class ChatRepository(
             val safeTotal = totalAmount.coerceAtLeast(1L)
             val safeSplit = splitCount.coerceIn(1, 50)
             val perPerson = ((safeTotal + safeSplit - 1) / safeSplit).coerceAtLeast(1L)
-            val cleanReason = reason.trim().ifBlank { "Cobro SINPE Móvil" }.take(200)
-            val summaryText = "Cobro SINPE Móvil: ₡$safeTotal por $cleanReason"
+            val cleanReason = reason.trim().ifBlank { "Cuenta compartida" }.take(200)
+            val summaryText = "Cuenta compartida: ₡$safeTotal · $cleanReason"
             val resolvedBank = senderBank?.trim()?.takeIf { it.isNotBlank() }
                 ?: sender.sinpeBank.trim().takeIf { it.isNotBlank() }
-                ?: "BAC Credomatic"
+                ?: ""
 
             val msgData = mapOf<String, Any?>(
                 "chatId" to chat.id,
@@ -1667,7 +1667,7 @@ class ChatRepository(
             db.runTransaction { tx ->
                 val snap = tx.get(msgRef)
                 if (!snap.exists()) {
-                    throw IllegalStateException("El cobro SINPE ya no existe.")
+                    throw IllegalStateException("La cuenta compartida ya no existe.")
                 }
                 val currentStatus = snap.getString("sinpeStatus") ?: "pending"
                 if (currentStatus == "completed") {
@@ -1704,6 +1704,125 @@ class ChatRepository(
                 null
             }.await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/${message.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendBillSplitMessage(
+        chat: Chat,
+        sender: PublicUser,
+        title: String,
+        subtotalColones: Long,
+        includeServiceTenPercent: Boolean,
+        splitCount: Int,
+        itemBreakdown: List<String> = emptyList(),
+        receiptPreviewData: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val safeSubtotal = subtotalColones.coerceAtLeast(1L)
+            val serviceAmount = if (includeServiceTenPercent) (safeSubtotal * 10L) / 100L else 0L
+            val grandTotal = safeSubtotal + serviceAmount
+            val safeSplit = splitCount.coerceIn(1, 50)
+            val perPerson = ((grandTotal + safeSplit - 1) / safeSplit).coerceAtLeast(1L)
+            val cleanTitle = title.trim().ifBlank { "Cuenta compartida" }.take(200)
+            val cleanItems = itemBreakdown
+                .map { it.trim().take(120) }
+                .filter { it.isNotBlank() }
+                .take(30)
+            val safeReceipt = receiptPreviewData?.takeIf { it.isNotBlank() && it.length <= 250_000 }
+            val summaryText = "Dividir cuenta: ₡$grandTotal · $cleanTitle (₡$perPerson c/u)"
+
+            val msgData = mapOf<String, Any?>(
+                "chatId" to chat.id,
+                "participantUids" to chat.participantUids,
+                "senderId" to uid,
+                "senderName" to sender.displayName.trim().ifBlank { "Usuario VYB" }.take(60),
+                "messageType" to "bill_split",
+                "text" to summaryText,
+                "billSplitTotal" to grandTotal,
+                "billSplitPerPerson" to perPerson,
+                "billSplitTitle" to cleanTitle,
+                "billSplitIncludeService" to includeServiceTenPercent,
+                "billSplitServiceAmount" to serviceAmount,
+                "billSplitItems" to cleanItems.takeIf { it.isNotEmpty() },
+                "billSplitCount" to safeSplit.toLong(),
+                "billSplitStatus" to "pending",
+                "billSplitSettledUids" to emptyList<String>(),
+                "billSplitReceiptPreview" to safeReceipt,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            commitMessageAndUpdateChat(chat.id, uid, summaryText.take(300), msgData)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/${chat.id}/messages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleBillSplitSettled(chatId: String, message: ChatMessage): Result<Boolean> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val msgRef = db.collection("chats").document(chatId)
+            .collection("messages").document(message.id)
+        return try {
+            var nowSettled = false
+            db.runTransaction { tx ->
+                val snap = tx.get(msgRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Esta cuenta dividida ya no existe.")
+                }
+                val isLegacy = snap.getString("messageType") == "sinpe"
+                if (isLegacy) {
+                    val existingPaid = (snap.get("sinpePaidByUids") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val updatedPaid = (existingPaid + uid).distinct()
+                    val expectedCount = ((snap.getLong("sinpeSplitCount") ?: message.sinpeSplitCount ?: 1L).toInt())
+                        .coerceAtLeast(1)
+                    val newStatus = if (updatedPaid.size >= expectedCount) "completed" else "pending"
+                    nowSettled = true
+                    tx.update(
+                        msgRef,
+                        mapOf(
+                            "sinpeStatus" to newStatus,
+                            "sinpePaidByUids" to updatedPaid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    val existingSettled = (snap.get("billSplitSettledUids") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val updatedSettled = if (uid in existingSettled) {
+                        nowSettled = false
+                        existingSettled.filterNot { it == uid }
+                    } else {
+                        nowSettled = true
+                        (existingSettled + uid).distinct()
+                    }
+                    val expectedCount = ((snap.getLong("billSplitCount") ?: message.billSplitCount ?: 1L).toInt())
+                        .coerceAtLeast(1)
+                    val newStatus = if (updatedSettled.size >= expectedCount) "completed" else "pending"
+                    tx.update(
+                        msgRef,
+                        mapOf(
+                            "billSplitStatus" to newStatus,
+                            "billSplitSettledUids" to updatedSettled,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                null
+            }.await()
+            Result.success(nowSettled)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

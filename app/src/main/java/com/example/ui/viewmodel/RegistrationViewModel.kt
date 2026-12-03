@@ -51,7 +51,7 @@ class RegistrationViewModel(
                 phoneDigits = phone8,
                 email = email?.trim()?.lowercase()?.takeIf { e -> e.isNotBlank() },
                 avatarUrl = avatarUrl,
-                sinpeBank = VybConstants.SINPE_BANKS.first(),
+                sinpeBank = "",
                 quickStatus = VybConstants.QUICK_STATUSES.first(),
                 hasExistingPasswordProvider = hasExistingPasswordProvider
             )
@@ -166,7 +166,7 @@ class RegistrationViewModel(
         val state = _uiState.value
         if (!state.isSinpeStepValid) {
             _uiState.update {
-                it.copy(errorMessage = "El teléfono SINPE debe tener 8 dígitos de Costa Rica (+506).")
+                it.copy(errorMessage = "El teléfono debe tener 8 dígitos de Costa Rica (+506).")
             }
             return
         }
@@ -187,7 +187,7 @@ class RegistrationViewModel(
             _uiState.update {
                 it.copy(
                     step = RegistrationStep.SINPE_SETUP,
-                    errorMessage = "El teléfono SINPE debe tener 8 dígitos de Costa Rica (+506)."
+                    errorMessage = "El teléfono debe tener 8 dígitos de Costa Rica (+506)."
                 )
             }
             return

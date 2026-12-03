@@ -1,10 +1,16 @@
 package com.example.ui.viewmodel
 
+import android.app.Activity
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.core.AuthCredentialHelper
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
@@ -18,6 +24,17 @@ import com.example.data.model.SinpeVisibility
 import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
 import com.example.data.repository.UserRepository
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseException
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,9 +47,25 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "ProfileViewModel"
+
+data class AccountLinkingUiState(
+    val linkedProviders: Set<String> = emptySet(),
+    val linkedEmail: String? = null,
+    val linkedPhone: String? = null,
+    val isBusy: Boolean = false,
+    val pendingPhoneVerificationId: String? = null,
+    val pendingPhoneNumber: String? = null
+) {
+    val hasPhone: Boolean get() = PhoneAuthProvider.PROVIDER_ID in linkedProviders
+    val hasEmailPassword: Boolean get() = EmailAuthProvider.PROVIDER_ID in linkedProviders
+    val hasGoogle: Boolean get() = GoogleAuthProvider.PROVIDER_ID in linkedProviders
+    val canUnlinkAny: Boolean get() = linkedProviders.size > 1
+}
 
 class ProfileViewModel(
     private val userRepository: UserRepository,
@@ -51,6 +84,10 @@ class ProfileViewModel(
 
     private val _blockedProfiles = MutableStateFlow<List<PublicUser>>(emptyList())
     val blockedProfiles: StateFlow<List<PublicUser>> = _blockedProfiles.asStateFlow()
+
+    private val _accountLinkingState = MutableStateFlow(AccountLinkingUiState())
+    val accountLinkingState: StateFlow<AccountLinkingUiState> = _accountLinkingState.asStateFlow()
+    private var phoneLinkResendToken: PhoneAuthProvider.ForceResendingToken? = null
 
     private val _retryTrigger = MutableStateFlow(0)
     private val _optimisticPhonePatch = MutableStateFlow<Pair<Boolean, String?>?>(null)
@@ -113,6 +150,10 @@ class ProfileViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
+        refreshLinkedProviders()
+        viewModelScope.launch {
+            runCatching { userRepository.syncLinkedProvidersToFirestore() }
+        }
         viewModelScope.launch {
             privateProfileState.collect { priv ->
                 val uids = priv?.blockedUids ?: emptyList()
@@ -215,11 +256,8 @@ class ProfileViewModel(
                 _actionMessage.value = "No se pudo procesar la foto de perfil."
                 return@launch
             }
-            val resolvedBank = currentPrivate?.sinpeBank?.takeIf { it.isNotBlank() }
-                ?: currentPublic.sinpeBank.takeIf { it.isNotBlank() }
-                ?: "BAC Credomatic"
-            val resolvedVisibility = currentPrivate?.sinpeVisibility
-                ?: currentPublic.sinpeVisibility
+            val resolvedBank = ""
+            val resolvedVisibility = SinpeVisibility.HIDDEN.key
             val res = userRepository.saveFullProfile(
                 displayName = currentPublic.displayName,
                 rawUsername = currentPublic.username,
@@ -395,6 +433,196 @@ class ProfileViewModel(
             } else {
                 _actionMessage.value = res.exceptionOrNull()?.localizedMessage
                     ?: "No se pudo actualizar la contraseña."
+            }
+        }
+    }
+
+    fun refreshLinkedProviders() {
+        val user = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val providers = userRepository.getLinkedProviderIds().toSet()
+        val email = user?.email?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
+        val phone = UserRepository.formatCrPhone(user?.phoneNumber) ?: user?.phoneNumber
+        _accountLinkingState.update {
+            it.copy(
+                linkedProviders = providers,
+                linkedEmail = email,
+                linkedPhone = phone
+            )
+        }
+    }
+
+    fun linkEmailPasswordProvider(
+        context: Context,
+        email: String,
+        password: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _accountLinkingState.update { it.copy(isBusy = true) }
+            val cleanEmail = AuthCredentialHelper.sanitizeEmail(email)
+            val cleanPass = AuthCredentialHelper.sanitizePassword(password)
+            val res = userRepository.linkEmailPasswordToCurrentUser(cleanEmail, cleanPass)
+            _accountLinkingState.update { it.copy(isBusy = false) }
+            if (res.isSuccess) {
+                refreshLinkedProviders()
+                AuthCredentialHelper.savePasswordCredential(context, cleanEmail, cleanPass)
+                _actionMessage.value = "Correo y contraseña vinculados a tu cuenta."
+                onSuccess()
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo vincular el correo y la contraseña."
+            }
+        }
+    }
+
+    fun linkGoogleProvider(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val clientId = runCatching { activity.getString(R.string.default_web_client_id) }.getOrNull()
+        if (clientId.isNullOrBlank()) {
+            _actionMessage.value = "Falta la configuración de Google Sign-In."
+            return
+        }
+        viewModelScope.launch {
+            _accountLinkingState.update { it.copy(isBusy = true) }
+            try {
+                val cm = CredentialManager.create(activity)
+                val option = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+                val cred = cm.getCredential(activity, request).credential
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val res = userRepository.linkGoogleIdTokenToCurrentUser(token)
+                    _accountLinkingState.update { it.copy(isBusy = false) }
+                    if (res.isSuccess) {
+                        refreshLinkedProviders()
+                        _actionMessage.value = "Cuenta de Google vinculada correctamente."
+                    } else {
+                        _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo vincular Google."
+                    }
+                } else {
+                    _accountLinkingState.update { it.copy(isBusy = false) }
+                    _actionMessage.value = "No se recibió una credencial válida de Google."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: GetCredentialCancellationException) {
+                _accountLinkingState.update { it.copy(isBusy = false) }
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                _accountLinkingState.update { it.copy(isBusy = false) }
+                _actionMessage.value = AuthCredentialHelper.mapFirebaseAuthError(
+                    t,
+                    "No se pudo vincular tu cuenta de Google."
+                )
+            }
+        }
+    }
+
+    fun sendPhoneLinkOtp(activity: Activity, rawDigits: String) {
+        val digits = UserRepository.normalizeCrPhone(rawDigits)
+        if (digits == null) {
+            _actionMessage.value = "Ingresa un número válido de Costa Rica (+506) de 8 dígitos."
+            return
+        }
+        val fullPhone = "+506$digits"
+        _accountLinkingState.update { it.copy(isBusy = true) }
+
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                viewModelScope.launch {
+                    val res = userRepository.linkPhoneCredentialToCurrentUser(credential)
+                    _accountLinkingState.update {
+                        it.copy(isBusy = false, pendingPhoneVerificationId = null, pendingPhoneNumber = null)
+                    }
+                    if (res.isSuccess) {
+                        refreshLinkedProviders()
+                        _actionMessage.value = "Teléfono $fullPhone vinculado a tu cuenta."
+                    } else {
+                        _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo vincular el teléfono."
+                    }
+                }
+            }
+
+            override fun onVerificationFailed(e: FirebaseException) {
+                _accountLinkingState.update { it.copy(isBusy = false) }
+                _actionMessage.value = AuthCredentialHelper.mapFirebaseAuthError(
+                    e,
+                    "No se pudo enviar el SMS de verificación."
+                )
+            }
+
+            override fun onCodeSent(
+                verificationId: String,
+                token: PhoneAuthProvider.ForceResendingToken
+            ) {
+                phoneLinkResendToken = token
+                _accountLinkingState.update {
+                    it.copy(
+                        isBusy = false,
+                        pendingPhoneVerificationId = verificationId,
+                        pendingPhoneNumber = fullPhone
+                    )
+                }
+                _actionMessage.value = "Enviamos un código SMS de 6 dígitos al $fullPhone."
+            }
+        }
+
+        val builder = PhoneAuthOptions.newBuilder(Firebase.auth)
+            .setPhoneNumber(fullPhone)
+            .setTimeout(60L, TimeUnit.SECONDS)
+            .setActivity(activity)
+            .setCallbacks(callbacks)
+        phoneLinkResendToken?.let { builder.setForceResendingToken(it) }
+        PhoneAuthProvider.verifyPhoneNumber(builder.build())
+    }
+
+    fun verifyAndLinkPhoneOtp(rawCode: String, onSuccess: () -> Unit = {}) {
+        val verId = _accountLinkingState.value.pendingPhoneVerificationId
+        val code = rawCode.filter { it.isDigit() }
+        if (verId.isNullOrBlank() || code.length != 6) {
+            _actionMessage.value = "Ingresa el código SMS de 6 dígitos."
+            return
+        }
+        viewModelScope.launch {
+            _accountLinkingState.update { it.copy(isBusy = true) }
+            val credential = PhoneAuthProvider.getCredential(verId, code)
+            val res = userRepository.linkPhoneCredentialToCurrentUser(credential)
+            _accountLinkingState.update {
+                it.copy(isBusy = false)
+            }
+            if (res.isSuccess) {
+                _accountLinkingState.update {
+                    it.copy(pendingPhoneVerificationId = null, pendingPhoneNumber = null)
+                }
+                refreshLinkedProviders()
+                _actionMessage.value = "Teléfono vinculado a tu cuenta."
+                onSuccess()
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Código incorrecto o expirado."
+            }
+        }
+    }
+
+    fun cancelPhoneLinkFlow() {
+        _accountLinkingState.update {
+            it.copy(pendingPhoneVerificationId = null, pendingPhoneNumber = null, isBusy = false)
+        }
+    }
+
+    fun unlinkProvider(providerId: String) {
+        viewModelScope.launch {
+            _accountLinkingState.update { it.copy(isBusy = true) }
+            val res = userRepository.unlinkProviderFromCurrentUser(providerId)
+            _accountLinkingState.update { it.copy(isBusy = false) }
+            if (res.isSuccess) {
+                refreshLinkedProviders()
+                _actionMessage.value = "Método de inicio de sesión desvinculado."
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo desvincular este método."
             }
         }
     }

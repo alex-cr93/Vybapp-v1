@@ -107,8 +107,8 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
         assertEquals(false, publicProfile.verified)
 
         val privateProfile = com.example.data.model.PrivateUser()
-        assertEquals("BAC Credomatic", privateProfile.sinpeBank)
-        assertEquals("contacts_only", privateProfile.sinpeVisibility)
+        assertEquals("", privateProfile.sinpeBank)
+        assertEquals("hidden", privateProfile.sinpeVisibility)
         assertEquals(true, privateProfile.readReceipts)
         assertEquals(true, privateProfile.showOnlineStatus)
         assertEquals(com.example.data.model.SinpeVisibility.CONTACTS_ONLY, com.example.data.model.SinpeVisibility.fromKey(null))

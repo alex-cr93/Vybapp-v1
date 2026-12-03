@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.BitmapMemoryCache
+import com.example.core.BuildDiagnosticsHelper
 import com.example.core.ConnectivityObserver
 import com.example.core.FirebaseInitStatus
 import com.example.core.NotificationHelper
@@ -142,6 +144,46 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
             "VybMessagingService must not schedule expedited WorkRequest without foreground service type",
             messagingSource.readText().contains(".setExpedited(")
         )
+
+        assertTrue(
+            "Workflow must support one-time GOOGLE_SERVICES_JSON_BASE64 secret",
+            yaml.contains("GOOGLE_SERVICES_JSON_BASE64")
+        )
+        assertTrue(
+            "Workflow must support one-time DEBUG_KEYSTORE_BASE64 and KEYSTORE_BASE64 secrets",
+            yaml.contains("DEBUG_KEYSTORE_BASE64") && yaml.contains("KEYSTORE_BASE64")
+        )
+        assertTrue(
+            "Workflow must verify SHA-1 parity against google-services.json",
+            yaml.contains("SHA-1 PARITY") && yaml.contains("GITHUB_STEP_SUMMARY")
+        )
+    }
+
+    @Test
+    fun buildDiagnosticsHelper_formatsAndNormalizesSha1AndReportsHealthSafely() {
+        val sampleDigest = byteArrayOf(
+            0x7f.toByte(), 0xb0.toByte(), 0xd9.toByte(), 0x83.toByte(), 0x0a.toByte()
+        )
+        val formatted = BuildDiagnosticsHelper.formatSha1ColonHex(sampleDigest)
+        assertEquals("7F:B0:D9:83:0A", formatted)
+        assertEquals("7fb0d9830a", BuildDiagnosticsHelper.normalizeSha1Hex(formatted))
+
+        val sha1OfHello = BuildDiagnosticsHelper.computeSha1ColonHex("hello".toByteArray())
+        assertEquals("AA:F4:C6:1D:DC:C5:E8:A2:DA:BE:DE:0F:3B:48:2C:D9:AE:A9:43:4D", sha1OfHello)
+
+        val snapshot = BuildDiagnosticsHelper.getHealthSummary(context)
+        assertEquals(context.packageName, snapshot.packageName)
+        assertTrue(snapshot.versionName.isNotBlank())
+        assertTrue(snapshot.signingSha1.isNotBlank())
+    }
+
+    @Test
+    fun bitmapMemoryCache_handlesInvalidInputsSafely() {
+        runBlocking {
+            assertNull(BitmapMemoryCache.decodeDataUriCached(""))
+            assertNull(BitmapMemoryCache.decodeDataUriCached("not-valid-base64!!!"))
+            assertNull(BitmapMemoryCache.decodeFileCached(File("/nonexistent/vyb/test_image.png")))
+        }
     }
 
     private fun resolveProjectRoot(): File {

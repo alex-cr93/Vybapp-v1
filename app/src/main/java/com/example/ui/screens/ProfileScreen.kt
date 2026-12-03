@@ -1,26 +1,24 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,38 +39,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -88,8 +77,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -101,10 +89,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AuthCredentialHelper
-import com.example.core.QrCodeEncoder
 import com.example.core.vybAutofill
 import com.example.data.model.Post
 import com.example.data.model.PostComment
@@ -115,15 +101,19 @@ import com.example.data.model.UiState
 import com.example.data.model.VybConstants
 import com.example.ui.components.CostaRicaPhoneVisualTransformation
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FeedShimmerSkeleton
 import com.example.ui.components.PostCommentsModalSheet
-import com.example.ui.components.VybAvatar
-import com.example.ui.components.VybLogoBadge
+import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
+import com.example.ui.components.VybRoundedSquareAvatar
 import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatCostaRicaPhone
 import com.example.ui.components.sharePostExternally
+import com.example.ui.components.statusRingColorFor
 import com.example.ui.theme.LocalVybColors
+import com.example.ui.theme.VybDeepViolet
+import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.FeedViewModel
@@ -139,6 +129,7 @@ fun ProfileScreen(
     isAccountVerified: Boolean,
     fcmToken: String? = null,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
+    onCheckForUpdates: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -151,6 +142,7 @@ fun ProfileScreen(
     val privateLocation by profileViewModel.privateLocation.collectAsStateWithLifecycle()
     val blockedProfiles by profileViewModel.blockedProfiles.collectAsStateWithLifecycle()
     val blockedPhones by profileViewModel.blockedPhones.collectAsStateWithLifecycle()
+    val accountLinkingState by profileViewModel.accountLinkingState.collectAsStateWithLifecycle()
     val isSaving by profileViewModel.isSaving.collectAsStateWithLifecycle()
 
     val myPostsState by feedViewModel.myPostsState.collectAsStateWithLifecycle()
@@ -163,21 +155,13 @@ fun ProfileScreen(
     var selectedContentTab by remember { mutableIntStateOf(0) } // 0 = Publicaciones, 1 = Guardados
     var showEditModal by remember { mutableStateOf(false) }
     var showPasswordModal by remember { mutableStateOf(false) }
-    var showSinpeQrModal by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
     var lightboxMedia by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
     var pendingDeletePost by remember { mutableStateOf<Post?>(null) }
     var pendingDeleteComment by remember { mutableStateOf<Pair<String, PostComment>?>(null) }
 
-    val effectiveSinpeBank = remember(privateUser?.sinpeBank, publicUser.sinpeBank) {
-        privateUser?.sinpeBank?.takeIf { it.isNotBlank() }
-            ?: publicUser.sinpeBank.ifBlank { "BAC Credomatic" }
-    }
-    val effectiveSinpeVisibility = remember(privateUser?.sinpeVisibility, publicUser.sinpeVisibility) {
-        SinpeVisibility.fromKey(privateUser?.sinpeVisibility ?: publicUser.sinpeVisibility)
-    }
-    val formattedSinpePhone = remember(privateUser?.phone) {
-        formatCostaRicaPhone(privateUser?.phone)
+    val formattedPhone = remember(privateUser?.phone, privateUser?.phoneNumber) {
+        formatCostaRicaPhone(privateUser?.phoneNumber ?: privateUser?.phone)
     }
 
     val avatarPicker = rememberLauncherForActivityResult(
@@ -207,12 +191,32 @@ fun ProfileScreen(
         if (inSettings) {
             ProfileSettingsNavigator(
                 currentPage = settingsPage ?: ProfileSettingsPage.LIST,
-                onSelectPage = { settingsPage = it },
+                onSelectPage = { page ->
+                    if (page == ProfileSettingsPage.ACCOUNT) {
+                        profileViewModel.refreshLinkedProviders()
+                    }
+                    settingsPage = page
+                },
                 onCloseSettings = { settingsPage = null },
                 publicUser = publicUser,
                 privateUser = privateUser,
-                formattedSinpePhone = formattedSinpePhone,
-                effectiveSinpeVisibility = effectiveSinpeVisibility,
+                formattedPhone = formattedPhone,
+                accountLinkingState = accountLinkingState,
+                onLinkEmailPassword = { email, pass, onDone ->
+                    profileViewModel.linkEmailPasswordProvider(context, email, pass, onDone)
+                },
+                onLinkGoogle = { activity ->
+                    profileViewModel.linkGoogleProvider(activity)
+                },
+                onSendPhoneLinkOtp = { activity, digits ->
+                    profileViewModel.sendPhoneLinkOtp(activity, digits)
+                },
+                onVerifyPhoneLinkOtp = { code, onDone ->
+                    profileViewModel.verifyAndLinkPhoneOtp(code, onDone)
+                },
+                onCancelPhoneLink = { profileViewModel.cancelPhoneLinkFlow() },
+                onUnlinkProvider = { providerId -> profileViewModel.unlinkProvider(providerId) },
+                onCheckForUpdates = onCheckForUpdates,
                 themeMode = themeMode,
                 onSelectThemeMode = { profileViewModel.setThemeMode(it) },
                 privateLocationEnabled = privateLocationEnabled,
@@ -221,14 +225,11 @@ fun ProfileScreen(
                 onDisablePrivateLocation = { profileViewModel.disablePrivateLocation() },
                 aiModel = aiModel,
                 onSelectAiModel = { profileViewModel.setAiModelChoice(it) },
-                onUpdatePrivacySettings = { r, s, snd, c, sinpe ->
-                    profileViewModel.updatePrivacySettings(r, s, snd, c, sinpe)
+                onUpdatePrivacySettings = { r, s, snd, c, splitAlerts ->
+                    profileViewModel.updatePrivacySettings(r, s, snd, c, splitAlerts)
                 },
                 onUpdateLiveLocationPrivacy = { scope, durationMin, showDistance ->
                     profileViewModel.updateLiveLocationPrivacy(scope, durationMin, showDistance)
-                },
-                onUpdateSinpeVisibility = { visKey ->
-                    profileViewModel.updateSinpeVisibility(visKey)
                 },
                 blockedProfiles = blockedProfiles,
                 blockedPhones = blockedPhones,
@@ -251,142 +252,384 @@ fun ProfileScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 110.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Clean Content-Focused Header with Top-Right Three-Dots Menu (⋮)
+                    // Structured Matte AMOLED Top Header
                     item {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Perfil",
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Tu identidad, publicaciones y guardados",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "@${publicUser.username}",
+                                    style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
                                     color = vybColors.secondaryText
                                 )
                             }
-                            IconButton(
-                                onClick = { settingsPage = ProfileSettingsPage.LIST },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .testTag("profile_settings_menu_button")
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, vybColors.hairlineBorder)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "Configuración"
-                                )
+                                IconButton(
+                                    onClick = { settingsPage = ProfileSettingsPage.LIST },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("profile_settings_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Settings,
+                                        contentDescription = "Configuración",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Profile Identity Card
+                    // Prominent Matte Charcoal Profile Identity Card with Rounded-Square Avatar & Dynamic Status Ring
                     item {
+                        val headerAccent = remember(publicUser.quickStatus) {
+                            statusRingColorFor(publicUser.quickStatus) ?: VybElectricBlue
+                        }
                         Card(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(26.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-                            border = BorderStroke(0.75.dp, vybColors.hairlineBorder)
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            modifier = Modifier.testTag("profile_identity_card")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Subtle logo electric-blue to deep-violet atmospheric header band (zero neon glare)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.22f else 0.14f),
+                                                    VybDeepViolet.copy(alpha = if (vybColors.isDark) 0.24f else 0.14f),
+                                                    headerAccent.copy(alpha = if (vybColors.isDark) 0.14f else 0.08f)
+                                                )
+                                            )
+                                        )
+                                )
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    // Top Row: Rounded Square Avatar with Dynamic Status Ring + Identity Details
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.BottomEnd) {
+                                            VybRoundedSquareAvatar(
+                                                avatarUrl = publicUser.avatarUrl,
+                                                displayName = publicUser.displayName,
+                                                size = 96.dp,
+                                                cornerRadius = 24.dp,
+                                                showGradientRing = true,
+                                                isVerified = publicUser.verified,
+                                                statusText = publicUser.quickStatus,
+                                                modifier = Modifier.testTag("profile_rounded_square_avatar")
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = Color.Transparent,
+                                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(VybGradientBrush)
+                                            ) {
+                                                IconButton(
+                                                    onClick = {
+                                                        avatarPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("profile_change_avatar_button")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.CameraAlt,
+                                                        contentDescription = "Cambiar foto de perfil",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = publicUser.displayName,
+                                                    style = MaterialTheme.typography.titleLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (publicUser.verified) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Icon(
+                                                        Icons.Filled.Verified,
+                                                        contentDescription = "Verificado",
+                                                        tint = vybColors.electricBlue,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = buildString {
+                                                    append("@")
+                                                    append(publicUser.username)
+                                                    if (!formattedPhone.isNullOrBlank()) {
+                                                        append(" · ")
+                                                        append(formattedPhone)
+                                                    }
+                                                },
+                                                style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
+                                                color = vybColors.secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val activeStatus = publicUser.quickStatus?.takeIf { it.isNotBlank() } ?: "Disponible"
+                                            UserStatusBadge(
+                                                status = activeStatus,
+                                                modifier = Modifier.testTag("profile_active_status_badge")
+                                            )
+                                        }
+                                    }
+
+                                    // Bio block
+                                    if (!publicUser.bio.isNullOrBlank()) {
+                                        Text(
+                                            text = publicUser.bio,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+                                        )
+                                    }
+
+                                    // Organized 3-Column Stats & Location Strip
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = vybColors.nestedSurface,
+                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = publicUser.postsCount.toString(),
+                                                    style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = "Posts",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = vybColors.secondaryText,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = vybColors.nestedSurface,
+                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = bookmarks.size.toString(),
+                                                    style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = "Guardados",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = vybColors.secondaryText,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = vybColors.nestedSurface,
+                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            modifier = Modifier.weight(1.45f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.LocationOn,
+                                                        contentDescription = null,
+                                                        tint = vybColors.sageGreen,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        "Ubicación",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = vybColors.secondaryText
+                                                    )
+                                                }
+                                                Text(
+                                                    text = publicUser.locationLabel?.takeIf { it.isNotBlank() } ?: "Costa Rica",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Prominent Primary Edit Profile Button + Quick Settings Button
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        VybPrimaryGradientButton(
+                                            text = "Editar perfil",
+                                            onClick = { showEditModal = true },
+                                            testTag = "profile_edit_button",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedButton(
+                                            onClick = { settingsPage = ProfileSettingsPage.LIST },
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 50.dp)
+                                                .testTag("profile_quick_settings_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Settings,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Ajustes",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Dedicated Quick Status Section Card (Updates Dynamic Avatar Ring in Real Time)
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.BottomEnd) {
-                                    VybAvatar(
-                                        avatarUrl = publicUser.avatarUrl,
-                                        displayName = publicUser.displayName,
-                                        size = 92.dp,
-                                        showGradientRing = true,
-                                        isVerified = publicUser.verified
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            avatarPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(VybGradientBrush)
-                                            .testTag("profile_change_avatar_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.CameraAlt,
-                                            contentDescription = "Cambiar foto de perfil",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(12.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = publicUser.displayName,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold
+                                        text = "Tu estado ahora",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                                    if (publicUser.verified) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Icon(
-                                            Icons.Filled.Verified,
-                                            contentDescription = "Verificado",
-                                            tint = vybColors.linkAccent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = buildString {
-                                        append("@")
-                                        append(publicUser.username)
-                                        if (!formattedSinpePhone.isNullOrBlank()) {
-                                            append(" · ")
-                                            append(formattedSinpePhone)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium.merge(VybMonoTabularStyle),
-                                    color = vybColors.secondaryText,
-                                    textAlign = TextAlign.Center
-                                )
-                                if (!publicUser.bio.isNullOrBlank()) {
-                                    Spacer(Modifier.height(8.dp))
                                     Text(
-                                        text = publicUser.bio,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center
+                                        text = "Actualiza el anillo de tu perfil",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = vybColors.secondaryText
                                     )
                                 }
-
-                                Spacer(Modifier.height(14.dp))
                                 LazyRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("profile_status_carousel"),
-                                    contentPadding = PaddingValues(horizontal = 2.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     items(VybConstants.QUICK_STATUSES) { st ->
+                                        val isSelected = publicUser.quickStatus == st
+                                        val chipAccent = statusRingColorFor(st) ?: vybColors.electricBlue
                                         FilterChip(
-                                            selected = publicUser.quickStatus == st,
+                                            selected = isSelected,
                                             onClick = { profileViewModel.updateQuickStatus(st) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            leadingIcon = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(chipAccent)
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = vybColors.nestedSurface,
+                                                selectedContainerColor = chipAccent.copy(alpha = 0.18f),
+                                                labelColor = vybColors.secondaryText,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = isSelected,
+                                                borderColor = vybColors.hairlineBorder,
+                                                selectedBorderColor = chipAccent.copy(alpha = 0.65f)
+                                            ),
                                             label = {
                                                 Text(
                                                     text = st,
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
@@ -394,207 +637,99 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
-
-                                Spacer(Modifier.height(14.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = vybColors.nestedSurface,
-                                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable {
-                                                val copyPhone = formattedSinpePhone ?: privateUser?.phone.orEmpty()
-                                                if (copyPhone.isNotBlank()) {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    cm.setPrimaryClip(ClipData.newPlainText("Teléfono SINPE", copyPhone))
-                                                    Toast.makeText(context, "Teléfono SINPE copiado", Toast.LENGTH_SHORT).show()
-                                                } else {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "Configura tu número SINPE en Editar perfil.",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                    showEditModal = true
-                                                }
-                                            }
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Filled.PhoneAndroid, contentDescription = null, tint = vybColors.sinpeEmerald, modifier = Modifier.size(15.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("SINPE Móvil", style = MaterialTheme.typography.labelSmall, color = vybColors.secondaryText)
-                                                Spacer(Modifier.weight(1f))
-                                                Icon(
-                                                    imageVector = if (formattedSinpePhone != null) Icons.Filled.ContentCopy else Icons.Filled.Edit,
-                                                    contentDescription = if (formattedSinpePhone != null) "Copiar teléfono" else "Configurar teléfono SINPE",
-                                                    modifier = Modifier.size(14.dp),
-                                                    tint = vybColors.secondaryText
-                                                )
-                                            }
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = formattedSinpePhone ?: "Sin configurar",
-                                                style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = effectiveSinpeBank,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = vybColors.sinpeEmerald,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = vybColors.sinpeEmerald.copy(alpha = 0.14f)
-                                                ) {
-                                                    Text(
-                                                        text = effectiveSinpeVisibility.shortBadge,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = vybColors.sinpeEmerald,
-                                                        maxLines = 1,
-                                                        modifier = Modifier
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            .testTag("profile_sinpe_privacy_badge")
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = vybColors.nestedSurface,
-                                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                                        modifier = Modifier.width(105.dp)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text("Publicaciones", style = MaterialTheme.typography.labelSmall, color = vybColors.secondaryText)
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = publicUser.postsCount.toString(),
-                                                style = MaterialTheme.typography.titleLarge.merge(VybMonoTabularStyle),
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(14.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { showEditModal = true },
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .weight(1.25f)
-                                            .heightIn(min = 52.dp)
-                                            .testTag("profile_edit_button")
-                                    ) {
-                                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Editar perfil y datos SINPE",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { showSinpeQrModal = true },
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, vybColors.sinpeEmerald.copy(alpha = 0.65f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .weight(0.95f)
-                                            .heightIn(min = 52.dp)
-                                            .testTag("profile_sinpe_qr_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.QrCode2,
-                                            contentDescription = null,
-                                            tint = vybColors.sinpeEmerald,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Mi QR SINPE",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = vybColors.sinpeEmerald,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
 
-                    // Content Tabs: Publicaciones / Guardados
+                    // Structured Activity Section Switcher: Publicaciones / Guardados
                     item {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                            modifier = Modifier.fillMaxWidth()
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
                         ) {
-                            TabRow(
-                                selectedTabIndex = selectedContentTab,
-                                containerColor = Color.Transparent,
-                                contentColor = MaterialTheme.colorScheme.primary
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Tab(
-                                    selected = selectedContentTab == 0,
-                                    onClick = { selectedContentTab = 0 },
-                                    modifier = Modifier.testTag("profile_tab_posts"),
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Filled.DynamicFeed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text("Publicaciones", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
+                                val postsBg by animateColorAsState(
+                                    targetValue = if (selectedContentTab == 0) vybColors.electricBlue else Color.Transparent,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    label = "profile_tab_posts_bg"
                                 )
-                                Tab(
-                                    selected = selectedContentTab == 1,
-                                    onClick = { selectedContentTab = 1 },
-                                    modifier = Modifier.testTag("profile_tab_saved"),
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Filled.BookmarkBorder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            val savedCount = bookmarks.size
-                                            Text(
-                                                if (savedCount > 0) "Guardados ($savedCount)" else "Guardados",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
+                                val savedBg by animateColorAsState(
+                                    targetValue = if (selectedContentTab == 1) vybColors.deepViolet else Color.Transparent,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    label = "profile_tab_saved_bg"
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(postsBg)
+                                        .clickable { selectedContentTab = 0 }
+                                        .testTag("profile_tab_posts"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DynamicFeed,
+                                            contentDescription = null,
+                                            tint = if (selectedContentTab == 0) Color.White else vybColors.secondaryText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Publicaciones",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (selectedContentTab == 0) Color.White else vybColors.secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(savedBg)
+                                        .clickable { selectedContentTab = 1 }
+                                        .testTag("profile_tab_saved"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.BookmarkBorder,
+                                            contentDescription = null,
+                                            tint = if (selectedContentTab == 1) Color.White else vybColors.secondaryText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        val savedCount = bookmarks.size
+                                        Text(
+                                            text = if (savedCount > 0) "Guardados ($savedCount)" else "Guardados",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (selectedContentTab == 1) Color.White else vybColors.secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -603,14 +738,7 @@ fun ProfileScreen(
                     when (val pState = activePostsState) {
                         UiState.Loading -> {
                             item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 32.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator()
-                                }
+                                FeedShimmerSkeleton(itemCount = 2)
                             }
                         }
                         is UiState.Error -> {
@@ -724,14 +852,12 @@ fun ProfileScreen(
         EditProfileDialog(
             publicUser = publicUser,
             privateUser = privateUser,
-            initialSinpeBank = effectiveSinpeBank,
-            initialSinpeVisibility = effectiveSinpeVisibility.key,
             isSaving = isSaving,
-            onSave = { name, username, bank, phone, loc, bio, visibility ->
+            onSave = { name, username, phone, loc, bio ->
                 profileViewModel.saveProfile(
                     displayName = name,
                     username = username,
-                    sinpeBank = bank,
+                    sinpeBank = "",
                     phone = phone,
                     email = privateUser?.email,
                     quickStatus = publicUser.quickStatus,
@@ -739,7 +865,7 @@ fun ProfileScreen(
                     bio = bio,
                     avatarUrl = publicUser.avatarUrl,
                     isVerified = isAccountVerified,
-                    sinpeVisibility = visibility,
+                    sinpeVisibility = SinpeVisibility.HIDDEN.key,
                     onSuccess = { showEditModal = false }
                 )
             },
@@ -766,24 +892,6 @@ fun ProfileScreen(
                 )
             },
             onDismiss = { showPasswordModal = false }
-        )
-    }
-
-    if (showSinpeQrModal) {
-        SinpeQrDialog(
-            displayName = publicUser.displayName,
-            formattedPhone = formattedSinpePhone,
-            sinpeBank = effectiveSinpeBank,
-            onCopyPhone = { phoneToCopy ->
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Teléfono SINPE", phoneToCopy))
-                Toast.makeText(context, "Teléfono SINPE copiado", Toast.LENGTH_SHORT).show()
-            },
-            onConfigureSinpe = {
-                showSinpeQrModal = false
-                showEditModal = true
-            },
-            onDismiss = { showSinpeQrModal = false }
         )
     }
 
@@ -864,27 +972,25 @@ fun ProfileScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditProfileDialog(
     publicUser: PublicUser,
     privateUser: PrivateUser?,
-    initialSinpeBank: String,
-    initialSinpeVisibility: String,
     isSaving: Boolean,
-    onSave: (name: String, username: String, bank: String, phone: String?, loc: String?, bio: String?, visibility: String) -> Unit,
+    onSave: (name: String, username: String, phone: String?, loc: String?, bio: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf(publicUser.displayName) }
     var username by remember { mutableStateOf(publicUser.username) }
-    var bank by remember { mutableStateOf(initialSinpeBank) }
-    var sinpeVisibility by remember { mutableStateOf(initialSinpeVisibility) }
     var phone by remember {
-        mutableStateOf(com.example.data.repository.UserRepository.normalizeCrPhone(privateUser?.phone) ?: "")
+        mutableStateOf(
+            com.example.data.repository.UserRepository.normalizeCrPhone(
+                privateUser?.phoneNumber ?: privateUser?.phone
+            ) ?: ""
+        )
     }
     var loc by remember { mutableStateOf(publicUser.locationLabel ?: "") }
     var bio by remember { mutableStateOf(publicUser.bio ?: "") }
-    var bankMenuExpanded by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -915,7 +1021,7 @@ private fun EditProfileDialog(
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it.filter { c -> c.isDigit() }.take(8) },
-                    label = { Text("Teléfono SINPE (+506)") },
+                    label = { Text("Teléfono (+506, opcional)") },
                     prefix = { Text("+506 ", style = VybMonoTabularStyle) },
                     placeholder = { Text("8888-8888", maxLines = 1, softWrap = false) },
                     visualTransformation = phoneMask,
@@ -935,52 +1041,8 @@ private fun EditProfileDialog(
                     textStyle = VybMonoTabularStyle,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("edit_profile_sinpe_phone_input")
+                        .testTag("edit_profile_phone_input")
                 )
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = bank,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Banco SINPE Móvil") },
-                        leadingIcon = { Icon(Icons.Filled.AccountBalance, contentDescription = null) },
-                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clickable { bankMenuExpanded = true }
-                    )
-                    DropdownMenu(expanded = bankMenuExpanded, onDismissRequest = { bankMenuExpanded = false }) {
-                        VybConstants.SINPE_BANKS.forEach { b ->
-                            DropdownMenuItem(
-                                text = { Text(b) },
-                                onClick = {
-                                    bank = b
-                                    bankMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "Visibilidad de datos SINPE",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    SinpeVisibility.entries.forEach { vis ->
-                        FilterChip(
-                            selected = sinpeVisibility == vis.key,
-                            onClick = { sinpeVisibility = vis.key },
-                            label = { Text(vis.shortBadge) }
-                        )
-                    }
-                }
                 OutlinedTextField(
                     value = loc,
                     onValueChange = { loc = it },
@@ -1000,7 +1062,7 @@ private fun EditProfileDialog(
         confirmButton = {
             val isPhoneValid = phone.isEmpty() || phone.length == 8
             Button(
-                onClick = { onSave(name, username, bank, phone, loc, bio, sinpeVisibility) },
+                onClick = { onSave(name, username, phone, loc, bio) },
                 enabled = !isSaving && name.isNotBlank() && username.isNotBlank() && isPhoneValid,
                 modifier = Modifier.testTag("edit_profile_save_button")
             ) {
@@ -1188,235 +1250,4 @@ internal fun UpdatePasswordDialog(
             TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
     )
-}
-
-@Composable
-private fun SinpeQrDialog(
-    displayName: String,
-    formattedPhone: String?,
-    sinpeBank: String,
-    onCopyPhone: (String) -> Unit,
-    onConfigureSinpe: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    val qrPayload = remember(displayName, formattedPhone, sinpeBank) {
-        formattedPhone?.let { phone ->
-            "SINPE Móvil\nTeléfono: $phone\nNombre: $displayName\nBanco: $sinpeBank"
-        }
-    }
-    val qrMatrix = remember(qrPayload) {
-        qrPayload?.let { payload -> runCatching { QrCodeEncoder.encode(payload) }.getOrNull() }
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(0.9.dp, vybColors.hairlineBorder),
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 380.dp)
-                .testTag("profile_sinpe_qr_modal")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        VybLogoBadge(size = 34.dp)
-                        Column {
-                            Text(
-                                text = "Mi QR SINPE",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Cobro rápido en persona",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = vybColors.secondaryText
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("profile_sinpe_qr_close")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cerrar QR SINPE"
-                        )
-                    }
-                }
-
-                if (qrMatrix != null && !formattedPhone.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.5.dp, vybColors.sinpeEmerald.copy(alpha = 0.5f)),
-                        shadowElevation = 2.dp
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .size(216.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("profile_sinpe_qr_canvas")
-                            ) {
-                                val quietModules = 4
-                                val totalModules = qrMatrix.size + quietModules * 2
-                                val moduleSize = size.minDimension / totalModules.toFloat()
-                                val darkColor = Color(0xFF0F172A)
-
-                                for (y in 0 until qrMatrix.size) {
-                                    for (x in 0 until qrMatrix.size) {
-                                        if (qrMatrix.get(x, y)) {
-                                            drawRect(
-                                                color = darkColor,
-                                                topLeft = Offset(
-                                                    x = (x + quietModules) * moduleSize,
-                                                    y = (y + quietModules) * moduleSize
-                                                ),
-                                                size = Size(moduleSize + 0.5f, moduleSize + 0.5f)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = vybColors.sinpeContainer,
-                        border = BorderStroke(0.75.dp, vybColors.sinpeEmerald.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = vybColors.sinpeOnContainer,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = formattedPhone,
-                                style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                fontWeight = FontWeight.Bold,
-                                color = vybColors.sinpeEmerald
-                            )
-                            Text(
-                                text = sinpeBank,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = vybColors.sinpeOnContainer.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onCopyPhone(formattedPhone) },
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("profile_sinpe_qr_copy")
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Copiar número",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("profile_sinpe_qr_done")
-                        ) {
-                            Text(
-                                text = "Cerrar",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = vybColors.nestedSurface,
-                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.QrCode2,
-                                contentDescription = null,
-                                tint = vybColors.secondaryText,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Text(
-                                text = "Aún no tienes un número SINPE configurado",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Agrega tu número +506 en tu perfil para generar tu código QR de cobro rápido.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = vybColors.secondaryText,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-
-                    VybPrimaryGradientButton(
-                        text = "Configurar en Editar perfil",
-                        onClick = onConfigureSinpe,
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "profile_sinpe_qr_configure"
-                    )
-                }
-            }
-        }
-    }
 }

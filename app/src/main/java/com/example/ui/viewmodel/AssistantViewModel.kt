@@ -127,7 +127,7 @@ class AssistantViewModel(
             }
 
             val effectivePrompt = clean.ifBlank {
-                "Analiza esta imagen con claridad. Si es una factura o comprobante SINPE Móvil, extrae comercio o remitente, detalle y monto total en colones (₡) y sugiere cómo dividir la cuenta."
+                "Analiza esta imagen con claridad. Si es una factura o recibo, extrae comercio, detalle y monto total en colones (₡) y sugiere cómo dividir la cuenta."
             }
             var finalBotText = ""
 

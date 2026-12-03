@@ -123,7 +123,7 @@ class LocationHelper(private val context: Context) {
 
     private fun buildLocalSuggestions(areaLabel: String): List<String> = listOf(
         "Cafeterías y espacios de trabajo cerca de $areaLabel",
-        "Restaurantes populares con SINPE Móvil en $areaLabel",
+        "Restaurantes populares en $areaLabel",
         "Eventos culturales y parques en $areaLabel"
     )
 
@@ -146,11 +146,16 @@ class LocationHelper(private val context: Context) {
             return EARTH_RADIUS_METERS * c
         }
 
+        private val CR_LOCALE: Locale = Locale.Builder()
+            .setLanguage("es")
+            .setRegion("CR")
+            .build()
+
         fun formatDistanceLabel(meters: Double): String {
             return when {
                 meters < 15.0 -> "Aquí mismo"
                 meters < 1000.0 -> "A ${meters.roundToInt()} m"
-                else -> String.format(Locale("es", "CR"), "A %.1f km", meters / 1000.0)
+                else -> String.format(CR_LOCALE, "A %.1f km", meters / 1000.0)
             }
         }
     }

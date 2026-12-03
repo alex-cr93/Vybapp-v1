@@ -122,9 +122,11 @@ fun VybMapsPanel(
                     markerState.position = target
                 }
                 LaunchedEffect(target, isMapLoaded) {
-                    if (isMapLoaded) {
-                        runCatching {
+                    runCatching {
+                        if (isMapLoaded) {
                             cameraState.animate(CameraUpdateFactory.newLatLngZoom(target, 14.5f))
+                        } else {
+                            cameraState.move(CameraUpdateFactory.newLatLngZoom(target, 14.5f))
                         }
                     }
                 }

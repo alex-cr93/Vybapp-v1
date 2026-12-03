@@ -23,8 +23,8 @@ enum class RegistrationStep(
     SINPE_SETUP(
         stepNumber = 3,
         totalSteps = 4,
-        title = "SINPE Móvil y perfil",
-        subtitle = "Configura tu banco para cobros y detalles finales."
+        title = "Perfil y contacto",
+        subtitle = "Agrega tu teléfono opcional (+506), ciudad y presentación."
     ),
     PASSWORD_SETUP(
         stepNumber = 4,
@@ -47,7 +47,7 @@ data class RegistrationUiModel(
     val displayName: String = "",
     val username: String = "",
     val usernameAvailability: UsernameAvailability = UsernameAvailability.IDLE,
-    val sinpeBank: String = VybConstants.SINPE_BANKS.first(),
+    val sinpeBank: String = "",
     val sinpeVisibility: String = SinpeVisibility.CONTACTS_ONLY.key,
     val phoneDigits: String = "",
     val email: String? = null,
@@ -74,8 +74,7 @@ data class RegistrationUiModel(
             usernameAvailability != UsernameAvailability.INVALID
 
     val isSinpeStepValid: Boolean
-        get() = sinpeBank.isNotBlank() &&
-            (phoneDigits.isBlank() || normalizedPhone != null)
+        get() = phoneDigits.isBlank() || normalizedPhone != null
 
     val isPasswordStepValid: Boolean
         get() {

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -809,13 +810,20 @@ class ChatViewModel(
             return
         }
 
-        val sinpeRegex = Regex("^/cobrar\\s+(\\d+)(?:\\s+por\\s+(.+))?$", RegexOption.IGNORE_CASE)
-        val match = sinpeRegex.matchEntire(trimmed)
+        val splitRegex = Regex("^/(?:dividir|cobrar)\\s+(\\d+)(?:\\s+por\\s+(.+))?$", RegexOption.IGNORE_CASE)
+        val match = splitRegex.matchEntire(trimmed)
         if (match != null) {
             val amount = match.groupValues[1].toLongOrNull() ?: 0L
-            val reason = match.groupValues.getOrNull(2)?.ifBlank { "Cobro SINPE Móvil" } ?: "Cobro SINPE Móvil"
+            val reason = match.groupValues.getOrNull(2)?.ifBlank { "Cuenta compartida" } ?: "Cuenta compartida"
             if (amount > 0L) {
-                sendSinpeCard(chat, sender, senderPhone, amount, 1, reason, senderBank = senderBank)
+                sendBillSplit(
+                    chat = chat,
+                    sender = sender,
+                    title = reason,
+                    subtotalColones = amount,
+                    includeServiceTenPercent = false,
+                    splitCount = chat.participantUids.size.coerceAtLeast(2)
+                )
                 return
             }
         }
@@ -1114,12 +1122,50 @@ class ChatViewModel(
     }
 
     fun authorizeSinpePayment(chatId: String, message: ChatMessage) {
+        toggleBillSplitSettled(chatId, message)
+    }
+
+    fun sendBillSplit(
+        chat: Chat,
+        sender: PublicUser,
+        title: String,
+        subtotalColones: Long,
+        includeServiceTenPercent: Boolean,
+        splitCount: Int,
+        itemBreakdown: List<String> = emptyList(),
+        receiptPreviewData: String? = null,
+        onSent: () -> Unit = {}
+    ) {
         viewModelScope.launch {
-            val res = chatRepository.authorizeSinpePayment(chatId, message)
+            val res = chatRepository.sendBillSplitMessage(
+                chat = chat,
+                sender = sender,
+                title = title,
+                subtotalColones = subtotalColones,
+                includeServiceTenPercent = includeServiceTenPercent,
+                splitCount = splitCount,
+                itemBreakdown = itemBreakdown,
+                receiptPreviewData = receiptPreviewData
+            )
             if (res.isSuccess) {
-                _sinpeConfettiTrigger.value = _sinpeConfettiTrigger.value + 1
+                onSent()
             } else {
-                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo autorizar el pago."
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo crear la división de cuenta."
+            }
+        }
+    }
+
+    fun toggleBillSplitSettled(chatId: String, message: ChatMessage) {
+        viewModelScope.launch {
+            val res = chatRepository.toggleBillSplitSettled(chatId, message)
+            if (res.isSuccess) {
+                if (res.getOrDefault(false)) {
+                    _actionMessage.value = "Tu parte quedó marcada como saldada."
+                }
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo actualizar el estado de la cuenta."
             }
         }
     }
@@ -1177,6 +1223,7 @@ class ChatViewModel(
         }
     }
 
+    @Immutable
     data class MessageGroupingMeta(
         val showDateDivider: Boolean,
         val dateLabel: String,

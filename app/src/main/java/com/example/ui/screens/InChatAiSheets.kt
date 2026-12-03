@@ -112,7 +112,7 @@ enum class InChatAiMode(
     ),
     RECEIPT(
         title = "Escáner de factura",
-        subtitle = "Lee el monto total en colones y divide la cuenta por SINPE"
+        subtitle = "Lee el monto total en colones y divide la cuenta con tus amigos"
     ),
     QUICK_CHAT(
         title = "Asistente en este chat",
@@ -617,7 +617,7 @@ fun InChatAiSheet(
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = vybColors.sinpeContainer),
-                            border = BorderStroke(1.25.dp, vybColors.sinpeEmerald),
+                            border = BorderStroke(1.25.dp, vybColors.sageGreen),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -625,7 +625,7 @@ fun InChatAiSheet(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = vybColors.sinpeEmerald)
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = vybColors.sageGreen)
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = receipt.merchant,
@@ -646,7 +646,7 @@ fun InChatAiSheet(
                                 Text(
                                     text = "Cuota por persona: ${formatColones(perPerson)}",
                                     style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                    color = vybColors.sinpeEmerald,
+                                    color = vybColors.sageGreen,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Button(
@@ -659,18 +659,18 @@ fun InChatAiSheet(
                                         onDismiss()
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = vybColors.sinpeEmerald,
+                                        containerColor = vybColors.sageGreen,
                                         contentColor = Color.White
                                     ),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
-                                        .testTag("inchat_receipt_send_sinpe_button")
+                                        .testTag("inchat_receipt_send_bill_split_button")
                                 ) {
-                                    Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Enviar cobro SINPE aquí", maxLines = 1, softWrap = false)
+                                    Text("Enviar división de cuenta", maxLines = 1, softWrap = false)
                                 }
                             }
                         }

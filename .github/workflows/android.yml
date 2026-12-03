@@ -1,4 +1,4 @@
-name: VYB Android CI & Firebase App Distribution
+name: VYB Android CI & Zero-Touch APK Build
 
 on:
   push:
@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   build-and-distribute:
-    name: Build, Sign & Distribute VYB APK
+    name: Build, Verify & Sign VYB APK
     runs-on: ubuntu-latest
 
     steps:
@@ -28,7 +28,7 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Prepare .env configuration
+      - name: Prepare .env configuration from GitHub Secrets
         env:
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
           FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
@@ -47,62 +47,167 @@ jobs:
           if [ -n "$RECAPTCHA_SITE_KEY" ]; then
             echo "RECAPTCHA_SITE_KEY=$RECAPTCHA_SITE_KEY" >> .env
           fi
-      - name: Restore project debug keystore
+
+      - name: Restore Firebase google-services.json (Secret or Repo)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "Using GOOGLE_SERVICES_JSON_BASE64 from GitHub Secrets..."
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            echo "FIREBASE_JSON_SOURCE=GitHub Secret (GOOGLE_SERVICES_JSON_BASE64)" >> "$GITHUB_ENV"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Using GOOGLE_SERVICES_JSON from GitHub Secrets..."
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "FIREBASE_JSON_SOURCE=GitHub Secret (GOOGLE_SERVICES_JSON)" >> "$GITHUB_ENV"
+          elif [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json..."
+            echo "FIREBASE_JSON_SOURCE=Repository (app/google-services.json)" >> "$GITHUB_ENV"
+          else
+            echo "::error::Missing app/google-services.json and no GOOGLE_SERVICES_JSON_BASE64 secret configured!"
+            exit 1
+          fi
+
+      - name: Restore deterministic signing keystore (Fixed SHA-1)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           mkdir -p ~/.android
-          if [ -f debug.keystore.base64 ]; then
-            echo "Decoding authorized debug.keystore.base64..."
+
+          # 1. Always restore fixed debug keystore for unit tests & debug builds
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Using DEBUG_KEYSTORE_BASE64 from GitHub Secrets (fixed SHA-1)..."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            cp debug.keystore ~/.android/debug.keystore
+            echo "DEBUG_KEYSTORE_SOURCE=GitHub Secret (DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_ENV"
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Using repository debug.keystore.base64 (fixed SHA-1)..."
             base64 -d debug.keystore.base64 > debug.keystore
             cp debug.keystore ~/.android/debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            echo "WARNING: debug.keystore.base64 not found; generating fallback debug keystore."
-            keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 \
+            echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore.base64)" >> "$GITHUB_ENV"
+          elif [ -f debug.keystore ]; then
+            cp debug.keystore ~/.android/debug.keystore
+            echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore)" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No fixed debug keystore found! Generating temporary keystore (SHA-1 will change). Configure DEBUG_KEYSTORE_BASE64 secret once."
+            keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 \
               -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" \
               -keystore debug.keystore
             cp debug.keystore ~/.android/debug.keystore
+            echo "DEBUG_KEYSTORE_SOURCE=Temporary Generated (configure DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_ENV"
+          fi
+
+          # 2. If release signing secrets exist, prepare fixed release keystore
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Using permanent release keystore from GitHub Secrets (KEYSTORE_BASE64)..."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            echo "BUILD_VARIANT=release" >> "$GITHUB_ENV"
+            echo "ACTIVE_KEYSTORE_PATH=$PWD/my-upload-key.jks" >> "$GITHUB_ENV"
+            echo "SIGNING_SOURCE=GitHub Secret (KEYSTORE_BASE64 Release)" >> "$GITHUB_ENV"
           else
-            cp debug.keystore ~/.android/debug.keystore
+            echo "BUILD_VARIANT=debug" >> "$GITHUB_ENV"
+            echo "ACTIVE_KEYSTORE_PATH=$PWD/debug.keystore" >> "$GITHUB_ENV"
+            echo "SIGNING_SOURCE=${DEBUG_KEYSTORE_SOURCE:-Repository Fixed Debug Keystore}" >> "$GITHUB_ENV"
           fi
 
-      - name: Print debug keystore SHA-1
-        run: keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA1|SHA256" || true
-
-      - name: Validate Firebase configuration
+      - name: Verify Firebase package & SHA-1 parity
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json — APK would crash on startup!"
-            exit 1
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            KEYTOOL_OUT=$(keytool -list -v -keystore "$ACTIVE_KEYSTORE_PATH" -storepass "$STORE_PASSWORD" 2>/dev/null || true)
+          else
+            KEYTOOL_OUT=$(keytool -list -v -keystore "$ACTIVE_KEYSTORE_PATH" -storepass android 2>/dev/null || true)
           fi
-          if ! grep -q '"com.aistudio.vyb.krxmvp"' app/google-services.json; then
-            echo "::error::app/google-services.json does not contain package com.aistudio.vyb.krxmvp!"
-            exit 1
-          fi
+
+          SHA1_COLON=$(echo "$KEYTOOL_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d '\r')
+          SHA256_COLON=$(echo "$KEYTOOL_OUT" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d '\r')
+          SHA1_HEX=$(echo "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+
+          echo "ACTIVE_SHA1=$SHA1_COLON" >> "$GITHUB_ENV"
+          echo "ACTIVE_SHA256=$SHA256_COLON" >> "$GITHUB_ENV"
+
+          python3 - "$SHA1_HEX" "$SHA1_COLON" << 'PY'
+          import json, sys
+
+          active_hex = sys.argv[1].strip().lower()
+          active_colon = sys.argv[2].strip()
+
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          project_id = data.get("project_info", {}).get("project_id", "unknown")
+          clients = data.get("client", [])
+          vyb_client = None
+          for c in clients:
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg == "com.aistudio.vyb.krxmvp":
+                  vyb_client = c
+                  break
+
+          if not vyb_client:
+              print("::error::app/google-services.json does not contain package com.aistudio.vyb.krxmvp!")
+              sys.exit(1)
+
+          registered_hashes = set()
+          for oc in vyb_client.get("oauth_client", []):
+              h = oc.get("android_info", {}).get("certificate_hash", "").strip().lower()
+              if h:
+                  registered_hashes.add(h)
+
+          print(f"Firebase Project: {project_id}")
+          print(f"Active Signing SHA-1: {active_colon}")
+          print(f"Registered OAuth SHA-1s in google-services.json: {sorted(registered_hashes)}")
+
+          if active_hex and active_hex in registered_hashes:
+              print("SHA-1 PARITY: MATCHED (Google Sign-In & Firebase Auth ready)")
+          elif active_hex:
+              print(
+                  f"::warning::Active keystore SHA-1 ({active_colon}) is not yet listed in "
+                  f"app/google-services.json oauth_client. Add {active_colon} once in Firebase Console "
+                  f"and update GOOGLE_SERVICES_JSON_BASE64 secret so Google Sign-In works seamlessly."
+              )
+          PY
 
       - name: Run unit and Robolectric tests
         run: gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build and sign VYB APK
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-            export KEYSTORE_PATH="$PWD/my-upload-key.jks"
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            export KEYSTORE_PATH="$ACTIVE_KEYSTORE_PATH"
             gradle :app:assembleRelease --no-daemon
             echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
-            echo "APK_ARTIFACT_NAME=app-release" >> "$GITHUB_ENV"
+            echo "APK_ARTIFACT_NAME=vyb-release" >> "$GITHUB_ENV"
           else
             gradle :app:assembleDebug --no-daemon
             echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
             echo "APK_ARTIFACT_NAME=app-debug" >> "$GITHUB_ENV"
           fi
 
-      - name: Verify generated APK exists
+      - name: Verify generated APK & publish CI summary
         run: |
           test -s "${{ env.APK_PATH }}"
-          ls -lh "${{ env.APK_PATH }}"
+          APK_SIZE=$(ls -lh "${{ env.APK_PATH }}" | awk '{print $5}')
+          {
+            echo "## VYB Android Build Summary"
+            echo ""
+            echo "| Campo | Valor |"
+            echo "| :--- | :--- |"
+            echo "| Variante | \`${BUILD_VARIANT}\` |"
+            echo "| Artefacto | \`${APK_ARTIFACT_NAME}\` (${APK_SIZE}) |"
+            echo "| Origen de google-services.json | ${FIREBASE_JSON_SOURCE} |"
+            echo "| Origen de firma | ${SIGNING_SOURCE} |"
+            echo "| SHA-1 Activo | \`${ACTIVE_SHA1}\` |"
+            echo "| SHA-256 Activo | \`${ACTIVE_SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

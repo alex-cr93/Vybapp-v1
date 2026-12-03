@@ -1,15 +1,16 @@
 package com.example.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -18,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,32 +40,21 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -84,7 +76,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -117,18 +108,17 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.core.BitmapMemoryCache
 import com.example.core.MediaUtils
-import com.example.data.model.ChatMessage
 import com.example.data.model.ThemeMode
 import com.example.data.repository.UserRepository
 import com.example.ui.theme.LocalVybColors
+import com.example.ui.theme.MatteAmber
+import com.example.ui.theme.MatteSageGreen
+import com.example.ui.theme.MatteSteelBlue
+import com.example.ui.theme.VybDeepViolet
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybGradientBrush
-import com.example.ui.theme.VybMagenta
 import com.example.ui.theme.VybMonoTabularStyle
-import com.example.ui.theme.VybSkyBlue
-import com.example.ui.theme.VybViolet
 import com.google.firebase.Timestamp
-import kotlinx.coroutines.delay
 import java.io.File
 import java.text.NumberFormat
 import java.util.Calendar
@@ -165,6 +155,37 @@ class CostaRicaPhoneVisualTransformation : VisualTransformation {
     }
 }
 
+fun statusRingColorFor(status: String?): Color? {
+    val clean = status?.trim()?.lowercase() ?: return null
+    if (clean.isBlank()) return null
+    return when (clean) {
+        "disponible" -> MatteSageGreen
+        "en foco" -> VybElectricBlue
+        "en camino" -> MatteAmber
+        "en casa" -> Color(0xFF64748B)
+        "en clase" -> VybDeepViolet
+        "libre hoy" -> MatteSageGreen
+        else -> null
+    }
+}
+
+@Composable
+fun rememberTactilePressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.96f
+): Float {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "vyb_tactile_scale"
+    )
+    return scale
+}
+
 @Composable
 fun UserStatusBadge(
     status: String,
@@ -173,19 +194,11 @@ fun UserStatusBadge(
     val clean = status.trim()
     if (clean.isBlank()) return
     val vybColors = LocalVybColors.current
-    val accent = when (clean.lowercase()) {
-        "disponible" -> vybColors.sinpeEmerald
-        "en foco" -> VybViolet
-        "en camino" -> VybSkyBlue
-        "en casa" -> Color(0xFF14B8A6)
-        "en clase" -> VybElectricBlue
-        "libre hoy" -> VybMagenta
-        else -> VybElectricBlue
-    }
+    val accent = statusRingColorFor(clean) ?: vybColors.steelBlue
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = accent.copy(alpha = if (vybColors.isDark) 0.16f else 0.11f),
-        border = BorderStroke(0.65.dp, accent.copy(alpha = 0.38f)),
+        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.38f)),
         modifier = modifier
     ) {
         Row(
@@ -219,10 +232,12 @@ fun VybAvatar(
     size: Dp = 44.dp,
     showGradientRing: Boolean = false,
     isVerified: Boolean = false,
+    statusText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
+    val dynamicRingColor = remember(statusText) { statusRingColorFor(statusText) }
     val cachedBitmap = remember(avatarUrl) {
         BitmapMemoryCache.getCached(avatarUrl, maxDim = 256)
     }
@@ -236,13 +251,16 @@ fun VybAvatar(
     }
 
     Box(modifier = modifier.size(size)) {
-        val outerMod = if (showGradientRing) {
-            Modifier
+        val outerMod = when {
+            dynamicRingColor != null -> Modifier
+                .fillMaxSize()
+                .border(2.dp, dynamicRingColor, CircleShape)
+                .padding(3.dp)
+            showGradientRing -> Modifier
                 .fillMaxSize()
                 .border(2.dp, VybGradientBrush, CircleShape)
                 .padding(3.dp)
-        } else {
-            Modifier
+            else -> Modifier
                 .fillMaxSize()
                 .border(1.dp, vybColors.hairlineBorder, CircleShape)
         }
@@ -309,12 +327,167 @@ fun VybAvatar(
             Icon(
                 imageVector = Icons.Filled.Verified,
                 contentDescription = "Cuenta verificada",
-                tint = VybSkyBlue,
+                tint = vybColors.electricBlue,
                 modifier = Modifier
                     .size(16.dp)
                     .align(Alignment.BottomEnd)
                     .background(MaterialTheme.colorScheme.background, CircleShape)
             )
+        }
+    }
+}
+
+/**
+ * Rounded-square avatar matching VYB's squircle logo silhouette, wrapped in a subtle
+ * dynamic status ring that reflects the user's live status or exact logo electric-blue to
+ * deep-violet gradient.
+ */
+@Composable
+fun VybRoundedSquareAvatar(
+    avatarUrl: String?,
+    displayName: String,
+    size: Dp = 96.dp,
+    cornerRadius: Dp = 24.dp,
+    showGradientRing: Boolean = true,
+    isVerified: Boolean = false,
+    statusText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val vybColors = LocalVybColors.current
+    val targetStatusColor = remember(statusText) { statusRingColorFor(statusText) }
+    val animatedStatusColor by animateColorAsState(
+        targetValue = targetStatusColor ?: vybColors.electricBlue,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "vyb_rounded_avatar_ring_color"
+    )
+    val pulseTransition = rememberInfiniteTransition(label = "vyb_status_ring_pulse")
+    val ringAlpha by pulseTransition.animateFloat(
+        initialValue = 0.78f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "vyb_status_ring_alpha"
+    )
+
+    val outerShape = RoundedCornerShape(cornerRadius)
+    val innerShape = RoundedCornerShape((cornerRadius - 4.dp).coerceAtLeast(10.dp))
+
+    val cachedBitmap = remember(avatarUrl) {
+        BitmapMemoryCache.getCached(avatarUrl, maxDim = 320)
+    }
+    val decodedBitmap by produceState(initialValue = cachedBitmap, key1 = avatarUrl) {
+        value = cachedBitmap
+        value = if (avatarUrl != null && avatarUrl.startsWith("data:image")) {
+            BitmapMemoryCache.decodeDataUriCached(avatarUrl, maxDim = 320)
+        } else {
+            null
+        }
+    }
+
+    Box(modifier = modifier.size(size)) {
+        val ringBrush = remember(targetStatusColor, animatedStatusColor, ringAlpha, showGradientRing) {
+            when {
+                targetStatusColor != null -> Brush.linearGradient(
+                    colors = listOf(
+                        animatedStatusColor.copy(alpha = ringAlpha),
+                        animatedStatusColor.copy(alpha = (ringAlpha * 0.72f).coerceAtLeast(0.45f)),
+                        VybDeepViolet.copy(alpha = 0.55f)
+                    )
+                )
+                showGradientRing -> VybGradientBrush
+                else -> Brush.linearGradient(listOf(vybColors.hairlineBorder, vybColors.hairlineBorder))
+            }
+        }
+
+        val currentDecodedBitmap = if (avatarUrl != null && avatarUrl.startsWith("data:image")) {
+            decodedBitmap ?: cachedBitmap
+        } else {
+            null
+        }
+        val isNetworkOrUri = !avatarUrl.isNullOrBlank() &&
+            (avatarUrl.startsWith("http") || avatarUrl.startsWith("content://") || avatarUrl.startsWith("file://"))
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(
+                    width = if (targetStatusColor != null || showGradientRing) 2.5.dp else 1.dp,
+                    brush = ringBrush,
+                    shape = outerShape
+                )
+                .padding(4.dp)
+                .clip(innerShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            if (currentDecodedBitmap != null) {
+                Image(
+                    bitmap = currentDecodedBitmap,
+                    contentDescription = "Avatar de $displayName",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                val initials = displayName.trim()
+                    .split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.first().uppercaseChar().toString() }
+                    .ifBlank { "V" }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(VybGradientBrush),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (isNetworkOrUri) {
+                    val request = remember(avatarUrl, context) {
+                        coil.request.ImageRequest.Builder(context)
+                            .data(avatarUrl)
+                            .crossfade(true)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = request,
+                        contentDescription = "Avatar de $displayName",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        if (isVerified) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Verified,
+                    contentDescription = "Cuenta verificada",
+                    tint = vybColors.electricBlue,
+                    modifier = Modifier
+                        .padding(3.dp)
+                        .size(16.dp)
+                )
+            }
         }
     }
 }
@@ -328,10 +501,13 @@ fun VybPrimaryGradientButton(
     isLoading: Boolean = false,
     testTag: String? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberTactilePressScale(interactionSource, pressedScale = 0.96f)
     val baseMod = if (testTag != null) modifier.testTag(testTag) else modifier
     Button(
         onClick = onClick,
         enabled = enabled && !isLoading,
+        interactionSource = interactionSource,
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             contentColor = Color.White,
@@ -340,7 +516,9 @@ fun VybPrimaryGradientButton(
         ),
         contentPadding = PaddingValues(0.dp),
         shape = RoundedCornerShape(16.dp),
-        modifier = baseMod.height(50.dp)
+        modifier = baseMod
+            .height(50.dp)
+            .graphicsLayer(scaleX = scale, scaleY = scale)
     ) {
         Box(
             modifier = Modifier
@@ -405,7 +583,7 @@ fun VybGoogleCircleButton(
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
-                    color = VybElectricBlue,
+                    color = MatteSteelBlue,
                     strokeWidth = 2.2.dp
                 )
             } else {
@@ -620,611 +798,158 @@ fun ThemeSelectorRow(
     }
 }
 
-data class ParsedSinpeTextInfo(
-    val formattedPhone: String,
-    val amountColones: Long?,
-    val bankHint: String?
-)
-
-object SinpeBankAppHelper {
-    private val bankPackageCandidates: List<Pair<String, String>> = listOf(
-        "bac" to "net.bac.sbe.android",
-        "nacional" to "cr.fi.bncr.bnmovil",
-        "bn" to "cr.fi.bncr.bnmovil",
-        "bcr" to "com.bcr.bcrmovil",
-        "costa rica" to "com.bcr.bcrmovil",
-        "popular" to "cr.fi.bpdc.bpmovil",
-        "wink" to "com.holawink.app",
-        "promerica" to "com.promerica.cr.movil",
-        "davivienda" to "com.davivienda.daviviendacr",
-        "scotia" to "com.scotiabank.mobile.cr"
+@Composable
+fun rememberVybShimmerBrush(): Brush {
+    val vybColors = LocalVybColors.current
+    val base = if (vybColors.isDark) Color(0xFF181A1F) else Color(0xFFE5E9F0)
+    val highlight = if (vybColors.isDark) Color(0xFF262930) else Color(0xFFF3F6FB)
+    val transition = rememberInfiniteTransition(label = "vyb_shimmer_transition")
+    val translate by transition.animateFloat(
+        initialValue = -320f,
+        targetValue = 960f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "vyb_shimmer_offset"
     )
+    return Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(translate, 0f),
+        end = Offset(translate + 280f, 180f)
+    )
+}
 
-    private val sinpeKeywordRegex = Regex("\\b(sinpe|simpe|transferencia|pase|te\\s+paso)\\b", RegexOption.IGNORE_CASE)
-    private val crPhoneRegex = Regex("(?:\\+?506[\\s-]?)?([245678]\\d{3})[\\s-]?(\\d{4})\\b")
-    private val colonesAmountRegex = Regex("(?:₡|crc|colones?)\\s*([0-9][0-9.,]{1,12})|([0-9][0-9.,]{2,10})\\s*(?:colones?|crc)", RegexOption.IGNORE_CASE)
-
-    fun extractSinpeInfoFromText(text: String): ParsedSinpeTextInfo? {
-        if (text.isBlank() || !sinpeKeywordRegex.containsMatchIn(text)) return null
-        val phoneMatch = crPhoneRegex.find(text) ?: return null
-        val part1 = phoneMatch.groupValues[1]
-        val part2 = phoneMatch.groupValues[2]
-        val formattedPhone = "+506 $part1-$part2"
-
-        val amountMatch = colonesAmountRegex.find(text)
-        val rawAmount = amountMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
-            ?: amountMatch?.groupValues?.getOrNull(2)?.takeIf { it.isNotBlank() }
-        val amountLong = rawAmount?.filter { it.isDigit() }?.toLongOrNull()?.takeIf { it in 100L..50_000_000L }
-
-        val lower = text.lowercase()
-        val bankHint = when {
-            "bac" in lower -> "BAC Credomatic"
-            "bcr" in lower -> "BCR"
-            "nacional" in lower || "bn " in lower -> "Banco Nacional"
-            "popular" in lower -> "Banco Popular"
-            "wink" in lower -> "Wink"
-            "promerica" in lower -> "Promerica"
-            "davivienda" in lower -> "Davivienda"
-            "scotia" in lower -> "Scotiabank"
-            else -> null
-        }
-        return ParsedSinpeTextInfo(
-            formattedPhone = formattedPhone,
-            amountColones = amountLong,
-            bankHint = bankHint
-        )
-    }
-
-    fun copySinpePhoneToClipboard(context: Context, formattedPhone: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("Número SINPE Móvil", formattedPhone))
-    }
-
-    fun openBankingApp(context: Context, bankName: String?, formattedPhone: String?) {
-        if (!formattedPhone.isNullOrBlank() && formattedPhone != "No configurado") {
-            copySinpePhoneToClipboard(context, formattedPhone)
-        }
-        val pm = context.packageManager
-        val lowerBank = bankName.orEmpty().lowercase()
-
-        // 1) Prefer the explicitly named bank app if installed
-        val prioritizedPackages = buildList {
-            bankPackageCandidates
-                .filter { (keyword, _) -> lowerBank.isNotBlank() && keyword in lowerBank }
-                .forEach { add(it.second) }
-            bankPackageCandidates.forEach { if (it.second !in this) add(it.second) }
-        }
-
-        for (pkg in prioritizedPackages) {
-            val launchIntent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
-            if (launchIntent != null) {
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val opened = runCatching { context.startActivity(launchIntent) }.isSuccess
-                if (opened) {
-                    Toast.makeText(
-                        context,
-                        if (!formattedPhone.isNullOrBlank()) "Abriendo app bancaria · número copiado" else "Abriendo app bancaria",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    return
+@Composable
+fun ChatListShimmerSkeleton(
+    itemCount: Int = 6,
+    modifier: Modifier = Modifier
+) {
+    val vybColors = LocalVybColors.current
+    val brush = rememberVybShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("chat_list_shimmer"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        repeat(itemCount) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(brush)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.52f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.78f)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(brush)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(brush)
+                    )
                 }
             }
-        }
-
-        // 2) Graceful fallback: open Costa Rica SINPE SMS / Play Store banking search so user isn't dead-ended
-        val smsFallback = Intent(Intent.ACTION_VIEW).apply {
-            data = Uri.parse("https://play.google.com/store/search?q=SINPE%20Movil%20Costa%20Rica&c=apps")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching {
-            context.startActivity(smsFallback)
-            Toast.makeText(
-                context,
-                "Número SINPE copiado. Selecciona tu app bancaria para completar el envío.",
-                Toast.LENGTH_LONG
-            ).show()
-        }.onFailure {
-            Toast.makeText(
-                context,
-                "Número SINPE copiado. Abre tu app bancaria para enviar el SINPE.",
-                Toast.LENGTH_LONG
-            ).show()
         }
     }
 }
 
 @Composable
-fun SinpeCard(
-    message: ChatMessage,
-    currentUserId: String,
-    onAuthorizePayment: () -> Unit
+fun FeedShimmerSkeleton(
+    itemCount: Int = 3,
+    modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val vybColors = LocalVybColors.current
-    val isCompleted = message.sinpeStatus == "completed"
-    val paidByMe = currentUserId in (message.sinpePaidByUids ?: emptyList())
-    val isRecipient = message.sinpeRecipientUid == currentUserId
-
-    val total = message.sinpeAmount ?: 0L
-    val perPerson = message.sinpePerPerson ?: total
-    val splitCount = (message.sinpeSplitCount ?: 1L).toInt()
-    val formattedPhone = remember(message.sinpeRecipientPhone) {
-        formatCostaRicaPhone(message.sinpeRecipientPhone) ?: "No configurado"
-    }
-    val formattedExactAmount = remember(perPerson) { formatColones(perPerson) }
-    val bankDisplay = message.sinpeRecipientBank?.takeIf { it.isNotBlank() } ?: "SINPE Móvil CR"
-    val cardGradient = remember(isCompleted, vybColors.isDark) {
-        if (isCompleted) {
-            Brush.linearGradient(
-                colors = listOf(Color(0xFF0A241E), Color(0xFF0D1816), Color(0xFF111318))
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(Color(0xFF131824), Color(0xFF111318), Color(0xFF0D1419))
-            )
-        }
-    }
-
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF111318)),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (vybColors.isDark) 0.dp else 3.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isCompleted) vybColors.sinpeEmerald.copy(alpha = 0.7f) else Color(0xFF1F2430)
-        ),
-        modifier = Modifier
-            .fillMaxWidth(0.94f)
-            .testTag("sinpe_card_${message.id}")
+    val brush = rememberVybShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("feed_shimmer"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(cardGradient)
-                .padding(16.dp)
-        ) {
-            // Bank card top bar: EMV chip + SINPE MÓVIL + status pill
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        repeat(itemCount) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, vybColors.hairlineBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = vybColors.sinpeEmerald.copy(alpha = 0.16f),
-                        border = BorderStroke(0.75.dp, vybColors.sinpeEmerald.copy(alpha = 0.45f)),
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.PhoneAndroid,
-                                contentDescription = "SINPE Móvil",
-                                tint = vybColors.sinpeEmerald,
-                                modifier = Modifier.size(16.dp)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(128.dp)
+                                    .height(13.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(brush)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(brush)
                             )
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "SINPE MÓVIL",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = vybColors.sinpeEmerald,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = bankDisplay,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF9CA3AF),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isCompleted) {
-                        vybColors.sinpeEmerald.copy(alpha = 0.18f)
-                    } else {
-                        Color(0xFFF59E0B).copy(alpha = 0.16f)
-                    },
-                    border = BorderStroke(
-                        0.75.dp,
-                        if (isCompleted) vybColors.sinpeEmerald.copy(alpha = 0.5f) else Color(0xFFF59E0B).copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.testTag("sinpe_status_badge_${message.id}")
-                ) {
-                    Text(
-                        text = if (isCompleted) "✓ Completado" else "Pendiente",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isCompleted) vybColors.sinpeEmerald else Color(0xFFFBBF24),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(168.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(brush)
                     )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = message.sinpeReason ?: "Cobro compartido",
-                style = MaterialTheme.typography.titleSmall,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(4.dp))
-
-            Text(
-                text = formattedExactAmount,
-                style = MaterialTheme.typography.headlineMedium.merge(VybMonoTabularStyle),
-                color = vybColors.sinpeEmerald,
-                fontWeight = FontWeight.ExtraBold
-            )
-            if (splitCount > 1) {
-                Text(
-                    text = "Cuota ($splitCount pers.) · Total ${formatColones(total)}",
-                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                    color = Color(0xFF9CA3AF)
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-            // Bank card account strip
-            Surface(
-                color = Color(0xFF0A0D13),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color(0xFF1F2430)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = message.sinpeRecipientName ?: message.senderName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = formattedPhone,
-                            style = MaterialTheme.typography.titleSmall.merge(VybMonoTabularStyle),
-                            color = Color(0xFFE5E7EB),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Filled.AccountBalance,
-                        contentDescription = "Banco",
-                        modifier = Modifier.size(18.dp),
-                        tint = vybColors.sinpeEmerald.copy(alpha = 0.85f)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            var copiedNumber by remember(message.id) { mutableStateOf(false) }
-            LaunchedEffect(copiedNumber) {
-                if (copiedNumber) {
-                    delay(2000L)
-                    copiedNumber = false
-                }
-            }
-            val hasCopyablePhone = formattedPhone != "No configurado" && formattedPhone.isNotBlank()
-
-            // Primary bank-card quick actions: Copiar número + Abrir app bancaria
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        if (hasCopyablePhone) {
-                            SinpeBankAppHelper.copySinpePhoneToClipboard(context, formattedPhone)
-                            copiedNumber = true
-                            Toast.makeText(
-                                context,
-                                "Número SINPE copiado: $formattedPhone",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            Toast.makeText(
-                                context,
-                                "El destinatario aún no configuró su número SINPE.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (copiedNumber) vybColors.sinpeEmerald else Color(0xFF1F2430)
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Color(0xFF181C24),
-                        contentColor = if (copiedNumber) vybColors.sinpeEmerald else Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("sinpe_copy_data_button")
-                ) {
-                    Icon(
-                        imageVector = if (copiedNumber) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                        contentDescription = null,
-                        tint = if (copiedNumber) vybColors.sinpeEmerald else Color(0xFF60A5FA),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = if (copiedNumber) "¡Copiado!" else "Copiar número",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (copiedNumber) vybColors.sinpeEmerald else Color.White,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        SinpeBankAppHelper.openBankingApp(
-                            context = context,
-                            bankName = message.sinpeRecipientBank,
-                            formattedPhone = if (hasCopyablePhone) formattedPhone else null
-                        )
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, VybElectricBlue.copy(alpha = 0.55f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = VybElectricBlue.copy(alpha = 0.14f),
-                        contentColor = Color(0xFFDBEAFE)
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("sinpe_open_bank_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        tint = Color(0xFF60A5FA),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Abrir app bancaria",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFDBEAFE),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            if (isCompleted) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Pago completado vía SINPE Móvil",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = vybColors.sinpeEmerald,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = formatMessageTime(message.createdAt),
-                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                        color = Color(0xFF9CA3AF)
-                    )
-                }
-            } else {
-                if (splitCount > 1 && paidByMe && !isRecipient) {
-                    Text(
-                        text = "Tu cuota fue registrada · pendiente del resto del grupo.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = vybColors.sinpeEmerald,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-                }
-                val buttonEnabled = isRecipient || !paidByMe
-                Button(
-                    onClick = onAuthorizePayment,
-                    enabled = buttonEnabled,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = vybColors.sinpeEmerald,
-                        contentColor = Color.White,
-                        disabledContainerColor = vybColors.sinpeEmerald.copy(alpha = 0.22f),
-                        disabledContentColor = vybColors.sinpeEmerald
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("sinpe_confirm_payment_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = if (buttonEnabled) Color.White else vybColors.sinpeEmerald
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (paidByMe && !isRecipient) "Ya pagaste" else "Marcar pagado",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (buttonEnabled) Color.White else vybColors.sinpeEmerald,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Text(
-                        text = formatMessageTime(message.createdAt),
-                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                        color = Color(0xFF9CA3AF)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun InlineSinpeQuickCard(
-    parsed: ParsedSinpeTextInfo,
-    senderName: String,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val vybColors = LocalVybColors.current
-    var copied by remember(parsed.formattedPhone) { mutableStateOf(false) }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(2000L)
-            copied = false
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF111318),
-        border = BorderStroke(1.dp, vybColors.sinpeEmerald.copy(alpha = 0.45f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("inline_sinpe_quick_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.PhoneAndroid,
-                        contentDescription = "SINPE Móvil",
-                        tint = vybColors.sinpeEmerald,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "SINPE MÓVIL · ${parsed.bankHint ?: senderName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = vybColors.sinpeEmerald,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                parsed.amountColones?.let { amt ->
-                    Text(
-                        text = formatColones(amt),
-                        style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
-                }
-            }
-            Text(
-                text = parsed.formattedPhone,
-                style = MaterialTheme.typography.titleSmall.merge(VybMonoTabularStyle),
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        SinpeBankAppHelper.copySinpePhoneToClipboard(context, parsed.formattedPhone)
-                        copied = true
-                        Toast.makeText(context, "Número SINPE copiado: ${parsed.formattedPhone}", Toast.LENGTH_SHORT).show()
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, if (copied) vybColors.sinpeEmerald else Color(0xFF1F2430)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Color(0xFF181C24),
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                        contentDescription = null,
-                        tint = if (copied) vybColors.sinpeEmerald else Color(0xFF60A5FA),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (copied) "¡Copiado!" else "Copiar número",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        SinpeBankAppHelper.openBankingApp(context, parsed.bankHint, parsed.formattedPhone)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, VybElectricBlue.copy(alpha = 0.55f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = VybElectricBlue.copy(alpha = 0.14f),
-                        contentColor = Color(0xFFDBEAFE)
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        tint = Color(0xFF60A5FA),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Abrir app bancaria",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(brush)
                     )
                 }
             }
@@ -1238,13 +963,13 @@ fun ConfettiOverlay(triggerCount: Int) {
     var show by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
     val particles = remember(triggerCount) {
-        List(42) {
+        List(36) {
             val angle = Random.nextDouble(0.0, Math.PI * 2)
             val speed = Random.nextFloat() * 0.45f + 0.2f
             Triple(
                 angle,
                 speed,
-                listOf(VybSkyBlue, VybElectricBlue, VybViolet, VybMagenta, Color(0xFF10B981)).random()
+                listOf(MatteSteelBlue, MatteSageGreen, MatteAmber, Color(0xFFD1D5DB)).random()
             )
         }
     }
@@ -1252,7 +977,7 @@ fun ConfettiOverlay(triggerCount: Int) {
     LaunchedEffect(triggerCount) {
         show = true
         progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 1500, easing = LinearEasing))
+        progress.animateTo(1f, tween(durationMillis = 1400, easing = LinearEasing))
         show = false
     }
 
@@ -1266,7 +991,7 @@ fun ConfettiOverlay(triggerCount: Int) {
                 val y = origin.y + (sin(angle) * dist).toFloat() + (p * p * 260f)
                 drawCircle(
                     color = color.copy(alpha = (1f - p).coerceIn(0f, 1f)),
-                    radius = 9f * (1f - p * 0.4f),
+                    radius = 8f * (1f - p * 0.4f),
                     center = Offset(x, y)
                 )
             }
@@ -1310,12 +1035,28 @@ fun ZoomableMediaLightbox(
             }
         }
 
+        val openProgress = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color.Black.copy(alpha = 0.96f * openProgress.value))
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .graphicsLayer(
+                    scaleX = 0.92f + 0.08f * openProgress.value,
+                    scaleY = 0.92f + 0.08f * openProgress.value,
+                    alpha = openProgress.value
+                ),
             contentAlignment = Alignment.Center
         ) {
             if (mediaType == "video") {
@@ -1347,18 +1088,20 @@ fun ZoomableMediaLightbox(
                 var scale by remember { mutableFloatStateOf(1f) }
                 var offset by remember { mutableStateOf(Offset.Zero) }
 
-                val previewBmp = remember(previewDataUri) {
-                    MediaUtils.decodeBase64DataUri(previewDataUri)?.let { bytes ->
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }
+                val cachedPreview = remember(previewDataUri) {
+                    BitmapMemoryCache.getCached(previewDataUri, maxDim = 960)
                 }
-                val fullBmp = remember(loadedFile) {
-                    loadedFile?.let { file ->
-                        BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                    }
+                val previewBmp by produceState(initialValue = cachedPreview, key1 = previewDataUri) {
+                    value = cachedPreview ?: BitmapMemoryCache.decodeDataUriCached(previewDataUri, maxDim = 960)
+                }
+                val cachedFull = remember(loadedFile) {
+                    BitmapMemoryCache.getCachedFile(loadedFile, maxDim = 1920)
+                }
+                val fullBmp by produceState(initialValue = cachedFull, key1 = loadedFile) {
+                    value = cachedFull ?: BitmapMemoryCache.decodeFileCached(loadedFile, maxDim = 1920)
                 }
 
-                val bmp = fullBmp ?: previewBmp
+                val bmp = fullBmp ?: cachedFull ?: previewBmp ?: cachedPreview
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,
@@ -1435,8 +1178,10 @@ fun ZoomableMediaLightbox(
 
 fun formatCostaRicaPhone(raw: String?): String? = UserRepository.formatCrPhone(raw)
 
+private val CR_LOCALE: Locale = Locale.Builder().setLanguage("es").setRegion("CR").build()
+
 fun formatColones(amount: Long): String {
-    val nf = NumberFormat.getNumberInstance(Locale("es", "CR"))
+    val nf = NumberFormat.getNumberInstance(CR_LOCALE)
     return "₡${nf.format(amount)}"
 }
 

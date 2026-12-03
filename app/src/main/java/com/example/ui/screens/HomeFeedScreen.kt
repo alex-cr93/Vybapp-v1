@@ -129,6 +129,7 @@ import com.example.data.model.Story
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FeedShimmerSkeleton
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybLogoBadge
@@ -473,12 +474,7 @@ fun HomeFeedScreen(
                 when (val state = postsState) {
                     is UiState.Loading -> {
                         item {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(40.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
-                            }
+                            FeedShimmerSkeleton()
                         }
                     }
                     is UiState.Error -> {

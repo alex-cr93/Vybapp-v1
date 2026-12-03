@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -32,9 +33,12 @@ enum class AiModelChoice(
     )
 }
 
+@Immutable
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
+    @Immutable
     data class Success<T>(val data: T) : UiState<T>
+    @Immutable
     data class Error(val message: String) : UiState<Nothing>
 }
 
@@ -136,6 +140,7 @@ enum class SinpeVisibility(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PublicUser(
     @DocumentId val id: String = "",
@@ -155,14 +160,17 @@ data class PublicUser(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PrivateUser(
     @DocumentId val id: String = "",
     val userId: String = "",
     val email: String? = null,
     val phone: String? = null,
-    val sinpeBank: String = "BAC Credomatic",
-    val sinpeVisibility: String = SinpeVisibility.CONTACTS_ONLY.key,
+    val phoneNumber: String? = null,
+    val linkedProviders: List<String> = emptyList(),
+    val sinpeBank: String = "",
+    val sinpeVisibility: String = SinpeVisibility.HIDDEN.key,
     val blockedUids: List<String> = emptyList(),
     val blockedPhones: List<String> = emptyList(),
     val liveLocationScope: String = LiveLocationScope.CONTACTS_ONLY.key,
@@ -184,6 +192,7 @@ data class PrivateUser(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class SinpeProfile(
     @DocumentId val id: String = "",
@@ -197,6 +206,7 @@ data class SinpeProfile(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class DirectoryEntry(
     @DocumentId val id: String = "",
@@ -213,6 +223,7 @@ data class DirectoryEntry(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class SavedContact(
     @DocumentId val id: String = "",
@@ -227,6 +238,7 @@ data class SavedContact(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Story(
     @DocumentId val id: String = "",
@@ -247,6 +259,7 @@ data class Story(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Post(
     @DocumentId val id: String = "",
@@ -270,6 +283,7 @@ data class Post(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PostComment(
     @DocumentId val id: String = "",
@@ -283,6 +297,7 @@ data class PostComment(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Chat(
     @DocumentId val id: String = "",
@@ -307,6 +322,7 @@ data class Chat(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class LiveLocationShare(
     @DocumentId val id: String = "",
@@ -324,6 +340,7 @@ data class LiveLocationShare(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class ChatMessage(
     @DocumentId val id: String = "",
@@ -348,6 +365,16 @@ data class ChatMessage(
     val sinpeSplitCount: Long? = null,
     val sinpeStatus: String? = null,
     val sinpePaidByUids: List<String>? = null,
+    val billSplitTotal: Long? = null,
+    val billSplitPerPerson: Long? = null,
+    val billSplitTitle: String? = null,
+    val billSplitIncludeService: Boolean? = null,
+    val billSplitServiceAmount: Long? = null,
+    val billSplitItems: List<String>? = null,
+    val billSplitCount: Long? = null,
+    val billSplitStatus: String? = null,
+    val billSplitSettledUids: List<String>? = null,
+    val billSplitReceiptPreview: String? = null,
     val aiSummaryTopic: String? = null,
     val aiSummaryMain: String? = null,
     val aiSummaryDecisions: List<String>? = null,
@@ -377,6 +404,7 @@ data class ChatMessage(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class ChatRequest(
     @DocumentId val id: String = "",
@@ -398,6 +426,7 @@ data class ChatRequest(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CallSession(
     @DocumentId val id: String = "",
@@ -422,6 +451,7 @@ data class CallSession(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 data class StructuredChatSummary(
     val mainPoint: String,
     val decisions: List<String>,
@@ -429,12 +459,14 @@ data class StructuredChatSummary(
     val topic: String = ""
 )
 
+@Immutable
 data class ToneVariants(
     val formal: String,
     val casual: String,
     val direct: String
 )
 
+@Immutable
 data class ScannedReceipt(
     val merchant: String,
     val concept: String,
@@ -442,6 +474,7 @@ data class ScannedReceipt(
     val suggestedPeople: Int
 )
 
+@Immutable
 data class AssistantChatEntry(
     val id: String,
     val isUser: Boolean,
@@ -450,6 +483,7 @@ data class AssistantChatEntry(
     val isStreaming: Boolean = false
 )
 
+@Immutable
 data class PrivateLocationInfo(
     val latitude: Double,
     val longitude: Double,

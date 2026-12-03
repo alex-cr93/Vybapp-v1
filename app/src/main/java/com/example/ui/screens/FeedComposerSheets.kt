@@ -90,12 +90,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
+import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PermissionFeature
+import com.example.core.PermissionHelper
 import com.example.core.ResolvedMediaInfo
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.theme.LocalVybColors
-import com.example.ui.theme.SinpeEmeraldBright
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybIndigo
+import com.example.ui.theme.VybSageGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -381,7 +384,7 @@ internal fun ComposerMediaActionPills(
         StyledMediaActionPill(
             icon = Icons.Filled.FolderOpen,
             label = "Archivos",
-            accent = SinpeEmeraldBright,
+            accent = VybSageGreen,
             enabled = enabled,
             onClick = onFilesClick,
             modifier = Modifier
@@ -472,7 +475,7 @@ internal fun ComposerGpsLocationPill(
                         Icon(
                             imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
-                            tint = vybColors.sinpeEmerald
+                            tint = vybColors.sageGreen
                         )
                     },
                     singleLine = true,
@@ -509,7 +512,7 @@ internal fun ComposerGpsLocationPill(
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
-                        color = vybColors.sinpeEmerald
+                        color = vybColors.sageGreen
                     )
                     Text(
                         text = "Detectando ubicación por GPS...",
@@ -521,8 +524,8 @@ internal fun ComposerGpsLocationPill(
         } else if (locationLabel.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = vybColors.sinpeEmerald.copy(alpha = if (vybColors.isDark) 0.14f else 0.10f),
-                border = BorderStroke(1.dp, vybColors.sinpeEmerald.copy(alpha = 0.35f)),
+                color = vybColors.sageGreen.copy(alpha = if (vybColors.isDark) 0.14f else 0.10f),
+                border = BorderStroke(1.dp, vybColors.sageGreen.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .heightIn(min = 44.dp)
                     .testTag("composer_location_pill")
@@ -541,7 +544,7 @@ internal fun ComposerGpsLocationPill(
                         Icon(
                             imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
-                            tint = vybColors.sinpeEmerald,
+                            tint = vybColors.sageGreen,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -597,7 +600,7 @@ internal fun ComposerGpsLocationPill(
                     Icon(
                         imageVector = Icons.Filled.MyLocation,
                         contentDescription = null,
-                        tint = vybColors.sinpeEmerald,
+                        tint = vybColors.sageGreen,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -866,10 +869,13 @@ internal fun CreatePostBottomSheet(
         }
     }
 
+    var showCameraDenialSheet by remember { mutableStateOf(false) }
+
     val cameraPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.CAMERA) }
             if (pendingCaptureVideo) {
                 val uri = MediaUtils.createTempCameraVideoUri(context)
                 tempCameraUri = uri
@@ -880,8 +886,25 @@ internal fun CreatePostBottomSheet(
                 takePicture.launch(uri)
             }
         } else {
-            Toast.makeText(context, "Activa el permiso de cámara para capturar.", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, Manifest.permission.CAMERA)) {
+                    showCameraDenialSheet = true
+                } else {
+                    Toast.makeText(context, "Activa el permiso de cámara para capturar.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
+    }
+
+    if (showCameraDenialSheet) {
+        PermissionDenialBottomSheet(
+            feature = PermissionFeature.CAMERA,
+            onDismiss = { showCameraDenialSheet = false },
+            onOpenSettings = {
+                showCameraDenialSheet = false
+                PermissionHelper.openAppSettings(context)
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -1193,16 +1216,36 @@ internal fun CreateStoryBottomSheet(
         }
     }
 
+    var showStoryCameraDenialSheet by remember { mutableStateOf(false) }
+
     val cameraPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.CAMERA) }
             val uri = MediaUtils.createTempCameraUri(context)
             tempCameraUri = uri
             takePicture.launch(uri)
         } else {
-            Toast.makeText(context, "Activa el permiso de cámara para capturar.", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, Manifest.permission.CAMERA)) {
+                    showStoryCameraDenialSheet = true
+                } else {
+                    Toast.makeText(context, "Activa el permiso de cámara para capturar.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
+    }
+
+    if (showStoryCameraDenialSheet) {
+        PermissionDenialBottomSheet(
+            feature = PermissionFeature.CAMERA,
+            onDismiss = { showStoryCameraDenialSheet = false },
+            onOpenSettings = {
+                showStoryCameraDenialSheet = false
+                PermissionHelper.openAppSettings(context)
+            }
+        )
     }
 
     ModalBottomSheet(

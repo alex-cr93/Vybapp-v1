@@ -7,12 +7,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.data.model.AiModelChoice
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -44,23 +47,22 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
     val composeRule = createComposeRule()
 
     @Test
-    fun `whatsapp style settings hub has 6 categories and integrates private plus live location inside privacy alerts`() {
+    fun `whatsapp style settings hub has 5 categories without SINPE privacy and integrates account linking and updates`() {
         var closedCount = 0
         var selectedTheme = ThemeMode.LIGHT
         var selectedAiModel = AiModelChoice.LITE
         var lastPrivacyUpdate: List<Boolean>? = null
         var lastLivePrivacy: Triple<LiveLocationScope, Int, Boolean>? = null
-        var lastSinpeVis: String? = null
         var unblockedUid: String? = null
         var unblockedPhone: String? = null
         var passwordOpened = false
         var signedOut = false
+        var checkedUpdates = false
 
         val publicUser = PublicUser(
             userId = "u1",
             displayName = "Ana Sofía",
-            username = "ana_cr",
-            sinpeBank = "BAC Credomatic"
+            username = "ana_cr"
         )
         val privateUser = PrivateUser(
             userId = "u1",
@@ -85,7 +87,6 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
             var themeMode by remember { mutableStateOf(selectedTheme) }
             var aiModel by remember { mutableStateOf(selectedAiModel) }
             var privUser by remember { mutableStateOf(privateUser) }
-            var sinpeVis by remember { mutableStateOf(SinpeVisibility.CONTACTS_ONLY) }
             var blocked by remember { mutableStateOf(listOf(blockedUser)) }
             var blockedPhoneList by remember { mutableStateOf(listOf("87654321")) }
 
@@ -96,8 +97,8 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
                     onCloseSettings = { closedCount++ },
                     publicUser = publicUser,
                     privateUser = privUser,
-                    formattedSinpePhone = "+506 8888-7777",
-                    effectiveSinpeVisibility = sinpeVis,
+                    formattedPhone = "+506 8888-7777",
+                    onCheckForUpdates = { checkedUpdates = true },
                     themeMode = themeMode,
                     onSelectThemeMode = {
                         themeMode = it
@@ -112,15 +113,15 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
                         aiModel = it
                         selectedAiModel = it
                     },
-                    onUpdatePrivacySettings = { r, s, snd, c, sinpe ->
+                    onUpdatePrivacySettings = { r, s, snd, c, billAlerts ->
                         privUser = privUser.copy(
                             readReceipts = r,
                             showOnlineStatus = s,
                             soundEnabled = snd,
                             callAlertsEnabled = c,
-                            sinpeAlertsEnabled = sinpe
+                            sinpeAlertsEnabled = billAlerts
                         )
-                        lastPrivacyUpdate = listOf(r, s, snd, c, sinpe)
+                        lastPrivacyUpdate = listOf(r, s, snd, c, billAlerts)
                     },
                     onUpdateLiveLocationPrivacy = { scope, durationMin, showDist ->
                         privUser = privUser.copy(
@@ -129,10 +130,6 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
                             liveLocationShowDistance = showDist
                         )
                         lastLivePrivacy = Triple(scope, durationMin, showDist)
-                    },
-                    onUpdateSinpeVisibility = { visKey ->
-                        sinpeVis = SinpeVisibility.fromKey(visKey)
-                        lastSinpeVis = visKey
                     },
                     blockedProfiles = blocked,
                     blockedPhones = blockedPhoneList,
@@ -153,13 +150,13 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         }
         composeRule.waitForIdle()
 
-        // Verify all 6 category rows appear on the hub (Ubicacion Privada moved inside Privacidad y Alertas)
-        assertEquals(6, ProfileSettingsPage.entries.size - 1)
+        // Verify all 5 category rows appear and SINPE privacy row is gone
+        assertEquals(5, ProfileSettingsPage.entries.size - 1)
         composeRule.onNodeWithTag("settings_row_appearance").assertIsDisplayed()
         composeRule.onAllNodesWithTag("settings_row_location").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("settings_row_sinpe_privacy").assertCountEquals(0)
         composeRule.onNodeWithTag("settings_row_assistant").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_row_privacy_alerts").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_row_sinpe_privacy").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_row_blocked").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_row_account").performScrollTo().assertIsDisplayed()
 
@@ -179,19 +176,18 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
 
-        // 3. Privacidad y Alertas (5 alerts toggles + Ubicacion Privada + Live Location privacy)
+        // 3. Privacidad y Alertas
         composeRule.onNodeWithTag("settings_row_privacy_alerts").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Confirmaciones de lectura").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Mostrar estado en línea").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Notificaciones y sonido de mensajes").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Alertas de llamadas").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Alertas de cobros SINPE").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("privacy_switch_sinpe_alerts").performScrollTo().performClick()
+        composeRule.onNodeWithTag("privacy_switch_bill_split_alerts").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(true, true, true, true, true), lastPrivacyUpdate)
 
-        // Ubicación Privada is now nested inside Privacidad y Alertas
+        // Ubicación Privada is nested inside Privacidad y Alertas
         composeRule.onNodeWithText("Mostrar mi zona en el mapa").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("profile_private_location_switch").performScrollTo().assertIsDisplayed().assertIsOff()
 
@@ -202,16 +198,7 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
 
-        // 4. Privacidad de datos SINPE
-        composeRule.onNodeWithTag("settings_row_sinpe_privacy").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_sinpe_privacy_section").assertIsDisplayed()
-        composeRule.onNodeWithTag("profile_sinpe_vis_everyone").assertIsDisplayed().performClick()
-        assertEquals("everyone", lastSinpeVis)
-        composeRule.onNodeWithTag("settings_back_button").performClick()
-        composeRule.waitForIdle()
-
-        // 5. Contactos Bloqueados (users + phones)
+        // 4. Contactos Bloqueados (users + phones)
         composeRule.onNodeWithTag("settings_row_blocked").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Carlos Bloqueado").assertIsDisplayed()
@@ -225,21 +212,24 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
 
-        // 6. Cuenta y Sesión
+        // 5. Cuenta y Sesión
         composeRule.onNodeWithTag("settings_row_account").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_password_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("profile_password_button").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(passwordOpened)
-        composeRule.onNodeWithTag("profile_signout_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("profile_signout_button").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(signedOut)
 
-        // Back to hub then close settings
+        // Back to hub then check updates button & close settings
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_check_updates_button"))
+        composeRule.onNodeWithTag("settings_check_updates_button").performClick()
+        assertTrue(checkedUpdates)
         composeRule.onNodeWithTag("settings_back_button").performClick()
         assertEquals(1, closedCount)
 
-        // Confirm no removed controls leaked back into hub
+        // Confirm no removed SINPE controls leaked back into hub
         composeRule.onAllNodesWithTag("profile_sinpe_qr_button").assertCountEquals(0)
         assertFalse(lastPrivacyUpdate == emptyList<Boolean>())
     }

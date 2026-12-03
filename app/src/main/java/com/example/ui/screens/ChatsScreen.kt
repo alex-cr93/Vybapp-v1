@@ -39,6 +39,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -48,6 +49,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,6 +76,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -86,6 +89,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
@@ -183,6 +187,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -207,6 +212,10 @@ import coil.compose.AsyncImage
 import com.example.core.BitmapMemoryCache
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
+import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PermissionFeature
+import com.example.core.PermissionHelper
+import com.example.core.PreferencesStore
 import com.example.core.VoicePlaybackManager
 import com.example.core.VoiceRecorderSession
 import com.example.core.formatVoiceDuration
@@ -222,16 +231,12 @@ import com.example.data.model.ChatRequest
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
-import com.example.data.model.SinpeProfile
-import com.example.data.model.SinpeVisibility
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
+import com.example.ui.components.ChatListShimmerSkeleton
 import com.example.ui.components.ChatWallpaperPattern
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.InlineSinpeQuickCard
-import com.example.ui.components.SinpeBankAppHelper
-import com.example.ui.components.SinpeCard
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
@@ -376,15 +381,32 @@ fun ChatsScreen(
             }
         }
     } else {
+        val persistedChatListState = rememberLazyListState()
         AnimatedContent(
             targetState = selectedChat != null,
             transitionSpec = {
                 if (targetState) {
-                    (fadeIn(tween(140)) + slideInHorizontally(tween(160)) { it / 10 })
-                        .togetherWith(fadeOut(tween(110)))
+                    (slideInHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        initialOffsetX = { (it * 0.22f).toInt() }
+                    ) + fadeIn(tween(180, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                            slideOutHorizontally(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                targetOffsetX = { -(it * 0.08f).toInt() }
+                            ) + fadeOut(tween(140))
+                        )
                 } else {
-                    fadeIn(tween(140))
-                        .togetherWith(fadeOut(tween(110)))
+                    (slideInHorizontally(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        initialOffsetX = { -(it * 0.08f).toInt() }
+                    ) + fadeIn(tween(170, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                            slideOutHorizontally(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                targetOffsetX = { (it * 0.22f).toInt() }
+                            ) + fadeOut(tween(130))
+                        )
                 }
             },
             label = "chats_list_room_transition"
@@ -423,7 +445,8 @@ fun ChatsScreen(
                     onUnblockUser = onUnblockUser,
                     onBlockByIdentifier = onBlockByIdentifier,
                     onOpenContactProfile = openContactProfile,
-                    isMediumScreen = widthSizeClass == WindowWidthSizeClass.Medium
+                    isMediumScreen = widthSizeClass == WindowWidthSizeClass.Medium,
+                    listState = persistedChatListState
                 )
             }
         }
@@ -473,7 +496,8 @@ private fun ChatListView(
     onUnblockUser: (uid: String) -> Unit = {},
     onBlockByIdentifier: (query: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onOpenContactProfile: (uid: String, name: String, username: String?, avatar: String?) -> Unit = { _, _, _, _ -> },
-    isMediumScreen: Boolean = false
+    isMediumScreen: Boolean = false,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val vybColors = LocalVybColors.current
     val haptic = LocalHapticFeedback.current
@@ -612,6 +636,7 @@ private fun ChatListView(
             contentAlignment = Alignment.TopCenter
         ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxHeight()
                 .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
@@ -787,7 +812,7 @@ private fun ChatListView(
                                     Button(
                                         onClick = { chatViewModel.acceptRequest(firstReq, currentUser) },
                                         enabled = firstReq.id !in busyRequestIds,
-                                        colors = ButtonDefaults.buttonColors(containerColor = vybColors.sinpeEmerald),
+                                        colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .weight(1f)
@@ -843,14 +868,7 @@ private fun ChatListView(
                 when (val state = chatsState) {
                     UiState.Loading -> {
                         item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(32.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
-                            }
+                            ChatListShimmerSkeleton()
                         }
                     }
                     is UiState.Error -> {
@@ -873,7 +891,7 @@ private fun ChatListView(
                                     subtitle = if (searchQuery.isNotBlank()) {
                                         "No encontramos chats con \"$searchQuery\" por nombre, @usuario o texto."
                                     } else {
-                                        "Busca a tus amigos por @usuario o número +506 para chatear al instante o cobrar por SINPE."
+                                        "Busca a tus amigos por @usuario o número +506 para chatear al instante."
                                     },
                                     illustration = EmptyIllustrationKind.CHATS,
                                     actionLabel = if (searchQuery.isNotBlank()) null else "Buscar contactos",
@@ -883,7 +901,11 @@ private fun ChatListView(
                                 )
                             }
                         } else {
-                            items(state.data, key = { it.id }) { chat ->
+                            items(
+                                items = state.data,
+                                key = { it.id },
+                                contentType = { it.chatType }
+                            ) { chat ->
                                 val peerUid = if (chat.chatType == "direct") {
                                     ChatViewModel.resolvePeerUid(chat, currentUser.userId)
                                 } else {
@@ -1391,12 +1413,9 @@ private fun ChatRoomScreen(
     val reactionBarController = remember(context) { ReactionFloatingBarController(context) }
     val reactionFirestoreHelper = remember(context) { ReactionFirestoreHelper(context) }
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
-    val peerSinpeProfiles by chatViewModel.peerSinpeProfiles.collectAsStateWithLifecycle()
     val savedContacts by chatViewModel.contactsState.collectAsStateWithLifecycle()
     val activeLiveLocations by chatViewModel.activeLiveLocations.collectAsStateWithLifecycle()
     val isStartingLiveLocation by chatViewModel.isStartingLiveLocation.collectAsStateWithLifecycle()
-    val effectiveSenderSinpeBank = privateUser?.sinpeBank?.takeIf { it.isNotBlank() }
-        ?: currentUser.sinpeBank.ifBlank { "BAC Credomatic" }
     val peerUid = ChatViewModel.resolvePeerUid(chat, currentUser.userId)
     val livePeer = peerUid?.let { peerProfiles[it] }
     val title = livePeer?.displayName?.takeIf { it.isNotBlank() }
@@ -1409,6 +1428,7 @@ private fun ChatRoomScreen(
     var showBombTimerPicker by remember { mutableStateOf(false) }
     var showCustomBombDialog by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var replyToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var confirmDeleteMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var inChatAiState by remember { mutableStateOf<InChatAiLaunchState?>(null) }
     val savedPrivateSummaries = remember(currentUser.userId) {
@@ -1419,7 +1439,9 @@ private fun ChatRoomScreen(
     var spotlightAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     var roomRootTopInWindow by remember { mutableFloatStateOf(0f) }
 
-    var showSinpeModal by remember { mutableStateOf(false) }
+    var showBillSplitterSheet by remember { mutableStateOf(false) }
+    var receiptPreviewLightboxData by remember { mutableStateOf<String?>(null) }
+    var permissionDenialFeature by remember { mutableStateOf<PermissionFeature?>(null) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showLiveLocationMapSheet by remember { mutableStateOf(false) }
     var pendingLiveDurationMin by remember { mutableStateOf<Int?>(null) }
@@ -1617,13 +1639,20 @@ private fun ChatRoomScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.RECORD_AUDIO) }
             startRecordingSession()
         } else {
-            Toast.makeText(
-                context,
-                "Necesitamos permiso de micrófono para grabar notas de voz.",
-                Toast.LENGTH_SHORT
-            ).show()
+            scope.launch {
+                if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, Manifest.permission.RECORD_AUDIO)) {
+                    permissionDenialFeature = PermissionFeature.MICROPHONE
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Necesitamos permiso de micrófono para grabar notas de voz.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 
@@ -1659,15 +1688,22 @@ private fun ChatRoomScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.CAMERA) }
             val outUri = MediaUtils.createTempCameraUri(context)
             pendingCameraUri = outUri
             cameraLauncher.launch(outUri)
         } else {
-            Toast.makeText(
-                context,
-                "Necesitamos permiso de cámara para tomar fotos.",
-                Toast.LENGTH_SHORT
-            ).show()
+            scope.launch {
+                if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, Manifest.permission.CAMERA)) {
+                    permissionDenialFeature = PermissionFeature.CAMERA
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Necesitamos permiso de cámara para tomar fotos.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 
@@ -1695,12 +1731,17 @@ private fun ChatRoomScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            PermissionHelper.hasAnyLocationPermission(context)
         val liveMin = pendingLiveDurationMin
         val doStatic = pendingStaticLocationShare
         pendingLiveDurationMin = null
         pendingStaticLocationShare = false
         if (granted) {
+            scope.launch {
+                PermissionHelper.recordGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                PermissionHelper.recordGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
             if (liveMin != null) {
                 chatViewModel.startLiveLocationSharing(
                     context = context,
@@ -1712,11 +1753,17 @@ private fun ChatRoomScreen(
                 shareCurrentLocation()
             }
         } else {
-            Toast.makeText(
-                context,
-                "Necesitamos permiso de ubicación para compartir tu punto en el mapa.",
-                Toast.LENGTH_SHORT
-            ).show()
+            scope.launch {
+                if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, Manifest.permission.ACCESS_FINE_LOCATION)) {
+                    permissionDenialFeature = PermissionFeature.LOCATION
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Necesitamos permiso de ubicación para compartir tu punto en el mapa.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 
@@ -1935,7 +1982,12 @@ private fun ChatRoomScreen(
                         .testTag("chat_room_header_profile"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VybAvatar(avatarUrl = peerAvatar, displayName = title, size = 40.dp)
+                    VybAvatar(
+                        avatarUrl = peerAvatar,
+                        displayName = title,
+                        size = 40.dp,
+                        statusText = livePeer?.quickStatus
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -2014,7 +2066,7 @@ private fun ChatRoomScreen(
                                 Icon(
                                     imageVector = Icons.Filled.LocationOn,
                                     contentDescription = null,
-                                    tint = vybColors.sinpeEmerald
+                                    tint = vybColors.sageGreen
                                 )
                             },
                             onClick = {
@@ -2034,7 +2086,7 @@ private fun ChatRoomScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Bolt,
                                     contentDescription = null,
-                                    tint = if (remainingBuzzes > 0) Color(0xFF00D2FF) else vybColors.secondaryText
+                                    tint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.primary else vybColors.secondaryText
                                 )
                             },
                             enabled = remainingBuzzes > 0,
@@ -2045,19 +2097,19 @@ private fun ChatRoomScreen(
                             modifier = Modifier.testTag("chat_menu_buzz")
                         )
                         DropdownMenuItem(
-                            text = { Text("Cobro SINPE") },
+                            text = { Text("Dividir cuenta") },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                     contentDescription = null,
-                                    tint = vybColors.sinpeEmerald
+                                    tint = vybColors.sageGreen
                                 )
                             },
                             onClick = {
                                 showChatOptionsMenu = false
-                                showSinpeModal = true
+                                showBillSplitterSheet = true
                             },
-                            modifier = Modifier.testTag("chat_menu_sinpe")
+                            modifier = Modifier.testTag("chat_menu_bill_split")
                         )
                         DropdownMenuItem(
                             text = { Text("Escanear factura") },
@@ -2065,7 +2117,7 @@ private fun ChatRoomScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                     contentDescription = null,
-                                    tint = vybColors.sinpeEmerald
+                                    tint = vybColors.sageGreen
                                 )
                             },
                             onClick = {
@@ -2153,8 +2205,8 @@ private fun ChatRoomScreen(
             if (activeSession != null) {
                 val activeCount = activeSession.activeParticipantUids.size.coerceAtLeast(1)
                 Surface(
-                    color = vybColors.sinpeEmerald.copy(alpha = if (vybColors.isDark) 0.22f else 0.14f),
-                    border = BorderStroke(0.75.dp, vybColors.sinpeEmerald.copy(alpha = 0.45f)),
+                    color = vybColors.sageGreen.copy(alpha = if (vybColors.isDark) 0.22f else 0.14f),
+                    border = BorderStroke(0.75.dp, vybColors.sageGreen.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("group_active_call_banner")
@@ -2170,14 +2222,14 @@ private fun ChatRoomScreen(
                             modifier = Modifier
                                 .size(10.dp)
                                 .clip(CircleShape)
-                                .background(vybColors.sinpeEmerald)
+                                .background(vybColors.sageGreen)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (activeSession.callType == "video") "Videollamada grupal en curso" else "Llamada grupal en curso",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = vybColors.sinpeEmerald
+                                color = vybColors.sageGreen
                             )
                             Text(
                                 text = "$activeCount ${if (activeCount == 1) "persona" else "personas"} en sala · Iniciada por ${activeSession.callerName}",
@@ -2189,7 +2241,7 @@ private fun ChatRoomScreen(
                         }
                         Button(
                             onClick = { onJoinGroupCall(activeSession) },
-                            colors = ButtonDefaults.buttonColors(containerColor = vybColors.sinpeEmerald),
+                            colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier
@@ -2229,6 +2281,10 @@ private fun ChatRoomScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
+            val groupingMetas = remember(messages, todayKey) {
+                List(messages.size) { i -> ChatViewModel.computeMessageGroupingMeta(messages, i) }
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -2253,31 +2309,22 @@ private fun ChatRoomScreen(
                     )
                 }
             } else if (messages.isEmpty()) {
-                item {
+                item(key = "chat_empty_state", contentType = "empty_state") {
                     EmptyStateView(
                         title = "Conversación lista",
-                        subtitle = "Envía tu primer mensaje, activa el modo bomba en texto o fotos, usa /cobrar [monto] o menciona @vyb.",
+                        subtitle = "Envía tu primer mensaje, usa modo bomba, /dividir [monto] o menciona @vyb.",
                         illustration = EmptyIllustrationKind.CHATS
                     )
                 }
             }
 
-            itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
+            itemsIndexed(
+                items = messages,
+                key = { _, msg -> msg.id },
+                contentType = { _, msg -> msg.messageType }
+            ) { index, msg ->
                 val isMine = msg.senderId == currentUser.userId
-                val groupMeta = remember(
-                    messages.size,
-                    msg.id,
-                    msg.createdAt?.seconds,
-                    messages.getOrNull(index - 1)?.id,
-                    messages.getOrNull(index - 1)?.senderId,
-                    messages.getOrNull(index - 1)?.createdAt?.seconds,
-                    messages.getOrNull(index + 1)?.id,
-                    messages.getOrNull(index + 1)?.senderId,
-                    messages.getOrNull(index + 1)?.createdAt?.seconds,
-                    todayKey
-                ) {
-                    ChatViewModel.computeMessageGroupingMeta(messages, index)
-                }
+                val groupMeta = groupingMetas[index]
 
                 Column(
                     modifier = Modifier.fillMaxWidth()
@@ -2345,9 +2392,48 @@ private fun ChatRoomScreen(
                                 ).isNotEmpty()
                             }
 
+                            val swipeOffsetX = remember(msg.id) { Animatable(0f) }
+                            var swipeTriggered by remember(msg.id) { mutableStateOf(false) }
+                            val maxSwipePx = with(density) { 68.dp.toPx() }
+                            val triggerSwipePx = with(density) { 46.dp.toPx() }
+
                             Column(
                                 horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-                                modifier = Modifier.alpha(if (isHiddenUnderSpotlight) 0f else 1f)
+                                modifier = Modifier
+                                    .alpha(if (isHiddenUnderSpotlight) 0f else 1f)
+                                    .pointerInput(msg.id) {
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = {
+                                                swipeTriggered = false
+                                                scope.launch {
+                                                    swipeOffsetX.animateTo(
+                                                        0f,
+                                                        spring(
+                                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                swipeTriggered = false
+                                                scope.launch { swipeOffsetX.animateTo(0f) }
+                                            },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                val next = (swipeOffsetX.value + dragAmount).coerceIn(0f, maxSwipePx)
+                                                scope.launch { swipeOffsetX.snapTo(next) }
+                                                if (next >= triggerSwipePx && !swipeTriggered) {
+                                                    swipeTriggered = true
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    editingMessage = null
+                                                    replyToMessage = msg
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .graphicsLayer {
+                                        translationX = swipeOffsetX.value
+                                    }
                             ) {
                                 Box(
                                     modifier = Modifier.onGloballyPositioned { coords ->
@@ -2418,7 +2504,8 @@ private fun ChatRoomScreen(
                                             onOpenMediaLightbox = { activeLightboxMsgId = it.id },
                                             onDoubleTapBubble = openReactionSpotlight,
                                             onLongPressBubble = openMenuSpotlight,
-                                            onAuthorizeSinpe = { chatViewModel.authorizeSinpePayment(chat.id, it) },
+                                            onToggleBillSplitSettled = { chatViewModel.toggleBillSplitSettled(chat.id, it) },
+                                            onOpenReceiptPreview = { preview -> receiptPreviewLightboxData = preview },
                                             onOpenDocument = { docMsg ->
                                                 chatViewModel.openDocumentAttachment(
                                                     context = context,
@@ -2539,6 +2626,63 @@ private fun ChatRoomScreen(
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = "Cancelar edición")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inline swipe-to-reply banner
+        AnimatedVisibility(
+            visible = replyToMessage != null && editingMessage == null && voiceStage == VoiceDraftStage.IDLE,
+            enter = fadeIn(tween(150)) + expandVertically(),
+            exit = fadeOut(tween(120)) + shrinkVertically()
+        ) {
+            replyToMessage?.let { target ->
+                Surface(
+                    color = vybColors.nestedSurface,
+                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = 780.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Reply,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Respondiendo a ${target.senderName.ifBlank { "mensaje" }}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = target.text.ifBlank { "Contenido multimedia" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = vybColors.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { replyToMessage = null },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Cancelar respuesta")
                             }
                         }
                     }
@@ -2762,7 +2906,7 @@ private fun ChatRoomScreen(
                                     text = when {
                                         editingMessage != null -> "Edita tu mensaje..."
                                         selectedBombSec != null -> "Mensaje bomba (${selectedBombSec}s)..."
-                                        else -> "Escribe un mensaje, /cobrar o @vyb..."
+                                        else -> "Escribe un mensaje, /dividir o @vyb..."
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -2787,16 +2931,22 @@ private fun ChatRoomScreen(
                                     onClick = {
                                         showAttachmentSheet = false
                                         showBombTimerPicker = false
-                                        val txt = messageDraft
+                                        val rawInput = messageDraft
                                         val editTarget = editingMessage
                                         if (editTarget != null) {
-                                            if (txt.isNotBlank()) {
-                                                chatViewModel.editMessage(chat.id, editTarget, txt) {
+                                            if (rawInput.isNotBlank()) {
+                                                chatViewModel.editMessage(chat.id, editTarget, rawInput) {
                                                     editingMessage = null
                                                     messageDraft = ""
                                                 }
                                             }
                                         } else {
+                                            val replyPrefix = replyToMessage?.let { target ->
+                                                val snippet = target.text.ifBlank { "Archivo" }.take(64)
+                                                "↩ ${target.senderName.ifBlank { "Contacto" }}: \"$snippet\"\n"
+                                            }.orEmpty()
+                                            val txt = replyPrefix + rawInput
+                                            replyToMessage = null
                                             val bomb = selectedBombSec
                                             selectedBombSec = null
                                             messageDraft = ""
@@ -2806,7 +2956,7 @@ private fun ChatRoomScreen(
                                                 senderPhone = privateUser?.phone,
                                                 rawText = txt,
                                                 bombDurationSec = bomb,
-                                                senderBank = effectiveSenderSinpeBank,
+                                                senderBank = "",
                                                 onMentionAssistant = { prompt ->
                                                     assistantViewModel.clearTools()
                                                     inChatAiState = InChatAiLaunchState(
@@ -3254,7 +3404,8 @@ private fun ChatRoomScreen(
                             onOpenMediaLightbox = {},
                             onDoubleTapBubble = {},
                             onLongPressBubble = {},
-                            onAuthorizeSinpe = {},
+                            onToggleBillSplitSettled = {},
+                            onOpenReceiptPreview = {},
                             onOpenDocument = {},
                             onOpenLocation = { _, _, _ -> },
                             onOpenSharedContactChat = { _, _, _ -> },
@@ -3297,24 +3448,27 @@ private fun ChatRoomScreen(
         }
     }
 
-        // High-voltage electric blue flash overlay during Bip shockwave
+        // Matte steel-blue & crisp white expanding ripple during Bip shockwave (zero neon glare)
         if (buzzFlashAlpha.value > 0.01f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val a = buzzFlashAlpha.value
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF00D2FF).copy(alpha = 0.14f * a),
-                            Color(0xFF2563EB).copy(alpha = 0.24f * a),
-                            Color(0xFF00D2FF).copy(alpha = 0.36f * a)
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.45f),
-                        radius = size.maxDimension * 0.72f
-                    )
+                val progress = (1f - a).coerceIn(0f, 1f)
+                val center = Offset(size.width * 0.5f, size.height * 0.46f)
+                val maxR = size.maxDimension * 0.62f
+                drawCircle(
+                    color = Color(0xFF4A6FA5).copy(alpha = 0.24f * a),
+                    radius = maxR * (0.28f + 0.72f * progress),
+                    center = center,
+                    style = Stroke(width = 3.dp.toPx())
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.22f * a),
+                    radius = maxR * (0.14f + 0.54f * progress),
+                    center = center,
+                    style = Stroke(width = 1.8.dp.toPx())
                 )
                 drawRect(
-                    color = Color(0xFF00D2FF).copy(alpha = 0.65f * a),
-                    style = Stroke(width = 4.dp.toPx())
+                    color = Color(0xFF4A6FA5).copy(alpha = 0.14f * a)
                 )
             }
         }
@@ -3392,6 +3546,10 @@ private fun ChatRoomScreen(
                 showAttachmentSheet = false
                 showPollCreateDialog = true
             },
+            onSplitBill = {
+                showAttachmentSheet = false
+                showBillSplitterSheet = true
+            },
             onSelectRecentMedia = { recentMsg ->
                 showAttachmentSheet = false
                 activeLightboxMsgId = recentMsg.id
@@ -3402,7 +3560,6 @@ private fun ChatRoomScreen(
     if (showContactShareDialog) {
         ContactShareDialog(
             contacts = savedContacts,
-            peerSinpeProfiles = peerSinpeProfiles,
             onSelectContact = { contact ->
                 showContactShareDialog = false
                 chatViewModel.sendContactAttachment(chat, currentUser, contact)
@@ -3496,19 +3653,20 @@ private fun ChatRoomScreen(
                     senderPhone = privateUser?.phone,
                     rawText = text,
                     bombDurationSec = bomb,
-                    senderBank = effectiveSenderSinpeBank,
+                    senderBank = "",
                     onMentionAssistant = {}
                 )
             },
             onSendSinpeFromReceipt = { totalAmount, splitCount, reason ->
-                chatViewModel.sendSinpeCard(
+                chatViewModel.sendBillSplit(
                     chat = chat,
                     sender = currentUser,
-                    senderPhone = privateUser?.phone,
-                    totalAmount = totalAmount,
+                    title = reason,
+                    subtotalColones = totalAmount,
+                    includeServiceTenPercent = false,
                     splitCount = splitCount,
-                    reason = reason,
-                    senderBank = effectiveSenderSinpeBank
+                    itemBreakdown = emptyList(),
+                    receiptPreviewData = null
                 )
             },
             onDismiss = {
@@ -3540,22 +3698,44 @@ private fun ChatRoomScreen(
         )
     }
 
-    if (showSinpeModal) {
-        SinpeCreateDialog(
-            defaultPeopleCount = if (chat.chatType == "group") chat.participantUids.size.coerceAtLeast(1) else 1,
-            onConfirm = { amount, splitCount, reason ->
-                showSinpeModal = false
-                chatViewModel.sendSinpeCard(
+    if (showBillSplitterSheet) {
+        BillSplitterSheet(
+            defaultSplitCount = if (chat.chatType == "group") chat.participantUids.size.coerceAtLeast(2) else 2,
+            onSendBillSplit = { splitTitle, subtotal, includeTax, peopleCount, items, receiptPreview ->
+                showBillSplitterSheet = false
+                chatViewModel.sendBillSplit(
                     chat = chat,
                     sender = currentUser,
-                    senderPhone = privateUser?.phone,
-                    totalAmount = amount,
-                    splitCount = splitCount,
-                    reason = reason,
-                    senderBank = effectiveSenderSinpeBank
+                    title = splitTitle,
+                    subtotalColones = subtotal,
+                    includeServiceTenPercent = includeTax,
+                    splitCount = peopleCount,
+                    itemBreakdown = items,
+                    receiptPreviewData = receiptPreview
                 )
             },
-            onDismiss = { showSinpeModal = false }
+            onDismiss = { showBillSplitterSheet = false }
+        )
+    }
+
+    receiptPreviewLightboxData?.let { previewData ->
+        ZoomableMediaLightbox(
+            mediaType = "image",
+            previewDataUri = previewData,
+            mediaId = null,
+            loadFullMediaFile = { null },
+            onDismiss = { receiptPreviewLightboxData = null }
+        )
+    }
+
+    permissionDenialFeature?.let { feature ->
+        PermissionDenialBottomSheet(
+            feature = feature,
+            onDismiss = { permissionDenialFeature = null },
+            onOpenSettings = {
+                permissionDenialFeature = null
+                PermissionHelper.openAppSettings(context)
+            }
         )
     }
 
@@ -4203,17 +4383,14 @@ private fun BuzzMessageCard(
         ),
         label = "bip_ring_scale"
     )
-    val electricCyan = Color(0xFF00D2FF)
-    val electricBlue = Color(0xFF2563EB)
-    val titleColor = if (vybColors.isDark) Color(0xFF38BDF8) else Color(0xFF1D4ED8)
+    val steelAccent = vybColors.steelBlue
+    val rippleTint = if (vybColors.isDark) Color.White else steelAccent
+    val titleColor = MaterialTheme.colorScheme.onSurface
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = electricBlue.copy(alpha = if (vybColors.isDark) 0.20f else 0.12f),
-        border = BorderStroke(
-            width = 1.35.dp,
-            brush = Brush.linearGradient(listOf(electricBlue, electricCyan))
-        ),
+        shape = RoundedCornerShape(18.dp),
+        color = if (vybColors.isDark) Color(0xFF141414) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, steelAccent.copy(alpha = 0.55f)),
         modifier = modifier
             .widthIn(max = 280.dp)
             .testTag("bip_message_card")
@@ -4224,7 +4401,7 @@ private fun BuzzMessageCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(40.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(
@@ -4237,8 +4414,8 @@ private fun BuzzMessageCard(
                         }
                 ) {
                     drawCircle(
-                        color = electricCyan,
-                        style = Stroke(width = 1.8.dp.toPx())
+                        color = rippleTint.copy(alpha = 0.55f),
+                        style = Stroke(width = 1.5.dp.toPx())
                     )
                 }
                 Box(
@@ -4250,11 +4427,7 @@ private fun BuzzMessageCard(
                             rotationZ = boltTilt
                         }
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(electricBlue, electricCyan)
-                            )
-                        ),
+                        .background(steelAccent),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -4275,7 +4448,7 @@ private fun BuzzMessageCard(
                 Text(
                     text = formatMessageTime(createdAt),
                     style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                    color = titleColor.copy(alpha = 0.80f)
+                    color = vybColors.secondaryText
                 )
             }
         }
@@ -4284,18 +4457,29 @@ private fun BuzzMessageCard(
 
 private fun triggerMessengerBuzzVibration(context: Context) {
     runCatching {
-        val pattern = longArrayOf(0L, 90L, 60L, 140L)
+        val timings = longArrayOf(0L, 65L, 55L, 110L, 45L, 80L)
+        val amplitudes = intArrayOf(0, 175, 0, 255, 0, 190)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
             val vibrator = vm?.defaultVibrator
             if (vibrator?.hasVibrator() == true) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                val effect = if (vibrator.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(timings, amplitudes, -1)
+                } else {
+                    VibrationEffect.createWaveform(timings, -1)
+                }
+                vibrator.vibrate(effect)
             }
         } else {
             @Suppress("DEPRECATION")
             val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             if (vibrator?.hasVibrator() == true) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                val effect = if (vibrator.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(timings, amplitudes, -1)
+                } else {
+                    VibrationEffect.createWaveform(timings, -1)
+                }
+                vibrator.vibrate(effect)
             }
         }
     }
@@ -4379,7 +4563,8 @@ private fun ChatMessageBubbleBody(
     onOpenMediaLightbox: (ChatMessage) -> Unit,
     onDoubleTapBubble: () -> Unit,
     onLongPressBubble: () -> Unit,
-    onAuthorizeSinpe: (ChatMessage) -> Unit,
+    onToggleBillSplitSettled: (ChatMessage) -> Unit,
+    onOpenReceiptPreview: (String) -> Unit,
     onOpenDocument: (ChatMessage) -> Unit,
     onOpenLocation: (Double, Double, String) -> Unit,
     onOpenSharedContactChat: (String, String, String?) -> Unit,
@@ -4396,11 +4581,12 @@ private fun ChatMessageBubbleBody(
                 modifier = if (isSpotlightPreview) Modifier else Modifier.testTag("msg_buzz_${msg.id}")
             )
         }
-        "sinpe" -> {
-            SinpeCard(
+        "bill_split", "sinpe" -> {
+            BillSplitChatCard(
                 message = msg,
                 currentUserId = currentUser.userId,
-                onAuthorizePayment = { if (!isSpotlightPreview) onAuthorizeSinpe(msg) }
+                onToggleSettled = { if (!isSpotlightPreview) onToggleBillSplitSettled(msg) },
+                onOpenReceiptPreview = { preview -> if (!isSpotlightPreview) onOpenReceiptPreview(preview) }
             )
         }
         "ai_summary" -> {
@@ -4570,16 +4756,6 @@ private fun ChatMessageBubbleBody(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
                                 )
-                                val parsedSinpe = remember(msg.text) {
-                                    SinpeBankAppHelper.extractSinpeInfoFromText(msg.text)
-                                }
-                                if (parsedSinpe != null && !isSpotlightPreview) {
-                                    Spacer(Modifier.height(8.dp))
-                                    InlineSinpeQuickCard(
-                                        parsed = parsedSinpe,
-                                        senderName = msg.senderName.ifBlank { "Contacto VYB" }
-                                    )
-                                }
                             }
                         }
                     }
@@ -5147,6 +5323,7 @@ private fun AttachmentOptionsSheet(
     onShareLocation: () -> Unit,
     onPickContact: () -> Unit,
     onCreatePoll: () -> Unit,
+    onSplitBill: () -> Unit,
     onSelectRecentMedia: (ChatMessage) -> Unit
 ) {
     val vybColors = LocalVybColors.current
@@ -5241,7 +5418,7 @@ private fun AttachmentOptionsSheet(
                 AttachmentTileButton(
                     icon = Icons.Filled.LocationOn,
                     label = "Ubicación",
-                    tint = vybColors.sinpeEmerald,
+                    tint = vybColors.sageGreen,
                     testTag = "attach_location",
                     onClick = onShareLocation,
                     modifier = Modifier.weight(1f)
@@ -5249,7 +5426,7 @@ private fun AttachmentOptionsSheet(
                 AttachmentTileButton(
                     icon = Icons.Filled.Contacts,
                     label = "Contacto",
-                    tint = Color(0xFF0EA5E9),
+                    tint = MaterialTheme.colorScheme.primary,
                     testTag = "attach_contact",
                     onClick = onPickContact,
                     modifier = Modifier.weight(1f)
@@ -5257,12 +5434,19 @@ private fun AttachmentOptionsSheet(
                 AttachmentTileButton(
                     icon = Icons.Filled.Poll,
                     label = "Encuestas",
-                    tint = Color(0xFFF59E0B),
+                    tint = Color(0xFFD99B4E),
                     testTag = "attach_poll",
                     onClick = onCreatePoll,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.weight(1f))
+                AttachmentTileButton(
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                    label = "Dividir",
+                    tint = vybColors.sageGreen,
+                    testTag = "attach_bill_split",
+                    onClick = onSplitBill,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
@@ -5457,7 +5641,6 @@ private fun AttachmentTileButton(
 @Composable
 private fun ContactShareDialog(
     contacts: List<SavedContact>,
-    peerSinpeProfiles: Map<String, SinpeProfile?> = emptyMap(),
     onSelectContact: (SavedContact) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -5478,8 +5661,6 @@ private fun ContactShareDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(contacts, key = { it.contactUid }) { contact ->
-                        val resolvedBank = peerSinpeProfiles[contact.contactUid]?.sinpeBank?.takeIf { it.isNotBlank() }
-                            ?: contact.sinpeBank.takeIf { it.isNotBlank() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -5501,11 +5682,7 @@ private fun ContactShareDialog(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (resolvedBank != null) {
-                                        "@${contact.username} · $resolvedBank"
-                                    } else {
-                                        "@${contact.username} · SINPE protegido"
-                                    },
+                                    text = "@${contact.username}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = vybColors.secondaryText
                                 )
@@ -5686,67 +5863,4 @@ private fun AudioMessageContent(
         }
     }
 }
-
-@Composable
-private fun SinpeCreateDialog(
-    defaultPeopleCount: Int,
-    onConfirm: (amount: Long, splitCount: Int, reason: String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    var amountText by remember { mutableStateOf("") }
-    var splitText by remember { mutableStateOf(defaultPeopleCount.toString()) }
-    var reason by remember { mutableStateOf("") }
-
-    val amount = amountText.toLongOrNull() ?: 0L
-    val split = (splitText.toIntOrNull() ?: 1).coerceIn(1, 30)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nuevo cobro SINPE Móvil") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { c -> c.isDigit() }.take(9) },
-                    label = { Text("Monto total en colones (₡)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = splitText,
-                    onValueChange = { splitText = it.filter { c -> c.isDigit() }.take(2) },
-                    label = { Text("Dividir entre personas") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text("Motivo o detalle") },
-                    placeholder = { Text("Ej. Cena, café, entradas...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onConfirm(amount, split, reason.ifBlank { "Cobro SINPE Móvil" })
-                },
-                enabled = amount > 0L,
-                colors = ButtonDefaults.buttonColors(containerColor = vybColors.sinpeEmerald)
-            ) {
-                Text("Enviar tarjeta SINPE", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
-        }
-    )
-}
-
 

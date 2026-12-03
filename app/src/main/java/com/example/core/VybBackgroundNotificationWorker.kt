@@ -44,7 +44,7 @@ class VybBackgroundNotificationWorker(
             val callAlertsEnabled = privateUser?.callAlertsEnabled != false
             val sinpeAlertsEnabled = privateUser?.sinpeAlertsEnabled != false
 
-            // 1. Check unread messages & SINPE cards
+            // 1. Check unread messages & shared bill splits
             val chatSnaps = db.collection("chats")
                 .whereArrayContains("participantUids", uid)
                 .limit(25)
@@ -60,10 +60,11 @@ class VybBackgroundNotificationWorker(
                 val tsMillis = chat.lastMessageAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
                 if (unread > 0L && chat.lastMessageSenderId != uid && tsMillis > 0L) {
                     runCatching { chatRepo.acknowledgeChatDelivered(chat.id) }
-                    val isSinpe = chat.lastMessageText.contains("SINPE", ignoreCase = true) ||
+                    val isBillSplit = chat.lastMessageText.contains("Dividir cuenta", ignoreCase = true) ||
+                        chat.lastMessageText.contains("Cuenta compartida", ignoreCase = true) ||
                         chat.lastMessageText.contains("₡")
                     val isBuzz = ChatViewModel.isBuzzPreviewText(chat.lastMessageText)
-                    val allowed = if (isSinpe) sinpeAlertsEnabled else soundEnabled
+                    val allowed = if (isBillSplit) sinpeAlertsEnabled else soundEnabled
                     if (allowed) {
                         val eventKey = "msg_${chat.id}_$tsMillis"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
@@ -75,7 +76,7 @@ class VybBackgroundNotificationWorker(
                             NotificationHelper.showNotification(
                                 context = applicationContext,
                                 channelType = when {
-                                    isSinpe -> "sinpe"
+                                    isBillSplit -> "sinpe"
                                     isBuzz -> "buzz"
                                     else -> "chat"
                                 },

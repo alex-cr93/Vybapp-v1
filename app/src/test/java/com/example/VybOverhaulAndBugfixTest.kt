@@ -1,31 +1,34 @@
 package com.example
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.example.data.model.AiModelChoice
+import com.example.data.model.ChatMessage
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
-import com.example.data.model.SinpeVisibility
 import com.example.data.model.ThemeMode
 import com.example.data.repository.UserRepository
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.InlineSinpeQuickCard
-import com.example.ui.components.SinpeBankAppHelper
-import com.example.ui.components.SinpeCard
+import com.example.ui.components.VybRoundedSquareAvatar
+import com.example.ui.screens.BillSplitChatCard
 import com.example.ui.screens.ProfileSettingsNavigator
 import com.example.ui.screens.ProfileSettingsPage
 import com.example.ui.theme.VYBTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -42,8 +45,7 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
                 contactUid = "uid_ana",
                 displayName = "Ana",
                 username = "ana_cr",
-                sinpePhone = "8888-7777",
-                sinpeBank = ""
+                sinpePhone = "8888-7777"
             ),
             SavedContact(
                 id = "uid_ana",
@@ -51,7 +53,6 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
                 displayName = "Ana Sofía",
                 username = "ana_cr",
                 sinpePhone = "+506 8888-7777",
-                sinpeBank = "BAC Credomatic",
                 avatarUrl = "https://example.com/ana.jpg"
             ),
             SavedContact(
@@ -59,85 +60,79 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
                 contactUid = "uid_ana_legacy",
                 displayName = "Ana Duplicada",
                 username = "ana_old",
-                sinpePhone = "50688887777",
-                sinpeBank = ""
+                sinpePhone = "50688887777"
             ),
             SavedContact(
                 id = "uid_luis",
                 contactUid = "uid_luis",
                 displayName = "Luis",
                 username = "luis_cr",
-                sinpePhone = "8765-4321",
-                sinpeBank = "Banco Nacional"
+                sinpePhone = "8765-4321"
             )
         )
 
         val deduped = UserRepository.deduplicateContacts(raw)
         assertEquals(2, deduped.size)
         val ana = deduped.first { it.contactUid == "uid_ana" }
-        assertEquals("BAC Credomatic", ana.sinpeBank)
         assertEquals("Ana Sofía", ana.displayName)
         assertEquals(1, deduped.count { it.contactUid == "uid_luis" })
     }
 
     @Test
-    fun `SinpeBankAppHelper parses SINPE messages and ignores regular text`() {
-        val parsed = SinpeBankAppHelper.extractSinpeInfoFromText(
-            "Maes me pasan el SINPE de ₡12,500 al +506 8888-7777 por el almuerzo"
-        )
-        assertNotNull(parsed)
-        assertEquals("+506 8888-7777", parsed?.formattedPhone)
-        assertEquals(12500L, parsed?.amountColones)
-
-        val plain = SinpeBankAppHelper.extractSinpeInfoFromText(
-            "Pura vida, nos vemos mañana a las 4 en Cartago"
-        )
-        assertNull(plain)
-    }
-
-    @Test
-    fun `SinpeCard and InlineSinpeQuickCard display copy number and open bank app actions`() {
-        val sinpeMsg = com.example.data.model.ChatMessage(
-            id = "m_sinpe_1",
+    fun `BillSplitChatCard renders standalone bill split with zero banking or SINPE buttons`() {
+        var settledToggled = false
+        val splitMsg = ChatMessage(
+            id = "m_split_1",
             chatId = "chat_1",
             senderId = "u_other",
             senderName = "Ana Sofía",
-            messageType = "sinpe",
-            sinpeAmount = 15000L,
-            sinpePerPerson = 15000L,
-            sinpeSplitCount = 1L,
-            sinpeReason = "Cena en Escazú",
-            sinpeRecipientUid = "u_other",
-            sinpeRecipientName = "Ana Sofía",
-            sinpeRecipientBank = "BAC Credomatic",
-            sinpeRecipientPhone = "+506 8888-7777",
-            sinpeStatus = "pending"
+            messageType = "bill_split",
+            billSplitTitle = "Cena en Escazú",
+            billSplitTotal = 33000L,
+            billSplitIncludeService = true,
+            billSplitServiceAmount = 3000L,
+            billSplitCount = 3L,
+            billSplitPerPerson = 11000L,
+            billSplitSettledUids = listOf("u_other")
         )
         composeRule.setContent {
             VYBTheme(themeMode = ThemeMode.AMOLED) {
-                androidx.compose.foundation.layout.Column {
-                    SinpeCard(
-                        message = sinpeMsg,
-                        currentUserId = "u_me",
-                        onAuthorizePayment = {}
-                    )
-                    val info = SinpeBankAppHelper.extractSinpeInfoFromText("Sinpe ₡5000 al 8765-4321")!!
-                    InlineSinpeQuickCard(
-                        parsed = info,
-                        senderName = "Ana Sofía"
-                    )
-                }
+                BillSplitChatCard(
+                    message = splitMsg,
+                    currentUserId = "u_me",
+                    onToggleSettled = { settledToggled = true },
+                    onOpenReceiptPreview = {}
+                )
             }
         }
 
-        composeRule.onNodeWithTag("sinpe_copy_data_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("sinpe_open_bank_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("sinpe_confirm_payment_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("inline_sinpe_quick_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Cena en Escazú").assertIsDisplayed()
+        composeRule.onAllNodesWithText("SINPE", substring = true, ignoreCase = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("BAC", substring = true, ignoreCase = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("bill_split_toggle_settled_m_split_1").assertIsDisplayed().performClick()
+        assertTrue(settledToggled)
     }
 
     @Test
-    fun `Settings list renders VYB brand footer with slogan and version`() {
+    fun `VybRoundedSquareAvatar renders rounded square identity with dynamic status ring and initials`() {
+        composeRule.setContent {
+            VYBTheme(themeMode = ThemeMode.AMOLED) {
+                VybRoundedSquareAvatar(
+                    avatarUrl = null,
+                    displayName = "Mateo Solís",
+                    statusText = "En foco",
+                    isVerified = true,
+                    modifier = Modifier.testTag("test_rounded_square_avatar")
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("test_rounded_square_avatar").assertIsDisplayed()
+        composeRule.onNodeWithText("MS").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Settings list renders VYB brand footer with version and Buscar actualizaciones button`() {
         val publicUser = PublicUser(
             userId = "u1",
             displayName = "Mateo",
@@ -153,8 +148,7 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
                     onCloseSettings = {},
                     publicUser = publicUser,
                     privateUser = privateUser,
-                    formattedSinpePhone = "+506 8888-7777",
-                    effectiveSinpeVisibility = SinpeVisibility.CONTACTS_ONLY,
+                    formattedPhone = "+506 8888-7777",
                     themeMode = ThemeMode.AMOLED,
                     onSelectThemeMode = {},
                     privateLocationEnabled = false,
@@ -165,7 +159,6 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
                     onSelectAiModel = {},
                     onUpdatePrivacySettings = { _, _, _, _, _ -> },
                     onUpdateLiveLocationPrivacy = { _, _, _ -> },
-                    onUpdateSinpeVisibility = {},
                     blockedProfiles = emptyList(),
                     blockedPhones = emptyList(),
                     onUnblockUser = {},
@@ -180,8 +173,9 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
 
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_brand_footer"))
         composeRule.onNodeWithTag("settings_brand_footer").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_check_updates_button").assertIsDisplayed()
         composeRule.onNodeWithText("VYB — Conecta · Comparte · Vibra").assertIsDisplayed()
-        composeRule.onNodeWithText("Versión 1.0.0").assertIsDisplayed()
+        composeRule.onNodeWithText("Buscar actualizaciones").assertIsDisplayed()
     }
 
     @Test

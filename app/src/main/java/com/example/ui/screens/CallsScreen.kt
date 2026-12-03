@@ -109,12 +109,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PermissionFeature
+import com.example.core.PermissionHelper
 import kotlinx.coroutines.launch
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 import java.util.Locale
-
-private val MissedCallSoftRed = Color(0xFFF87171)
 
 @Composable
 fun CallsScreen(
@@ -403,7 +404,7 @@ private fun CallHistoryCard(
     val directionTint = when {
         isMissedOrRejected -> vybColors.missedAccent
         isOutgoing -> MaterialTheme.colorScheme.primary
-        else -> vybColors.sinpeEmerald
+        else -> vybColors.sageGreen
     }
 
     Card(
@@ -424,6 +425,7 @@ private fun CallHistoryCard(
                     avatarUrl = peerAvatar,
                     displayName = peerName,
                     size = 48.dp,
+                    statusText = livePeer?.quickStatus,
                     isVerified = livePeer?.verified == true
                 )
                 if (call.groupCall) {
@@ -507,7 +509,7 @@ private fun CallHistoryCard(
             if (isJoinableGroup) {
                 Button(
                     onClick = onJoinGroupCall,
-                    colors = ButtonDefaults.buttonColors(containerColor = vybColors.sinpeEmerald),
+                    colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     modifier = Modifier
@@ -586,18 +588,33 @@ fun CallModal(
     val fallbackCallAvatar = if (isGroup) null else if (isOutgoing) session.calleeAvatar else session.callerAvatar
     val peerAvatar = CallViewModel.resolvePeerAvatar(livePeer, fallbackCallAvatar)
 
+    val vybColors = LocalVybColors.current
+    val scope = rememberCoroutineScope()
     var pendingAccept by remember { mutableStateOf(false) }
+    var showCallPermissionSheet by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grantedMap ->
-        val audioOk = grantedMap[Manifest.permission.RECORD_AUDIO] == true
-        val videoOk = !isVideoCall || grantedMap[Manifest.permission.CAMERA] == true
+        val audioOk = grantedMap[Manifest.permission.RECORD_AUDIO] == true ||
+            PermissionHelper.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+        val videoOk = !isVideoCall || grantedMap[Manifest.permission.CAMERA] == true ||
+            PermissionHelper.hasPermission(context, Manifest.permission.CAMERA)
         if (pendingAccept && audioOk && videoOk) {
             pendingAccept = false
+            scope.launch {
+                PermissionHelper.recordGranted(context, Manifest.permission.RECORD_AUDIO)
+                if (isVideoCall) PermissionHelper.recordGranted(context, Manifest.permission.CAMERA)
+            }
             callViewModel.acceptIncomingCall(context)
         } else {
             pendingAccept = false
+            scope.launch {
+                val missing = if (!audioOk) Manifest.permission.RECORD_AUDIO else Manifest.permission.CAMERA
+                if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, missing)) {
+                    showCallPermissionSheet = true
+                }
+            }
         }
     }
 
@@ -618,7 +635,7 @@ fun CallModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF070A14))
+                .background(Color.Black)
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
@@ -686,10 +703,10 @@ fun CallModal(
 
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFF111827),
+                                color = Color(0xFF141414),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isMemberActive) Color(0xFF10B981).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
+                                    if (isMemberActive) vybColors.sageGreen.copy(alpha = 0.65f) else Color(0xFF262930)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -746,7 +763,7 @@ fun CallModal(
                                                     else -> "Invitado..."
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isMemberActive) Color(0xFF34D399) else Color.White.copy(alpha = 0.65f)
+                                                color = if (isMemberActive) vybColors.sageGreen else Color.White.copy(alpha = 0.65f)
                                             )
                                         }
                                     }
@@ -963,8 +980,8 @@ fun CallModal(
             // Elevated floating call dock comfortably above bottom gesture bar
             Surface(
                 shape = RoundedCornerShape(34.dp),
-                color = Color(0xCC0F172A),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                color = Color(0xE6181A1F),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF262930)),
                 tonalElevation = 8.dp,
                 shadowElevation = 10.dp,
                 modifier = Modifier
@@ -987,7 +1004,7 @@ fun CallModal(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFEF4444))
+                                .background(vybColors.missedAccent)
                                 .testTag("call_reject_button")
                         ) {
                             Icon(Icons.Filled.CallEnd, contentDescription = "Rechazar llamada", tint = Color.White)
@@ -1013,7 +1030,7 @@ fun CallModal(
                             modifier = Modifier
                                 .size(64.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981))
+                                .background(vybColors.sageGreen)
                                 .testTag("call_accept_button")
                         ) {
                             Icon(Icons.Filled.Call, contentDescription = "Contestar llamada", tint = Color.White)
@@ -1050,7 +1067,7 @@ fun CallModal(
                             modifier = Modifier
                                 .size(60.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFEF4444))
+                                .background(vybColors.missedAccent)
                                 .testTag("call_hangup_button")
                         ) {
                             Icon(Icons.Filled.CallEnd, contentDescription = "Colgar", tint = Color.White)
@@ -1059,6 +1076,17 @@ fun CallModal(
                 }
             }
         }
+    }
+
+    if (showCallPermissionSheet) {
+        PermissionDenialBottomSheet(
+            feature = if (isVideoCall) PermissionFeature.CAMERA else PermissionFeature.MICROPHONE,
+            onDismiss = { showCallPermissionSheet = false },
+            onOpenSettings = {
+                showCallPermissionSheet = false
+                PermissionHelper.openAppSettings(context)
+            }
+        )
     }
 }
 

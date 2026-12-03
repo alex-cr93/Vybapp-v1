@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.provider.ContactsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +94,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PermissionFeature
+import com.example.core.PermissionHelper
 import com.example.data.model.Chat
 import com.example.data.model.Post
 import com.example.data.model.PostComment
@@ -113,6 +121,9 @@ import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.ChatViewModel
 import com.example.ui.viewmodel.FeedViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class GroupMemberSelection(
     val uid: String,
@@ -140,7 +151,6 @@ fun ContactProfileSheet(
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
-    val peerSinpeProfiles by chatViewModel.peerSinpeProfiles.collectAsStateWithLifecycle()
     val bookmarks by feedViewModel.bookmarkedPostIds.collectAsStateWithLifecycle()
     val comments by feedViewModel.commentsState.collectAsStateWithLifecycle()
     val allowedAuthorIds by feedViewModel.allowedAuthorIds.collectAsStateWithLifecycle()
@@ -155,17 +165,12 @@ fun ContactProfileSheet(
     }
 
     val liveProfile = if (contactUid == currentUser.userId) currentUser else peerProfiles[contactUid]
-    val liveSinpe = peerSinpeProfiles[contactUid]
     val displayName = liveProfile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName.ifBlank { "Usuario VYB" }
     val username = liveProfile?.username?.takeIf { it.isNotBlank() } ?: fallbackUsername.orEmpty()
     val avatarUrl = liveProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatar
     val quickStatus = liveProfile?.quickStatus?.takeIf { it.isNotBlank() }
     val bio = liveProfile?.bio?.takeIf { it.isNotBlank() }
     val locationLabel = liveProfile?.locationLabel?.takeIf { it.isNotBlank() }
-    val sinpeVis = SinpeVisibility.fromKey(liveSinpe?.visibility ?: liveProfile?.sinpeVisibility)
-    val visibleSinpeBank = liveSinpe?.sinpeBank?.takeIf { it.isNotBlank() }
-        ?: liveProfile?.sinpeBank?.takeIf { it.isNotBlank() && sinpeVis == SinpeVisibility.EVERYONE }
-    val visibleSinpePhone = formatCostaRicaPhone(liveSinpe?.sinpePhone)
 
     var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
     var pendingDeletePost by remember { mutableStateOf<Post?>(null) }
@@ -203,6 +208,7 @@ fun ContactProfileSheet(
                             displayName = displayName,
                             size = 82.dp,
                             showGradientRing = true,
+                            statusText = quickStatus,
                             isVerified = liveProfile?.verified == true
                         )
                         Spacer(Modifier.height(10.dp))
@@ -263,62 +269,6 @@ fun ContactProfileSheet(
                                     text = locationLabel,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = vybColors.secondaryText
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Compact SINPE card respecting privacy rules
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = vybColors.nestedSurface,
-                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PhoneAndroid,
-                                contentDescription = null,
-                                tint = vybColors.sinpeEmerald,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "SINPE Móvil",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = vybColors.secondaryText
-                                )
-                                Text(
-                                    text = when {
-                                        visibleSinpeBank != null && visibleSinpePhone != null ->
-                                            "$visibleSinpeBank · $visibleSinpePhone"
-                                        visibleSinpeBank != null ->
-                                            visibleSinpeBank
-                                        sinpeVis == SinpeVisibility.HIDDEN ->
-                                            "SINPE privado"
-                                        else ->
-                                            "SINPE visible al aceptar contacto"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (visibleSinpeBank != null) vybColors.sinpeEmerald else vybColors.secondaryText
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = vybColors.sinpeEmerald.copy(alpha = 0.12f)
-                            ) {
-                                Text(
-                                    text = sinpeVis.shortBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = vybColors.sinpeEmerald,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
@@ -574,9 +524,10 @@ fun ContactsAndGroupSheet(
     onOpenContactProfile: (uid: String, name: String, username: String?, avatar: String?) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val vybColors = LocalVybColors.current
     val lookupState by chatViewModel.lookupResult.collectAsStateWithLifecycle()
-    val peerSinpeProfiles by chatViewModel.peerSinpeProfiles.collectAsStateWithLifecycle()
 
     val uniqueContacts = remember(contacts) {
         UserRepository.deduplicateContacts(contacts)
@@ -588,6 +539,66 @@ fun ContactsAndGroupSheet(
     var groupTitle by remember { mutableStateOf("") }
     var groupUserQuery by remember { mutableStateOf("") }
     var selectedMembers by remember { mutableStateOf<Map<String, GroupMemberSelection>>(emptyMap()) }
+    var devicePhoneContacts by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var isLoadingDeviceContacts by remember { mutableStateOf(false) }
+    var hasLoadedDeviceContacts by remember { mutableStateOf(false) }
+    var showContactsDenialSheet by remember { mutableStateOf(false) }
+
+    fun loadDeviceContacts() {
+        isLoadingDeviceContacts = true
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val result = linkedMapOf<String, Pair<String, String>>()
+                    context.contentResolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        arrayOf(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                        ),
+                        null,
+                        null,
+                        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                    )?.use { cursor ->
+                        val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                        val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        while (cursor.moveToNext() && result.size < 40) {
+                            val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
+                            val rawNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty().trim() else ""
+                            val digits = rawNum.filter { it.isDigit() }
+                            val normalized = if (digits.length >= 8) digits.takeLast(8) else ""
+                            if (name.isNotBlank() && normalized.length == 8 && normalized !in result) {
+                                result[normalized] = name to normalized
+                            }
+                        }
+                    }
+                    result.values.toList()
+                }.getOrDefault(emptyList())
+            }
+            devicePhoneContacts = loaded
+            hasLoadedDeviceContacts = true
+            isLoadingDeviceContacts = false
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.READ_CONTACTS) }
+            loadDeviceContacts()
+        } else {
+            scope.launch {
+                val showSheet = PermissionHelper.recordDenialAndCheckShouldShowSheet(
+                    context = context,
+                    permission = Manifest.permission.READ_CONTACTS
+                )
+                if (showSheet) {
+                    showContactsDenialSheet = true
+                }
+            }
+        }
+    }
 
     val filteredSavedContacts = remember(uniqueContacts, searchInput) {
         val q = searchInput.trim().lowercase()
@@ -793,6 +804,108 @@ fun ContactsAndGroupSheet(
                         }
                     }
 
+                    // Frictionless Just-in-Time Phone Directory Sync (READ_CONTACTS requested only on tap)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = vybColors.nestedSurface,
+                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = VybElectricBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Contactos de tu teléfono",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (hasLoadedDeviceContacts) {
+                                                "${devicePhoneContacts.size} números listos para buscar en VYB"
+                                            } else {
+                                                "Busca amistades de tu agenda con un toque"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = vybColors.secondaryText
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (PermissionHelper.hasPermission(context, Manifest.permission.READ_CONTACTS)) {
+                                            loadDeviceContacts()
+                                        } else {
+                                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                        }
+                                    },
+                                    enabled = !isLoadingDeviceContacts,
+                                    modifier = Modifier.testTag("directory_sync_phone_contacts_button")
+                                ) {
+                                    Text(
+                                        text = if (isLoadingDeviceContacts) "Leyendo..." else if (hasLoadedDeviceContacts) "Actualizar" else "Explorar",
+                                        color = VybElectricBlue,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (devicePhoneContacts.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    devicePhoneContacts.take(8).forEach { (name, phone8) ->
+                                        InputChip(
+                                            selected = false,
+                                            onClick = {
+                                                searchInput = phone8
+                                                chatViewModel.lookupUserExact(phone8)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "$name · ${formatCostaRicaPhone(phone8) ?: phone8}",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showContactsDenialSheet) {
+                        PermissionDenialBottomSheet(
+                            feature = PermissionFeature.CONTACTS,
+                            onDismiss = { showContactsDenialSheet = false },
+                            onOpenSettings = {
+                                showContactsDenialSheet = false
+                                PermissionHelper.openAppSettings(context)
+                            }
+                        )
+                    }
+
                     when (val l = lookupState) {
                         UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
                         is UiState.Error -> Text(l.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -829,15 +942,13 @@ fun ContactsAndGroupSheet(
                                             Spacer(Modifier.width(10.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(found.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                                val dirVisibility = SinpeVisibility.fromKey(found.sinpeVisibility)
-                                                val dirSinpeLabel = if (found.sinpeBank.isNotBlank()) {
-                                                    found.sinpeBank
-                                                } else if (dirVisibility == SinpeVisibility.HIDDEN) {
-                                                    "SINPE privado"
-                                                } else {
-                                                    "SINPE protegido"
-                                                }
-                                                Text("@${found.username} · $dirSinpeLabel", style = MaterialTheme.typography.bodySmall, color = vybColors.secondaryText)
+                                                Text(
+                                                    text = "@${found.username}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = vybColors.secondaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                             if (found.uid != currentUser.userId) {
                                                 IconButton(
@@ -891,7 +1002,7 @@ fun ContactsAndGroupSheet(
                                                         )
                                                         onDismiss()
                                                     },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = vybColors.sinpeEmerald),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
                                                     shape = RoundedCornerShape(14.dp),
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -955,13 +1066,7 @@ fun ContactsAndGroupSheet(
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
                             items(filteredSavedContacts, key = { it.contactUid }) { c ->
-                                val liveSinpe = peerSinpeProfiles[c.contactUid]
-                                val contactBank = liveSinpe?.sinpeBank?.takeIf { it.isNotBlank() }
-                                    ?: c.sinpeBank.takeIf { it.isNotBlank() }
-                                val contactPhone = formatCostaRicaPhone(
-                                    liveSinpe?.sinpePhone?.takeIf { it.isNotBlank() }
-                                        ?: c.sinpePhone?.takeIf { it.isNotBlank() }
-                                )
+                                val contactPhone = formatCostaRicaPhone(c.sinpePhone?.takeIf { it.isNotBlank() })
 
                                 Card(
                                     shape = RoundedCornerShape(16.dp),
@@ -1021,24 +1126,6 @@ fun ContactsAndGroupSheet(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (!contactBank.isNullOrBlank() || !contactPhone.isNullOrBlank()) {
-                                                Spacer(Modifier.height(5.dp))
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = vybColors.sinpeEmerald.copy(alpha = 0.14f),
-                                                    border = BorderStroke(0.75.dp, vybColors.sinpeEmerald.copy(alpha = 0.32f))
-                                                ) {
-                                                    Text(
-                                                        text = if (!contactBank.isNullOrBlank()) "SINPE · $contactBank" else "SINPE",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = vybColors.sinpeEmerald,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
                                         }
                                         IconButton(
                                             onClick = { chatViewModel.removeContact(c.contactUid) },
@@ -1375,6 +1462,7 @@ fun GroupInfoMembersSheet(
                                 avatarUrl = avatar,
                                 displayName = name,
                                 size = 40.dp,
+                                statusText = status,
                                 isVerified = profile?.verified == true
                             )
                             Spacer(Modifier.width(10.dp))

@@ -81,6 +81,8 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20)) &&
+             (!('linkedProviders' in data) || isBoundedStringList(data.linkedProviders, 10)) &&
              (!('sinpeBank' in data) || (data.sinpeBank is string && data.sinpeBank.size() <= 60)) &&
              (!('sinpeVisibility' in data) || data.sinpeVisibility in ['contacts_only', 'everyone', 'hidden']) &&
              (!('blockedUids' in data) || isBoundedStringList(data.blockedUids, 200)) &&
@@ -130,7 +132,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('buzzDailyCount' in incoming()) || incoming().buzzDailyCount == 0) &&
                        isValidPrivateUser(incoming());
       allow update: if isSignedIn() &&
@@ -140,8 +142,36 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateUser(incoming()) &&
                        isValidDailyBuzzUpdate() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2a. /users/{userId} (Single-UID unified auth provider metadata)
+    function isValidUserIdentityDoc(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 24)) &&
+             isBoundedStringList(data.linkedProviders, 10) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               request.auth.uid == userId &&
+                               incoming().userId == request.auth.uid &&
+                               incoming().keys().hasAll(['userId', 'linkedProviders', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['userId', 'email', 'phoneNumber', 'linkedProviders', 'createdAt', 'updatedAt']) &&
+                               isValidUserIdentityDoc(incoming());
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2a-bis. /app_config/{configId} (Read-only OTA release metadata)
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && configId == 'latest_release';
+      allow list, create, update, delete: if false;
     }
 
     // 2b. /auth_aliases/{aliasHash}
@@ -526,7 +556,7 @@ service cloud.firestore {
              isBoundedStringList(data.participantUids, 50) &&
              data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
-             data.messageType in ['text', 'media', 'sinpe', 'ai_summary', 'buzz', 'document', 'location', 'contact', 'poll'] &&
+             data.messageType in ['text', 'media', 'sinpe', 'bill_split', 'ai_summary', 'buzz', 'document', 'location', 'contact', 'poll'] &&
              data.text is string && data.text.size() <= 4000 &&
              (!('mediaId' in data) || (data.mediaId is string && data.mediaId.size() <= 128)) &&
              (!('mediaType' in data) || data.mediaType in ['image', 'video', 'audio']) &&
@@ -556,6 +586,16 @@ service cloud.firestore {
              (!('sinpeSplitCount' in data) || (data.sinpeSplitCount is int && data.sinpeSplitCount >= 1 && data.sinpeSplitCount <= 50)) &&
              (!('sinpeStatus' in data) || data.sinpeStatus in ['pending', 'completed']) &&
              (!('sinpePaidByUids' in data) || isBoundedStringList(data.sinpePaidByUids, 50)) &&
+             (!('billSplitTotal' in data) || (data.billSplitTotal is int && data.billSplitTotal >= 0)) &&
+             (!('billSplitPerPerson' in data) || (data.billSplitPerPerson is int && data.billSplitPerPerson >= 0)) &&
+             (!('billSplitTitle' in data) || (data.billSplitTitle is string && data.billSplitTitle.size() <= 200)) &&
+             (!('billSplitIncludeService' in data) || data.billSplitIncludeService is bool) &&
+             (!('billSplitServiceAmount' in data) || (data.billSplitServiceAmount is int && data.billSplitServiceAmount >= 0)) &&
+             (!('billSplitItems' in data) || isBoundedStringList(data.billSplitItems, 30)) &&
+             (!('billSplitCount' in data) || (data.billSplitCount is int && data.billSplitCount >= 1 && data.billSplitCount <= 50)) &&
+             (!('billSplitStatus' in data) || data.billSplitStatus in ['pending', 'completed']) &&
+             (!('billSplitSettledUids' in data) || isBoundedStringList(data.billSplitSettledUids, 50)) &&
+             (!('billSplitReceiptPreview' in data) || (data.billSplitReceiptPreview is string && data.billSplitReceiptPreview.size() <= 260000)) &&
              (!('aiSummaryTopic' in data) || (data.aiSummaryTopic is string && data.aiSummaryTopic.size() <= 100)) &&
              (!('aiSummaryMain' in data) || (data.aiSummaryMain is string && data.aiSummaryMain.size() <= 1500)) &&
              (!('aiSummaryDecisions' in data) || isBoundedStringList(data.aiSummaryDecisions, 30)) &&
@@ -587,7 +627,7 @@ service cloud.firestore {
                        incoming().chatId == chatId &&
                        request.auth.uid in incoming().participantUids &&
                        incoming().keys().hasAll(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'reactions', 'deliveredTo', 'readBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'reactions', 'deliveredTo', 'readBy', 'createdAt', 'updatedAt']) &&
                        (!('reactions' in incoming()) || isValidReactionsMap(incoming().reactions)) &&
                        (!('deliveredTo' in incoming()) || incoming().deliveredTo.hasOnly([request.auth.uid])) &&
                        (!('readBy' in incoming()) || incoming().readBy.hasOnly([request.auth.uid])) &&
@@ -606,6 +646,10 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly(['sinpeStatus', 'sinpePaidByUids', 'updatedAt']) &&
                           (!('sinpeStatus' in incoming()) || incoming().sinpeStatus in ['pending', 'completed']) &&
                           (!('sinpePaidByUids' in incoming()) || isBoundedStringList(incoming().sinpePaidByUids, 50))) ||
+                         (existing().messageType == 'bill_split' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['billSplitStatus', 'billSplitSettledUids', 'updatedAt']) &&
+                          (!('billSplitStatus' in incoming()) || incoming().billSplitStatus in ['pending', 'completed']) &&
+                          (!('billSplitSettledUids' in incoming()) || isBoundedStringList(incoming().billSplitSettledUids, 50))) ||
                          (existing().senderId == request.auth.uid &&
                           existing().messageType == 'text' &&
                           (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
@@ -618,7 +662,7 @@ service cloud.firestore {
                           incoming().text.size() <= 4000 &&
                           isValidTimestamp(incoming().editedAt)) ||
                          (existing().senderId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['deletedForEveryone', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'bombTriggeredAt', 'editedAt', 'updatedAt']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['deletedForEveryone', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'bombTriggeredAt', 'editedAt', 'updatedAt']) &&
                           incoming().deletedForEveryone == true &&
                           incoming().text == '' &&
                           !('mediaId' in incoming()) &&

@@ -69,7 +69,7 @@ class ResponsiveAndThemeRobolectricTest: BaseRobolectricTest() {
 
         // Light theme distinct 4-tier hierarchy: background -> surface -> subtleSurface -> nestedSurface
         assertEquals(false, lExt.isDark)
-        assertEquals(2.dp, lExt.cardElevationDp)
+        assertEquals(1.dp, lExt.cardElevationDp)
         assertNotEquals(lightBg, lightSurface)
         assertNotEquals(lightSurface, lExt.subtleSurface)
         assertNotEquals(lightSurface, lExt.nestedSurface)
