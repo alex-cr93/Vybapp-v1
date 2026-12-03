@@ -14,6 +14,7 @@ import com.example.R
 import com.example.core.AuthCredentialHelper
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
+import com.example.core.PasswordSaveOutcome
 import com.example.core.PreferencesStore
 import com.example.data.model.AiModelChoice
 import com.example.data.model.LiveLocationScope
@@ -419,16 +420,25 @@ class ProfileViewModel(
             )
             _isSaving.value = false
             if (res.isSuccess) {
+                refreshLinkedProviders()
                 val savedAuthEmail = res.getOrNull()
-                val credentialId = currentPrivate?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                    ?: savedAuthEmail?.takeIf { !it.endsWith("@vyb.cr", ignoreCase = true) }
+                val credentialId = savedAuthEmail?.takeIf { !it.endsWith("@vyb.cr", ignoreCase = true) }
+                    ?: currentPrivate?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                     ?: "@${currentPublic.username}"
-                AuthCredentialHelper.savePasswordCredential(
+                runCatching { preferencesStore.setLastLoginIdentifier(credentialId) }
+                val saveOutcome = AuthCredentialHelper.savePasswordCredentialDetailed(
                     context = context,
                     id = credentialId,
                     password = cleanNew
                 )
-                _actionMessage.value = "Contraseña guardada y sincronizada. Ya puedes usarla en cualquier dispositivo."
+                _actionMessage.value = when (saveOutcome) {
+                    PasswordSaveOutcome.Saved ->
+                        "Contraseña guardada en VYB y en Google Password Manager ($credentialId)."
+                    PasswordSaveOutcome.Cancelled ->
+                        "Contraseña actualizada en VYB. Ya puedes entrar con $credentialId o @${currentPublic.username}."
+                    is PasswordSaveOutcome.Unavailable ->
+                        "Contraseña actualizada en VYB ($credentialId). Para autocompletar al cerrar sesión, activa Google Password Manager en Ajustes de Android."
+                }
                 onSuccess()
             } else {
                 _actionMessage.value = res.exceptionOrNull()?.localizedMessage
@@ -440,7 +450,10 @@ class ProfileViewModel(
     fun refreshLinkedProviders() {
         val user = runCatching { Firebase.auth.currentUser }.getOrNull()
         val providers = userRepository.getLinkedProviderIds().toSet()
-        val email = user?.email?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
+        val passwordEmail = userRepository.getEmailPasswordProviderEmail()
+            ?.takeIf { !it.endsWith("@vyb.cr", ignoreCase = true) }
+        val fallbackEmail = user?.email?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
+        val email = passwordEmail ?: fallbackEmail
         val phone = UserRepository.formatCrPhone(user?.phoneNumber) ?: user?.phoneNumber
         _accountLinkingState.update {
             it.copy(
@@ -465,8 +478,16 @@ class ProfileViewModel(
             _accountLinkingState.update { it.copy(isBusy = false) }
             if (res.isSuccess) {
                 refreshLinkedProviders()
-                AuthCredentialHelper.savePasswordCredential(context, cleanEmail, cleanPass)
-                _actionMessage.value = "Correo y contraseña vinculados a tu cuenta."
+                runCatching { preferencesStore.setLastLoginIdentifier(cleanEmail) }
+                val saveOutcome = AuthCredentialHelper.savePasswordCredentialDetailed(context, cleanEmail, cleanPass)
+                _actionMessage.value = when (saveOutcome) {
+                    PasswordSaveOutcome.Saved ->
+                        "Correo y contraseña vinculados y guardados en Google Password Manager ($cleanEmail)."
+                    PasswordSaveOutcome.Cancelled ->
+                        "Correo y contraseña vinculados a tu cuenta ($cleanEmail)."
+                    is PasswordSaveOutcome.Unavailable ->
+                        "Correo y contraseña vinculados ($cleanEmail). Para autocompletar en Android, activa Google Password Manager."
+                }
                 onSuccess()
             } else {
                 _actionMessage.value = res.exceptionOrNull()?.localizedMessage

@@ -49,7 +49,8 @@ data class EncodedMediaPayload(
     val fullBytes: ByteArray,
     val aspectRatio: Double,
     val isVideo: Boolean,
-    val isAudio: Boolean = false
+    val isAudio: Boolean = false,
+    val isHd: Boolean = false
 )
 
 data class EncodedDocumentPayload(
@@ -615,6 +616,7 @@ object MediaUtils {
     suspend fun prepareMediaPayload(
         context: Context,
         uri: Uri,
+        isHd: Boolean = false,
         onProgress: (Float) -> Unit = {}
     ): Result<EncodedMediaPayload> =
         withContext(Dispatchers.IO) {
@@ -704,7 +706,8 @@ object MediaUtils {
                     )
                 } else {
                     onProgress(0.25f)
-                    val fullBitmap = decodeBitmapFromUri(context, uri, maxDim = 1600)
+                    val targetMaxDim = if (isHd) 2160 else 1280
+                    val fullBitmap = decodeBitmapFromUri(context, uri, maxDim = targetMaxDim)
                         ?: return@withContext Result.failure(
                             IllegalStateException("No se pudo decodificar la imagen seleccionada (${info.mimeType}).")
                         )
@@ -714,11 +717,13 @@ object MediaUtils {
 
                     onProgress(0.55f)
                     val fullOut = ByteArrayOutputStream()
-                    var jpegQuality = 86
+                    var jpegQuality = if (isHd) 92 else 82
+                    val maxTargetBytes = if (isHd) 6 * 1024 * 1024 else 2 * 1024 * 1024
+                    val minQuality = if (isHd) 78 else 62
                     fullBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, fullOut)
-                    while (fullOut.size() > 4 * 1024 * 1024 && jpegQuality > 64) {
+                    while (fullOut.size() > maxTargetBytes && jpegQuality > minQuality) {
                         fullOut.reset()
-                        jpegQuality -= 8
+                        jpegQuality -= 6
                         fullBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, fullOut)
                     }
                     val fullBytes = fullOut.toByteArray()
@@ -730,11 +735,13 @@ object MediaUtils {
                     }
 
                     onProgress(0.8f)
-                    val previewSource = scaleBitmapToMaxDim(fullBitmap, 720)
+                    val previewDim = if (isHd) 1080 else 640
+                    val previewBudgetChars = if (isHd) 250_000 else MAX_PREVIEW_DATA_URI_CHARS
+                    val previewSource = scaleBitmapToMaxDim(fullBitmap, previewDim)
                     val previewUri = encodeBoundedDataUri(
                         bitmap = previewSource,
-                        maxBase64DataUriChars = MAX_PREVIEW_DATA_URI_CHARS,
-                        startMaxDim = 720
+                        maxBase64DataUriChars = previewBudgetChars,
+                        startMaxDim = previewDim
                     )
 
                     onProgress(1f)
@@ -744,7 +751,8 @@ object MediaUtils {
                             previewDataUri = previewUri,
                             fullBytes = fullBytes,
                             aspectRatio = aspect,
-                            isVideo = false
+                            isVideo = false,
+                            isHd = isHd
                         )
                     )
                 }

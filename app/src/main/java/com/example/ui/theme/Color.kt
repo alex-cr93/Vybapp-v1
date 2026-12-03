@@ -3,7 +3,7 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// VYB Exact App Logo Palette (Electric Blues & Deep Violets over Matte AMOLED — ZERO NEON)
+// VYB Exact App Logo Palette (Royal Electric Blues & Deep Violets over AMOLED — ZERO NEON)
 val VybElectricBlue = Color(0xFF2563EB)
 val VybElectricBlueDeep = Color(0xFF1D4ED8)
 val VybSkyBlue = Color(0xFF3B82F6)
@@ -13,12 +13,12 @@ val VybViolet = Color(0xFF5B21B6)
 val VybDeepIndigo = Color(0xFF0A1028) // Exact launcher background core
 
 // Subtle Semantic Accents
-val VybMutedAmber = Color(0xFFC29B61)
+val VybMutedAmber = Color(0xFFC7A064)
 val VybSoftCoral = Color(0xFFE05A5A)
 val VybSageGreenDark = Color(0xFF4F7566)
-val VybSageGreen = Color(0xFF6B9080)
+val VybSageGreen = Color(0xFF5FA687)
 val VybSageTintLight = Color(0xFFEDF4F1)
-val VybSageTintDark = Color(0xFF15221D)
+val VybSageTintDark = Color(0xFF12231D)
 
 // Backwards-compatible aliases mapped strictly to Logo Electric Blue & Deep Violet
 val VybSteelBlue = VybElectricBlue
@@ -36,28 +36,30 @@ val SinpeEmeraldBright = VybSageGreen
 val SinpeEmeraldTintLight = VybSageTintLight
 val SinpeEmeraldTintDark = VybSageTintDark
 
-// Light Mode Clean Matte Surfaces & Hairlines
-val LightCanvas = Color(0xFFF3F4F6)
-val LightChatCanvas = Color(0xFFECEEF2)
+// Light Mode Clean Cool Surfaces & Hairlines
+val LightCanvas = Color(0xFFF4F6FB)
+val LightChatCanvas = Color(0xFFECEFF7)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSubtleSurface = Color(0xFFF8F9FB)
-val LightNestedSurface = Color(0xFFEDF0F5)
-val LightSurfaceVariant = Color(0xFFE6EAF0)
-val LightBorder = Color(0xFFD2D7E0)
-val LightIncomingBubbleBorder = Color(0xFFC8CFD9)
-val LightTextPrimary = Color(0xFF111318)
-val LightTextSecondary = Color(0xFF5B6270)
+val LightSubtleSurface = Color(0xFFF7F8FC)
+val LightNestedSurface = Color(0xFFEEF1F9)
+val LightSurfaceVariant = Color(0xFFE5EAF5)
+val LightBorder = Color(0xFFD2D8E8)
+val LightIncomingBubbleBorder = Color(0xFFC7CFE2)
+val LightTextPrimary = Color(0xFF0F1320)
+val LightTextSecondary = Color(0xFF586075)
 
-// True AMOLED Dark Mode Matte Charcoal Surfaces (#000000 Canvas -> #141414 Card -> #181A1F Nested -> #262930 Border)
+// True AMOLED Dark Mode with Material 3 Subtle Blue-Violet Tonal Elevation
+// #000000 Canvas -> #0B0E17 Lowest -> #111522 Surface -> #161B2C High -> #1D2338 Highest
 val AmoledCanvas = Color(0xFF000000)
 val DarkChatCanvas = Color(0xFF000000)
-val AmoledSurface = Color(0xFF141414)
-val DarkSubtleSurface = Color(0xFF0D0E11)
-val DarkNestedSurface = Color(0xFF181A1F)
-val AmoledSurfaceVariant = Color(0xFF181A1F)
-val AmoledBorder = Color(0xFF262930)
-val DarkTextPrimary = Color(0xFFFFFFFF)
-val DarkTextSecondary = Color(0xFF9CA3AF)
+val AmoledSurfaceLowest = Color(0xFF090B12)
+val DarkSubtleSurface = Color(0xFF0D101B)
+val AmoledSurface = Color(0xFF111522)
+val DarkNestedSurface = Color(0xFF161B2C)
+val AmoledSurfaceVariant = Color(0xFF1D2338)
+val AmoledBorder = Color(0xFF252D45)
+val DarkTextPrimary = Color(0xFFF8FAFF)
+val DarkTextSecondary = Color(0xFF9AA4BC)
 
 // Status & Contrast-Safe Accent Tokens
 val VybErrorLight = Color(0xFFC94A4A)

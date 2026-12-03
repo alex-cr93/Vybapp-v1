@@ -12,6 +12,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.core.AuthCredentialHelper
+import com.example.core.PasswordSaveOutcome
+import com.example.core.PreferencesStore
 import com.example.core.SavedPasswordResult
 import com.example.data.repository.UserRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -52,7 +54,8 @@ data class AuthUiState(
     val phoneDigits: String = "",
     val smsVerificationId: String? = null,
     val otpCode: String = "",
-    val resendSecondsLeft: Int = 0
+    val resendSecondsLeft: Int = 0,
+    val rememberedIdentifier: String? = null
 )
 
 class AuthViewModel(
@@ -67,6 +70,20 @@ class AuthViewModel(
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
+    }
+
+    fun loadRememberedIdentifier(context: Context) {
+        viewModelScope.launch {
+            val saved = runCatching { PreferencesStore(context.applicationContext).getLastLoginIdentifier() }.getOrNull()
+            if (!saved.isNullOrBlank()) {
+                _uiState.update { state ->
+                    state.copy(
+                        rememberedIdentifier = saved,
+                        identifierInput = state.identifierInput.ifBlank { saved }
+                    )
+                }
+            }
+        }
     }
 
     fun updateIdentifierInput(raw: String) {
@@ -114,33 +131,83 @@ class AuthViewModel(
             return
         }
 
-        performPasswordSignIn(context, identifier, password)
+        performPasswordSignIn(context, identifier, password, fromSavedCredential = false)
     }
 
     private fun performPasswordSignIn(
         context: Context,
         cleanIdentifier: String,
-        cleanPassword: String
+        cleanPassword: String,
+        fromSavedCredential: Boolean = false
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
                 val repo = UserRepository(context.applicationContext)
-                val lookupResult = repo.resolveAuthEmailForIdentifier(cleanIdentifier)
-                val resolvedEmail = lookupResult.getOrNull()
-                if (resolvedEmail.isNullOrBlank()) {
+                val lookupResult = repo.resolveCandidateAuthEmailsForIdentifier(cleanIdentifier)
+                if (lookupResult.isFailure) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "No encontramos una cuenta registrada con ese identificador y contraseña."
+                            errorMessage = "No se pudo consultar tu identificador en el servidor. Revisa tu conexión o inicia sesión con tu correo electrónico."
+                        )
+                    }
+                    return@launch
+                }
+                val candidates = lookupResult.getOrNull().orEmpty()
+                if (candidates.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "No encontramos una cuenta con contraseña para \"$cleanIdentifier\". Si creaste tu cuenta con Google, entra con Google y activa tu contraseña en Perfil > Configuración."
                         )
                     }
                     return@launch
                 }
 
-                auth.signInWithEmailAndPassword(resolvedEmail, cleanPassword).await()
-                AuthCredentialHelper.commitAutofill(context)
-                _uiState.update { it.copy(isLoading = false, passwordInput = "") }
+                var lastError: Exception? = null
+                var signedInEmail: String? = null
+                for (candidateEmail in candidates) {
+                    try {
+                        auth.signInWithEmailAndPassword(candidateEmail, cleanPassword).await()
+                        signedInEmail = candidateEmail
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
+
+                if (signedInEmail == null) {
+                    throw (lastError ?: IllegalStateException("No se pudo iniciar sesión con contraseña."))
+                }
+
+                val preferredHint = if (AuthCredentialHelper.validateEmail(cleanIdentifier) == null) {
+                    AuthCredentialHelper.sanitizeEmail(cleanIdentifier)
+                } else {
+                    cleanIdentifier
+                }
+                runCatching {
+                    PreferencesStore(context.applicationContext).setLastLoginIdentifier(preferredHint)
+                }
+                if (fromSavedCredential) {
+                    AuthCredentialHelper.commitAutofill(context)
+                } else {
+                    // Prompt Android Credential Manager / Google Password Manager to save credentials
+                    AuthCredentialHelper.savePasswordCredentialDetailed(
+                        context = context,
+                        id = preferredHint,
+                        password = cleanPassword
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        passwordInput = "",
+                        rememberedIdentifier = preferredHint
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -183,8 +250,11 @@ class AuthViewModel(
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
                 auth.createUserWithEmailAndPassword(cleanEmail, cleanPassword).await()
-                // Trigger OS Password Manager / Google Password Manager / Samsung Pass save prompt
-                AuthCredentialHelper.savePasswordCredential(
+                runCatching {
+                    PreferencesStore(context.applicationContext).setLastLoginIdentifier(cleanEmail)
+                }
+                // Trigger OS Password Manager / Google Password Manager save prompt (NonCancellable)
+                AuthCredentialHelper.savePasswordCredentialDetailed(
                     context = context,
                     id = cleanEmail,
                     password = cleanPassword
@@ -193,7 +263,8 @@ class AuthViewModel(
                     it.copy(
                         isLoading = false,
                         registerPasswordInput = "",
-                        registerConfirmPasswordInput = ""
+                        registerConfirmPasswordInput = "",
+                        rememberedIdentifier = cleanEmail
                     )
                 }
             } catch (e: CancellationException) {
@@ -238,7 +309,7 @@ class AuthViewModel(
                             errorMessage = null
                         )
                     }
-                    performPasswordSignIn(activity, result.id, result.password)
+                    performPasswordSignIn(activity, result.id, result.password, fromSavedCredential = true)
                 }
                 SavedPasswordResult.Cancelled -> {
                     if (!silentAutoAttempt) {
@@ -390,7 +461,11 @@ class AuthViewModel(
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    _uiState.update { it.copy(isLoading = false) }
+                    val googleEmail = auth.currentUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    if (googleEmail != null) {
+                        runCatching { PreferencesStore(activity.applicationContext).setLastLoginIdentifier(googleEmail) }
+                    }
+                    _uiState.update { it.copy(isLoading = false, rememberedIdentifier = googleEmail ?: it.rememberedIdentifier) }
                 } else {
                     _uiState.update {
                         it.copy(isLoading = false, errorMessage = "Tipo de credencial inesperado.")
@@ -531,8 +606,17 @@ class AuthViewModel(
 
     fun signOut(context: Context, onComplete: () -> Unit = {}) {
         autoCredentialCheckDone = false
+        val currentHint = auth.currentUser?.email
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
         viewModelScope.launch {
             withContext(NonCancellable) {
+                val prefs = PreferencesStore(context.applicationContext)
+                val remembered = currentHint ?: runCatching { prefs.getLastLoginIdentifier() }.getOrNull()
+                if (!remembered.isNullOrBlank()) {
+                    runCatching { prefs.setLastLoginIdentifier(remembered) }
+                }
                 try {
                     val credentialManager = CredentialManager.create(context)
                     credentialManager.clearCredentialState(ClearCredentialStateRequest())
@@ -541,6 +625,16 @@ class AuthViewModel(
                     Log.w(TAG, "Failed to clear credential state: ${t.javaClass.simpleName}")
                 } finally {
                     runCatching { auth.signOut() }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            passwordInput = "",
+                            identifierInput = remembered.orEmpty(),
+                            rememberedIdentifier = remembered,
+                            errorMessage = null,
+                            infoMessage = null
+                        )
+                    }
                     onComplete()
                 }
             }

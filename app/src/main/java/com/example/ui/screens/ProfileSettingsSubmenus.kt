@@ -1070,14 +1070,19 @@ private fun AccountAndSessionSubmenuContent(
     var showLinkEmailDialog by remember { mutableStateOf(false) }
     var showLinkPhoneDialog by remember { mutableStateOf(false) }
 
-    val hasPasswordAuth = remember(privateUser?.hasPasswordAuth, accountLinkingState.hasEmailPassword) {
+    val hasPasswordAuth = remember(accountLinkingState.linkedProviders, accountLinkingState.hasEmailPassword) {
         accountLinkingState.hasEmailPassword ||
-            privateUser?.hasPasswordAuth == true ||
             runCatching {
                 Firebase.auth.currentUser?.providerData?.any {
                     it.providerId == EmailAuthProvider.PROVIDER_ID
                 } == true
             }.getOrDefault(false)
+    }
+
+    val passwordLoginEmail = remember(accountLinkingState.linkedEmail, privateUser?.authEmail, privateUser?.email) {
+        accountLinkingState.linkedEmail
+            ?: privateUser?.authEmail?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
+            ?: privateUser?.email?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1112,10 +1117,12 @@ private fun AccountAndSessionSubmenuContent(
             LoginMethodRow(
                 icon = Icons.Filled.Email,
                 title = "Correo y contraseña",
-                detail = accountLinkingState.linkedEmail
-                    ?: privateUser?.email?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
-                    ?: "Sin vincular",
-                isLinked = accountLinkingState.hasEmailPassword,
+                detail = if (hasPasswordAuth) {
+                    passwordLoginEmail ?: "@${publicUser.username}"
+                } else {
+                    "Sin contraseña vinculada (solo Google/SMS)"
+                },
+                isLinked = hasPasswordAuth,
                 canUnlink = accountLinkingState.canUnlinkAny,
                 isBusy = accountLinkingState.isBusy,
                 testTagPrefix = "provider_email",
@@ -1191,10 +1198,10 @@ private fun AccountAndSessionSubmenuContent(
                     }
                     Text(
                         text = if (hasPasswordAuth) {
-                            val phoneLabel = formattedPhone ?: "teléfono +506"
-                            "Puedes iniciar sesión con tu @${publicUser.username}, $phoneLabel o correo usando tu contraseña."
+                            val emailSummary = passwordLoginEmail ?: "tu correo"
+                            "Acceso activo con $emailSummary, @${publicUser.username}${formattedPhone?.let { " o $it" } ?: ""}."
                         } else {
-                            "Define una contraseña para entrar en otro teléfono sin depender de códigos SMS."
+                            "Tu cuenta entra actualmente con Google o SMS. Define una contraseña aquí para entrar también con tu correo, @${publicUser.username} o teléfono."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = vybColors.secondaryText

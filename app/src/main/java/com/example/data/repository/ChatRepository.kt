@@ -1129,7 +1129,11 @@ class ChatRepository(
                 allowedUids = chat.participantUids
             ).getOrThrow()
             val label = caption?.trim()?.takeIf { it.isNotBlank() }
-                ?: if (payload.isVideo) "Video adjunto" else "Foto adjunta"
+                ?: when {
+                    payload.isVideo -> "Video adjunto"
+                    payload.isHd -> "Foto HD"
+                    else -> "Foto adjunta"
+                }
             val safeBomb = bombDurationSec?.takeIf { it > 0 }?.coerceIn(1, 3600)
             val msgData = mapOf<String, Any?>(
                 "chatId" to chat.id,

@@ -9,8 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,18 +39,24 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -186,7 +190,7 @@ fun LiveLocationActiveBanner(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LiveLocationChatMapSheet(
     chat: Chat,
@@ -419,501 +423,589 @@ fun LiveLocationChatMapSheet(
         }
     }
 
-    // In-window full-screen overlay instead of Dialog so GoogleMap SurfaceView renders reliably
-    Box(
+    val scaffoldState = rememberBottomSheetScaffoldState(
+        bottomSheetState = rememberStandardBottomSheetState(
+            initialValue = SheetValue.Expanded,
+            skipHiddenState = true
+        )
+    )
+
+    // Material 3 BottomSheetScaffold keeps GoogleMap gestures 100% unobstructed while letting users slide controls smoothly
+    BottomSheetScaffold(
+        scaffoldState = scaffoldState,
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.94f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {}
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 10.dp)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("live_location_map_sheet"),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = vybColors.cardElevationDp,
-            border = BorderStroke(0.75.dp, vybColors.hairlineBorder)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header
+            .testTag("live_location_map_sheet"),
+        containerColor = MaterialTheme.colorScheme.background,
+        sheetPeekHeight = 104.dp,
+        sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        sheetContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        sheetContentColor = MaterialTheme.colorScheme.onSurface,
+        sheetShadowElevation = 10.dp,
+        sheetDragHandle = {
+            BottomSheetDefaults.DragHandle(
+                color = vybColors.hairlineBorder
+            )
+        },
+        sheetContent = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Always-visible summary header (remains accessible even in collapsed peek state)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(VybGradientBrush),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.GpsFixed,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Ubicación en tiempo real",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = if (amISharing) {
+                                "Compartiendo ubicación en vivo"
+                            } else {
+                                "Compartir ubicación en tiempo real"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (chat.chatType == "group") {
-                                "$chatTitle · ${activeShares.size}/${VybConstants.MAX_GROUP_LIVE_LOCATION_SHARERS} activos"
+                            text = if (activeShares.isNotEmpty()) {
+                                "${activeShares.size} ${if (activeShares.size == 1) "persona activa" else "personas activas"} en este chat"
                             } else {
-                                "$chatTitle · ${privacyScope.shortBadge}"
+                                "Elige la duración para compartir tu GPS en directo"
                             },
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = vybColors.secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("live_location_close_button")
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cerrar mapa")
-                    }
-                }
-                HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-
-                // Map or Graceful Fallback Viewport
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .background(vybColors.subtleSurface)
-                ) {
-                    if (hasValidMapsKey) {
-                        GoogleMap(
-                            modifier = Modifier.fillMaxSize(),
-                            cameraPositionState = cameraPositionState,
-                            properties = MapProperties(
-                                isMyLocationEnabled = hasLocationPermission,
-                                mapStyleOptions = darkMapStyle
-                            ),
-                            uiSettings = MapUiSettings(
-                                zoomControlsEnabled = true,
-                                myLocationButtonEnabled = hasLocationPermission,
-                                compassEnabled = true
-                            ),
-                            onMapLoaded = { isMapLoaded = true }
-                        ) {
-                            clusters.forEach { cluster ->
-                                val pos = LatLng(cluster.latitude, cluster.longitude)
-                                if (cluster.isCluster) {
-                                    val clusterMarkerState = remember(cluster.id) { MarkerState(position = pos) }
-                                    LaunchedEffect(pos) { clusterMarkerState.position = pos }
-                                    MarkerComposable(
-                                        keys = arrayOf<Any>(cluster.id, cluster.members.size, cluster.latitude, cluster.longitude),
-                                        state = clusterMarkerState,
-                                        onClick = {
-                                            val nextZoom = (cameraPositionState.position.zoom + 2.2f).coerceAtMost(19f)
-                                            scope.launch {
-                                                runCatching {
-                                                    cameraPositionState.animate(
-                                                        CameraUpdateFactory.newLatLngZoom(pos, nextZoom)
-                                                    )
-                                                }
-                                            }
-                                            true
-                                        }
-                                    ) {
-                                        ClusterAvatarMarkerBadge(cluster = cluster)
-                                    }
-                                } else {
-                                    val member = cluster.primaryMember
-                                    val memberMarkerState = remember(member.userId) { MarkerState(position = pos) }
-                                    LaunchedEffect(pos) { memberMarkerState.position = pos }
-                                    MarkerComposable(
-                                        keys = arrayOf<Any>(member.userId, member.latitude, member.longitude, member.avatarUrl ?: ""),
-                                        state = memberMarkerState,
-                                        onClick = {
-                                            focusedShareUid = member.userId
-                                            scope.launch {
-                                                runCatching {
-                                                    cameraPositionState.animate(
-                                                        CameraUpdateFactory.newLatLngZoom(pos, 16f)
-                                                    )
-                                                }
-                                            }
-                                            true
-                                        }
-                                    ) {
-                                        UserAvatarMapMarker(
-                                            share = member,
-                                            isSelf = member.userId == currentUid
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Floating recenter pill
+                    if (amISharing) {
                         Surface(
-                            onClick = {
-                                focusedShareUid = null
-                                if (activeShares.isEmpty() && !hasLocationPermission) {
-                                    runWithLocationPermission {
-                                        scope.launch {
-                                            val info = runCatching { LocationHelper(context).fetchPrivateLocation().getOrNull() }.getOrNull()
-                                            if (info != null) {
-                                                localUserLatLng = LatLng(info.latitude, info.longitude)
-                                                centerCameraOnActiveTarget()
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    scope.launch { centerCameraOnActiveTarget() }
-                                }
-                            },
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                            shadowElevation = 3.dp,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp)
-                                .heightIn(min = 40.dp)
-                                .testTag("live_location_recenter_button")
+                            color = vybColors.sageGreen.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, vybColors.sageGreen.copy(alpha = 0.4f))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.GpsFixed,
-                                    contentDescription = "Centrar mapa",
-                                    tint = vybColors.sageGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (activeShares.isNotEmpty()) "Centrar en vivo" else "Mi ubicación",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    } else {
-                        // Graceful interactive fallback when MAPS_API_KEY is not configured yet
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocationOn,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Configura MAPS_API_KEY en el panel Secrets (y en GitHub Secrets si compilas el APK vía CI) para renderizar el mapa interactivo de Google Maps.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = vybColors.secondaryText
-                                    )
-                                }
-                            }
-                            if (clusters.isNotEmpty()) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Agrupación y proximidad en tiempo real (${clusters.size})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    clusters.forEach { cluster ->
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                if (cluster.isCluster) {
-                                                    ClusterAvatarMarkerBadge(cluster = cluster)
-                                                } else {
-                                                    UserAvatarMapMarker(
-                                                        share = cluster.primaryMember,
-                                                        isSelf = cluster.primaryMember.userId == currentUid
-                                                    )
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = if (cluster.isCluster) {
-                                                            "${cluster.members.size} usuarios cercanos: ${cluster.members.joinToString { it.displayName.substringBefore(' ') }}"
-                                                        } else {
-                                                            cluster.primaryMember.displayName
-                                                        },
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = String.format(
-                                                            Locale.US,
-                                                            "%.4f, %.4f",
-                                                            cluster.latitude,
-                                                            cluster.longitude
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                                        color = vybColors.secondaryText
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Active participants horizontal pill strip over bottom of map
-                    if (activeShares.isNotEmpty()) {
-                        LazyRow(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(activeShares, key = { it.userId }) { share ->
-                                val distLabel = if (showDistance && myShare != null && share.userId != currentUid) {
-                                    LocationHelper.formatDistanceLabel(
-                                        LocationHelper.distanceMetersBetween(
-                                            myShare.latitude,
-                                            myShare.longitude,
-                                            share.latitude,
-                                            share.longitude
-                                        )
-                                    )
-                                } else null
-                                val isFocused = focusedShareUid == share.userId
-                                Surface(
-                                    onClick = {
-                                        focusedShareUid = share.userId
-                                        scope.launch {
-                                            runCatching {
-                                                cameraPositionState.animate(
-                                                    CameraUpdateFactory.newLatLngZoom(
-                                                        LatLng(share.latitude, share.longitude),
-                                                        16f
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isFocused) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (share.userId == currentUid) vybColors.sageGreen else vybColors.hairlineBorder
-                                    ),
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        VybAvatar(
-                                            avatarUrl = share.avatarUrl,
-                                            displayName = share.displayName,
-                                            size = 24.dp
-                                        )
-                                        Column {
-                                            Text(
-                                                text = if (share.userId == currentUid) "Tú" else share.displayName.substringBefore(" "),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                            if (distLabel != null) {
-                                                Text(
-                                                    text = distLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = vybColors.sageGreen,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            Text(
+                                text = "EN VIVO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = vybColors.sageGreen,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
 
-                HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-
-                // Footer Controls
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (privacyScope == LiveLocationScope.NOBODY && !amISharing) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Tu privacidad de ubicación está en 'Desactivado (Nadie)'. Cámbiala en Perfil ⋮ > Configuración > Privacidad y Alertas.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        }
-                    } else if (groupAtCapacity) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Filled.Group, contentDescription = null)
-                                Text(
-                                    text = "Este grupo alcanzó el máximo de ${VybConstants.MAX_GROUP_LIVE_LOCATION_SHARERS} participantes compartiendo en vivo.",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    } else if (!amISharing) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(15 to "15 min", 60 to "1 hora", 480 to "8 horas").forEach { (mins, label) ->
-                                FilterChip(
-                                    selected = selectedDurationMin == mins,
-                                    onClick = { selectedDurationMin = mins },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
+                // Active participants horizontal chip strip inside the M3 bottom sheet
+                if (activeShares.isNotEmpty()) {
+                    LazyRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (amISharing) {
-                            Button(
-                                onClick = onStopSharing,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("live_location_stop_button")
-                            ) {
-                                Icon(Icons.Filled.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Dejar de compartir", color = Color.White)
-                            }
-                        } else {
-                            Button(
-                                enabled = !isStarting && privacyScope != LiveLocationScope.NOBODY && !groupAtCapacity,
+                        items(activeShares, key = { it.userId }) { share ->
+                            val distLabel = if (showDistance && myShare != null && share.userId != currentUid) {
+                                LocationHelper.formatDistanceLabel(
+                                    LocationHelper.distanceMetersBetween(
+                                        myShare.latitude,
+                                        myShare.longitude,
+                                        share.latitude,
+                                        share.longitude
+                                    )
+                                )
+                            } else null
+                            val isFocused = focusedShareUid == share.userId
+                            Surface(
                                 onClick = {
-                                    runWithLocationPermission {
-                                        tryStartWithPrivacyRules()
+                                    focusedShareUid = share.userId
+                                    scope.launch {
+                                        runCatching {
+                                            cameraPositionState.animate(
+                                                CameraUpdateFactory.newLatLngZoom(
+                                                    LatLng(share.latitude, share.longitude),
+                                                    16f
+                                                )
+                                            )
+                                        }
                                     }
                                 },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("live_location_start_button")
-                            ) {
-                                if (isStarting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isFocused) {
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (share.userId == currentUid) vybColors.sageGreen else vybColors.hairlineBorder
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VybAvatar(
+                                        avatarUrl = share.avatarUrl,
+                                        displayName = share.displayName,
+                                        size = 24.dp
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (share.userId == currentUid) "Tú" else share.displayName.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        if (distLabel != null) {
+                                            Text(
+                                                text = distLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = vybColors.sageGreen,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(Modifier.width(6.dp))
-                                Text("Compartir en vivo")
                             }
                         }
-                        OutlinedButton(
+                    }
+                }
+
+                if (privacyScope == LiveLocationScope.NOBODY && !amISharing) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Tu privacidad de ubicación está en 'Desactivado (Nadie)'. Cámbiala en Perfil > Configuración > Privacidad y Alertas.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                } else if (groupAtCapacity) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Group, contentDescription = null)
+                            Text(
+                                text = "Este grupo alcanzó el máximo de ${VybConstants.MAX_GROUP_LIVE_LOCATION_SHARERS} participantes compartiendo en vivo.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                } else if (!amISharing) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(15 to "15 min", 60 to "1 hora", 480 to "8 horas").forEach { (mins, label) ->
+                            FilterChip(
+                                selected = selectedDurationMin == mins,
+                                onClick = { selectedDurationMin = mins },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (selectedDurationMin == mins) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedDurationMin == mins,
+                                    borderColor = vybColors.hairlineBorder,
+                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier.testTag("live_location_duration_$mins")
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (amISharing) {
+                        Button(
+                            onClick = onStopSharing,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .heightIn(min = 48.dp)
+                                .testTag("live_location_stop_button")
+                        ) {
+                            Icon(Icons.Filled.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Dejar de compartir", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        Button(
+                            enabled = !isStarting && privacyScope != LiveLocationScope.NOBODY && !groupAtCapacity,
                             onClick = {
                                 runWithLocationPermission {
-                                    onSendStaticLocation()
-                                    onDismiss()
+                                    tryStartWithPrivacyRules()
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.3f)
                                 .heightIn(min = 48.dp)
-                                .testTag("live_location_send_point_button")
+                                .testTag("live_location_start_button")
                         ) {
-                            Text("Enviar punto actual", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (isStarting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Compartir en vivo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runWithLocationPermission {
+                                onSendStaticLocation()
+                                onDismiss()
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("live_location_send_point_button")
+                    ) {
+                        Text("Punto actual", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+        ) {
+            if (hasValidMapsKey) {
+                GoogleMap(
+                    modifier = Modifier.fillMaxSize(),
+                    cameraPositionState = cameraPositionState,
+                    contentPadding = PaddingValues(
+                        top = 92.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 12.dp
+                    ),
+                    properties = MapProperties(
+                        isMyLocationEnabled = hasLocationPermission,
+                        mapStyleOptions = darkMapStyle
+                    ),
+                    uiSettings = MapUiSettings(
+                        zoomControlsEnabled = true,
+                        zoomGesturesEnabled = true,
+                        scrollGesturesEnabled = true,
+                        scrollGesturesEnabledDuringRotateOrZoom = true,
+                        rotationGesturesEnabled = true,
+                        tiltGesturesEnabled = true,
+                        myLocationButtonEnabled = hasLocationPermission,
+                        compassEnabled = true
+                    ),
+                    onMapLoaded = { isMapLoaded = true }
+                ) {
+                    clusters.forEach { cluster ->
+                        val pos = LatLng(cluster.latitude, cluster.longitude)
+                        if (cluster.isCluster) {
+                            val clusterMarkerState = remember(cluster.id) { MarkerState(position = pos) }
+                            LaunchedEffect(pos) { clusterMarkerState.position = pos }
+                            MarkerComposable(
+                                keys = arrayOf<Any>(cluster.id, cluster.members.size, cluster.latitude, cluster.longitude),
+                                state = clusterMarkerState,
+                                onClick = {
+                                    val nextZoom = (cameraPositionState.position.zoom + 2.2f).coerceAtMost(19f)
+                                    scope.launch {
+                                        runCatching {
+                                            cameraPositionState.animate(
+                                                CameraUpdateFactory.newLatLngZoom(pos, nextZoom)
+                                            )
+                                        }
+                                    }
+                                    true
+                                }
+                            ) {
+                                ClusterAvatarMarkerBadge(cluster = cluster)
+                            }
+                        } else {
+                            val member = cluster.primaryMember
+                            val memberMarkerState = remember(member.userId) { MarkerState(position = pos) }
+                            LaunchedEffect(pos) { memberMarkerState.position = pos }
+                            MarkerComposable(
+                                keys = arrayOf<Any>(member.userId, member.latitude, member.longitude, member.avatarUrl ?: ""),
+                                state = memberMarkerState,
+                                onClick = {
+                                    focusedShareUid = member.userId
+                                    scope.launch {
+                                        runCatching {
+                                            cameraPositionState.animate(
+                                                CameraUpdateFactory.newLatLngZoom(pos, 16f)
+                                            )
+                                        }
+                                    }
+                                    true
+                                }
+                            ) {
+                                UserAvatarMapMarker(
+                                    share = member,
+                                    isSelf = member.userId == currentUid
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Graceful interactive fallback when MAPS_API_KEY is not configured yet
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 92.dp,
+                            bottom = innerPadding.calculateBottomPadding() + 16.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Configura MAPS_API_KEY en el panel Secrets (y en GitHub Secrets si compilas el APK vía CI) para renderizar el mapa interactivo de Google Maps.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = vybColors.secondaryText
+                            )
+                        }
+                    }
+                    if (clusters.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Agrupación y proximidad en tiempo real (${clusters.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            clusters.forEach { cluster ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (cluster.isCluster) {
+                                            ClusterAvatarMarkerBadge(cluster = cluster)
+                                        } else {
+                                            UserAvatarMapMarker(
+                                                share = cluster.primaryMember,
+                                                isSelf = cluster.primaryMember.userId == currentUid
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (cluster.isCluster) {
+                                                    "${cluster.members.size} usuarios cercanos: ${cluster.members.joinToString { it.displayName.substringBefore(' ') }}"
+                                                } else {
+                                                    cluster.primaryMember.displayName
+                                                },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = String.format(
+                                                    Locale.US,
+                                                    "%.4f, %.4f",
+                                                    cluster.latitude,
+                                                    cluster.longitude
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                                color = vybColors.secondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating M3 Top Bar & Recenter Pill (never blocks gestures outside their own compact bounds)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(VybGradientBrush),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GpsFixed,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ubicación en tiempo real",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (chat.chatType == "group") {
+                                    "$chatTitle · ${activeShares.size}/${VybConstants.MAX_GROUP_LIVE_LOCATION_SHARERS} activos"
+                                } else {
+                                    "$chatTitle · ${privacyScope.shortBadge}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("live_location_close_button")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cerrar mapa")
+                        }
+                    }
+                }
+
+                if (hasValidMapsKey) {
+                    Surface(
+                        onClick = {
+                            focusedShareUid = null
+                            if (activeShares.isEmpty() && !hasLocationPermission) {
+                                runWithLocationPermission {
+                                    scope.launch {
+                                        val info = runCatching { LocationHelper(context).fetchPrivateLocation().getOrNull() }.getOrNull()
+                                        if (info != null) {
+                                            localUserLatLng = LatLng(info.latitude, info.longitude)
+                                            centerCameraOnActiveTarget()
+                                        }
+                                    }
+                                }
+                            } else {
+                                scope.launch { centerCameraOnActiveTarget() }
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("live_location_recenter_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GpsFixed,
+                                contentDescription = "Centrar mapa",
+                                tint = vybColors.sageGreen,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (activeShares.isNotEmpty()) "Centrar en vivo" else "Mi ubicación",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }

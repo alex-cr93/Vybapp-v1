@@ -35,6 +35,9 @@ class PreferencesStore(private val context: Context) {
         val HAS_PROMPTED_NOTIFICATIONS_ONCE = booleanPreferencesKey("has_prompted_notifications_once")
         val LAST_UPDATE_CHECK_EPOCH_MS = longPreferencesKey("last_update_check_epoch_ms")
         val PERMISSION_DENIAL_COUNTS = stringPreferencesKey("permission_denial_counts")
+        val PINNED_CHAT_IDS = stringSetPreferencesKey("pinned_chat_ids")
+        val MUTED_CHAT_IDS = stringSetPreferencesKey("muted_chat_ids")
+        val LAST_LOGIN_IDENTIFIER = stringPreferencesKey("last_login_identifier")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -69,6 +72,18 @@ class PreferencesStore(private val context: Context) {
 
     val requestedPermissions: Flow<Set<String>> = safeData.map { prefs ->
         prefs[Keys.REQUESTED_PERMISSIONS] ?: emptySet()
+    }
+
+    val pinnedChatIds: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[Keys.PINNED_CHAT_IDS] ?: emptySet()
+    }
+
+    val mutedChatIds: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[Keys.MUTED_CHAT_IDS] ?: emptySet()
+    }
+
+    val lastLoginIdentifier: Flow<String?> = safeData.map { prefs ->
+        prefs[Keys.LAST_LOGIN_IDENTIFIER]?.trim()?.takeIf { it.isNotBlank() }
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -213,6 +228,53 @@ class PreferencesStore(private val context: Context) {
         context.vybDataStore.edit { prefs ->
             val current = prefs[Keys.REQUESTED_PERMISSIONS] ?: emptySet()
             prefs[Keys.REQUESTED_PERMISSIONS] = current + permissions
+        }
+    }
+
+    suspend fun togglePinnedChat(chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        var nowPinned = false
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.PINNED_CHAT_IDS] ?: emptySet()
+            if (chatId in current) {
+                prefs[Keys.PINNED_CHAT_IDS] = current - chatId
+                nowPinned = false
+            } else {
+                prefs[Keys.PINNED_CHAT_IDS] = current + chatId
+                nowPinned = true
+            }
+        }
+        return nowPinned
+    }
+
+    suspend fun toggleMutedChat(chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        var nowMuted = false
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.MUTED_CHAT_IDS] ?: emptySet()
+            if (chatId in current) {
+                prefs[Keys.MUTED_CHAT_IDS] = current - chatId
+                nowMuted = false
+            } else {
+                prefs[Keys.MUTED_CHAT_IDS] = current + chatId
+                nowMuted = true
+            }
+        }
+        return nowMuted
+    }
+
+    suspend fun getLastLoginIdentifier(): String? {
+        return safeData.first()[Keys.LAST_LOGIN_IDENTIFIER]?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun setLastLoginIdentifier(identifier: String?) {
+        val clean = identifier?.trim()?.take(120)
+        context.vybDataStore.edit { prefs ->
+            if (clean.isNullOrBlank()) {
+                prefs.remove(Keys.LAST_LOGIN_IDENTIFIER)
+            } else {
+                prefs[Keys.LAST_LOGIN_IDENTIFIER] = clean
+            }
         }
     }
 }

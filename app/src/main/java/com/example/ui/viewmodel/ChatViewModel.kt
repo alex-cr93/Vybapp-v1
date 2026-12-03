@@ -843,10 +843,11 @@ class ChatViewModel(
         uri: Uri,
         caption: String? = null,
         bombDurationSec: Int? = null,
+        isHd: Boolean = false,
         onResult: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val prep = MediaUtils.prepareMediaPayload(context, uri)
+            val prep = MediaUtils.prepareMediaPayload(context, uri, isHd = isHd)
             if (prep.isFailure) {
                 _errorMessage.value = prep.exceptionOrNull()?.localizedMessage ?: "No se pudo adjuntar."
                 onResult(false)

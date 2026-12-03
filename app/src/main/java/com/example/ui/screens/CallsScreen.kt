@@ -408,8 +408,8 @@ private fun CallHistoryCard(
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
         border = BorderStroke(1.dp, vybColors.hairlineBorder),
         modifier = modifier
@@ -432,14 +432,14 @@ private fun CallHistoryCard(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainer),
                         modifier = Modifier.size(20.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.Group,
                                 contentDescription = "Llamada grupal",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(12.dp)
                             )
                         }
@@ -448,14 +448,29 @@ private fun CallHistoryCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = peerName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formatRelativeTime(call.createdAt),
+                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                        color = vybColors.secondaryText,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("call_timestamp_${call.id}")
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -473,7 +488,9 @@ private fun CallHistoryCard(
                     Text(
                         text = prefixText,
                         style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                        color = vybColors.secondaryText
+                        color = vybColors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (isMissed) {
                         Surface(
@@ -485,6 +502,8 @@ private fun CallHistoryCard(
                                 style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
                                 color = vybColors.missedAccent,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                                     .testTag("call_missed_label_${call.id}")
@@ -494,18 +513,14 @@ private fun CallHistoryCard(
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                            color = if (call.status == "rejected") vybColors.missedAccent else vybColors.secondaryText
+                            color = if (call.status == "rejected") vybColors.missedAccent else vybColors.secondaryText,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    Text(
-                        text = " · ${formatRelativeTime(call.createdAt)}",
-                        style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                        color = vybColors.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
+            Spacer(Modifier.width(4.dp))
             if (isJoinableGroup) {
                 Button(
                     onClick = onJoinGroupCall,
@@ -521,19 +536,21 @@ private fun CallHistoryCard(
             } else {
                 IconButton(
                     onClick = { onCallAudio(peerUid, peerName, peerAvatar) },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("call_audio_button_${call.id}")
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        modifier = Modifier.size(36.dp)
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Filled.Call,
                                 contentDescription = "Llamar por voz",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -541,19 +558,21 @@ private fun CallHistoryCard(
                 }
                 IconButton(
                     onClick = { onCallVideo(peerUid, peerName, peerAvatar) },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("call_video_button_${call.id}")
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        modifier = Modifier.size(36.dp)
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Filled.Videocam,
                                 contentDescription = "Llamar por video",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
                         }

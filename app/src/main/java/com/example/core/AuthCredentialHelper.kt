@@ -37,6 +37,8 @@ import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AuthCredentialHelper"
 
@@ -45,6 +47,12 @@ sealed interface SavedPasswordResult {
     data object Cancelled : SavedPasswordResult
     data object NoCredentials : SavedPasswordResult
     data class Error(val message: String) : SavedPasswordResult
+}
+
+sealed interface PasswordSaveOutcome {
+    data object Saved : PasswordSaveOutcome
+    data object Cancelled : PasswordSaveOutcome
+    data class Unavailable(val reason: String) : PasswordSaveOutcome
 }
 
 object AuthCredentialHelper {
@@ -123,7 +131,7 @@ object AuthCredentialHelper {
             code == "ERROR_WRONG_PASSWORD" ||
                 code == "ERROR_INVALID_CREDENTIAL" ||
                 error is FirebaseAuthInvalidCredentialsException ->
-                "Correo, usuario o contraseña incorrectos. Verifica que no haya espacios adicionales e intenta de nuevo."
+                "Correo, usuario o contraseña incorrectos. Si creaste tu cuenta con Google, entra con Google y define tu contraseña en Perfil > Configuración, o usa \"¿Olvidaste tu contraseña?\"."
 
             code == "ERROR_USER_NOT_FOUND" ||
                 error is FirebaseAuthInvalidUserException ->
@@ -156,47 +164,55 @@ object AuthCredentialHelper {
         }
     }
 
-    suspend fun savePasswordCredential(
+    suspend fun savePasswordCredentialDetailed(
         context: Context,
         id: String,
         password: String
-    ): Boolean {
+    ): PasswordSaveOutcome {
         val cleanId = sanitizeEmailOrIdentifier(id)
         val cleanPassword = sanitizePassword(password)
         if (cleanId.isBlank() || cleanPassword.length < MIN_PASSWORD_LENGTH) {
-            return false
+            return PasswordSaveOutcome.Unavailable("Identificador o contraseña incompletos.")
         }
         val activityContext = context.findActivityOrNull()
         commitAutofill(activityContext ?: context)
         if (activityContext == null || activityContext.isFinishing || activityContext.isDestroyed) {
-            return false
+            return PasswordSaveOutcome.Unavailable("No había una pantalla activa para mostrar el gestor de contraseñas.")
         }
-        return try {
-            val credentialManager = CredentialManager.create(activityContext)
-            val request = CreatePasswordRequest(
-                id = cleanId,
-                password = cleanPassword
-            )
-            credentialManager.createCredential(
-                context = activityContext,
-                request = request
-            )
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: VirtualMachineError) {
-            throw e
-        } catch (_: CreateCredentialCancellationException) {
-            // User declined the OS "Save password" prompt; auth still succeeded.
-            false
-        } catch (e: CreateCredentialException) {
-            Log.w(TAG, "Credential Manager save skipped (${e.javaClass.simpleName})")
-            false
-        } catch (t: Throwable) {
-            Log.w(TAG, "Unexpected Credential Manager save error (${t.javaClass.simpleName})")
-            false
+        // Run in NonCancellable so navigating out of AuthScreen / RegistrationScreen never aborts the OS save dialog
+        return withContext(NonCancellable) {
+            try {
+                val credentialManager = CredentialManager.create(activityContext)
+                val request = CreatePasswordRequest(
+                    id = cleanId,
+                    password = cleanPassword
+                )
+                credentialManager.createCredential(
+                    context = activityContext,
+                    request = request
+                )
+                PasswordSaveOutcome.Saved
+            } catch (e: VirtualMachineError) {
+                throw e
+            } catch (_: CreateCredentialCancellationException) {
+                PasswordSaveOutcome.Cancelled
+            } catch (e: CreateCredentialException) {
+                Log.w(TAG, "Credential Manager save skipped (${e.javaClass.simpleName}: ${e.type})")
+                PasswordSaveOutcome.Unavailable(
+                    "Activa Google Password Manager en los ajustes de Autocompletar de Android para guardar claves automáticamente."
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Unexpected Credential Manager save error (${t.javaClass.simpleName})")
+                PasswordSaveOutcome.Unavailable("No se pudo abrir el gestor de contraseñas de Android.")
+            }
         }
     }
+
+    suspend fun savePasswordCredential(
+        context: Context,
+        id: String,
+        password: String
+    ): Boolean = savePasswordCredentialDetailed(context, id, password) is PasswordSaveOutcome.Saved
 
     suspend fun requestSavedPasswordCredential(activity: Activity): SavedPasswordResult {
         if (activity.isFinishing || activity.isDestroyed) {

@@ -252,8 +252,10 @@ class UserRepository(
             val oldUsername = existingPublic.getString("username")
             val oldPhone = existingPrivate.getString("phone")?.let { normalizeCrPhone(it) }
             val oldEmail = existingPrivate.getString("email")?.trim()?.lowercase()
-            val effectiveAuthEmail = (authEmail ?: existingPrivate.getString("authEmail"))
+            val providerPasswordEmail = getEmailPasswordProviderEmail()
+            val effectiveAuthEmail = (authEmail ?: providerPasswordEmail ?: existingPrivate.getString("authEmail"))
                 ?.trim()?.lowercase()?.take(160)?.takeIf { it.isNotBlank() }
+            val effectiveHasPasswordAuth = hasPasswordAuth ?: if (hasEmailPasswordProvider()) true else null
 
             val usernameDoc = db.collection("directory_lookup").document("user_$cleanUser").get().await()
             if (usernameDoc.exists() && usernameDoc.getString("uid") != uid) {
@@ -315,7 +317,7 @@ class UserRepository(
                 } else if (trimmedPhoneInput.isEmpty() && oldPhone != null) {
                     privUpdates["phone"] = FieldValue.delete()
                 }
-                if (hasPasswordAuth != null) privUpdates["hasPasswordAuth"] = hasPasswordAuth
+                if (effectiveHasPasswordAuth != null) privUpdates["hasPasswordAuth"] = effectiveHasPasswordAuth
                 if (effectiveAuthEmail != null) privUpdates["authEmail"] = effectiveAuthEmail
                 db.collection("users_private").document(uid).update(privUpdates).await()
             } else {
@@ -330,7 +332,7 @@ class UserRepository(
                     "liveLocationScope" to LiveLocationScope.CONTACTS_ONLY.key,
                     "liveLocationDurationMin" to 60L,
                     "liveLocationShowDistance" to true,
-                    "hasPasswordAuth" to hasPasswordAuth,
+                    "hasPasswordAuth" to effectiveHasPasswordAuth,
                     "authEmail" to effectiveAuthEmail,
                     "readReceipts" to true,
                     "showOnlineStatus" to true,
@@ -646,6 +648,16 @@ class UserRepository(
         return user.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
     }
 
+    fun getEmailPasswordProviderEmail(): String? {
+        val user = auth.currentUser ?: return null
+        return user.providerData
+            .firstOrNull { it.providerId == EmailAuthProvider.PROVIDER_ID }
+            ?.email
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun linkPasswordCredential(
         password: String,
         contactEmail: String? = null,
@@ -655,14 +667,17 @@ class UserRepository(
         return try {
             val user = auth.currentUser
                 ?: return Result.failure(IllegalStateException("Debes iniciar sesión primero para definir tu contraseña."))
+            runCatching { user.reload().await() }
             val cleanPassword = AuthCredentialHelper.sanitizePassword(password)
             val passwordError = AuthCredentialHelper.validatePassword(cleanPassword)
             if (passwordError != null) {
                 return Result.failure(IllegalArgumentException(passwordError))
             }
 
+            val providerEmail = getEmailPasswordProviderEmail()
             val resolvedAuthEmail = (
-                existingAuthEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                providerEmail
+                    ?: existingAuthEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                     ?: user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                     ?: contactEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                     ?: "u_${user.uid.lowercase().take(24)}@vyb.cr"
@@ -673,7 +688,8 @@ class UserRepository(
                 ?.takeIf { it.isNotEmpty() }
 
             if (hasEmailProvider) {
-                val reauthEmail = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                val reauthEmail = providerEmail
+                    ?: user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                     ?: resolvedAuthEmail
                 if (cleanCurrentPassword != null) {
                     val reauthCredential = EmailAuthProvider.getCredential(reauthEmail, cleanCurrentPassword)
@@ -684,7 +700,9 @@ class UserRepository(
                 val credential = EmailAuthProvider.getCredential(resolvedAuthEmail, cleanPassword)
                 user.linkWithCredential(credential).await()
             }
-            Result.success(resolvedAuthEmail)
+            runCatching { user.reload().await() }
+            val finalAuthEmail = getEmailPasswordProviderEmail() ?: resolvedAuthEmail
+            Result.success(finalAuthEmail)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseAuthException) {
@@ -695,8 +713,10 @@ class UserRepository(
                 return try {
                     val currentUser = auth.currentUser
                         ?: return Result.failure(IllegalStateException("Debes iniciar sesión primero."))
+                    runCatching { currentUser.reload().await() }
                     val fallbackEmail = (
-                        existingAuthEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                        getEmailPasswordProviderEmail()
+                            ?: existingAuthEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                             ?: currentUser.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                             ?: contactEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
                             ?: "u_${currentUser.uid.lowercase().take(24)}@vyb.cr"
@@ -706,7 +726,8 @@ class UserRepository(
                         currentUser.reauthenticate(reauthCred).await()
                     }
                     currentUser.updatePassword(cleanPassword).await()
-                    Result.success(fallbackEmail)
+                    runCatching { currentUser.reload().await() }
+                    Result.success(getEmailPasswordProviderEmail() ?: fallbackEmail)
                 } catch (inner: CancellationException) {
                     throw inner
                 } catch (inner: Exception) {
@@ -770,13 +791,16 @@ class UserRepository(
             val privRef = db.collection("users_private").document(uid)
             val snap = privRef.get().await()
             if (snap.exists()) {
-                privRef.update(
-                    mapOf(
-                        "hasPasswordAuth" to true,
-                        "authEmail" to authEmail,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "hasPasswordAuth" to true,
+                    "authEmail" to authEmail,
+                    "linkedProviders" to getLinkedProviderIds(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!authEmail.endsWith("@vyb.cr", ignoreCase = true) && snap.getString("email").isNullOrBlank()) {
+                    updates["email"] = authEmail.take(120)
+                }
+                privRef.update(updates).await()
             }
             syncAuthAliases(
                 uid = uid,
@@ -788,6 +812,7 @@ class UserRepository(
                 contactEmail = contactEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() },
                 oldContactEmail = null
             )
+            runCatching { syncLinkedProvidersToFirestore() }
             Result.success(authEmail)
         } catch (e: CancellationException) {
             throw e
@@ -797,41 +822,42 @@ class UserRepository(
         }
     }
 
-    suspend fun resolveAuthEmailForIdentifier(rawIdentifier: String): Result<String?> {
-        val trimmed = rawIdentifier.trim()
-        if (trimmed.isBlank()) return Result.success(null)
-        return try {
-            val isEmail = !trimmed.startsWith("@") && trimmed.contains("@") && trimmed.contains(".")
-            val phone8 = if (!trimmed.startsWith("@") && !trimmed.any { it.isLetter() }) {
-                normalizeCrPhone(trimmed)
-            } else {
-                null
+    suspend fun resolveCandidateAuthEmailsForIdentifier(rawIdentifier: String): Result<List<String>> {
+        val parsed = classifyLoginIdentifier(rawIdentifier)
+            ?: return Result.success(emptyList())
+        return when (parsed.kind) {
+            LoginIdentifierKind.EMAIL -> {
+                val aliasEmail = runCatching {
+                    val hash = sha256Hex("email:${parsed.normalizedKey}")
+                    val snap = db.collection("auth_aliases").document(hash).get().await()
+                    snap.getString("authEmail")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                }.getOrNull()
+                Result.success(
+                    buildCandidateAuthEmails(
+                        directEmail = parsed.normalizedKey,
+                        aliasEmail = aliasEmail
+                    )
+                )
             }
-            val rawAliasKey = when {
-                phone8 != null -> "phone:$phone8"
-                isEmail -> "email:${trimmed.lowercase()}"
-                else -> {
-                    val userClean = normalizeUsername(trimmed)
-                    if (userClean.length < 3) return Result.success(null)
-                    "username:$userClean"
+            LoginIdentifierKind.PHONE, LoginIdentifierKind.USERNAME -> {
+                val aliasPrefix = if (parsed.kind == LoginIdentifierKind.PHONE) "phone" else "username"
+                try {
+                    val hash = sha256Hex("$aliasPrefix:${parsed.normalizedKey}")
+                    val snap = db.collection("auth_aliases").document(hash).get().await()
+                    val mapped = snap.getString("authEmail")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    Result.success(listOfNotNull(mapped))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.GET, "auth_aliases")
+                    Result.failure(e)
                 }
             }
-            val hash = sha256Hex(rawAliasKey)
-            val snap = db.collection("auth_aliases").document(hash).get().await()
-            val mapped = snap.getString("authEmail")?.trim()?.takeIf { it.isNotBlank() }
-            if (mapped != null) {
-                Result.success(mapped)
-            } else if (isEmail) {
-                Result.success(trimmed.lowercase())
-            } else {
-                Result.success(null)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, "auth_aliases")
-            Result.failure(e)
         }
+    }
+
+    suspend fun resolveAuthEmailForIdentifier(rawIdentifier: String): Result<String?> {
+        return resolveCandidateAuthEmailsForIdentifier(rawIdentifier).map { it.firstOrNull() }
     }
 
     private suspend fun syncAuthAliases(
@@ -1235,11 +1261,14 @@ class UserRepository(
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Debes iniciar sesión."))
         val uid = user.uid
         return try {
+            runCatching { user.reload().await() }
             val linked = getLinkedProviderIds()
-            val email = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr") }
+            val hasPassword = EmailAuthProvider.PROVIDER_ID in linked
+            val passwordProviderEmail = getEmailPasswordProviderEmail()
+            val primaryEmail = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr") }
+            val effectiveEmail = passwordProviderEmail?.takeIf { !it.endsWith("@vyb.cr") } ?: primaryEmail
             val phone = user.phoneNumber?.trim()?.takeIf { it.isNotBlank() }
             val formattedPhone = formatCrPhone(phone)
-            val hasPassword = EmailAuthProvider.PROVIDER_ID in linked
 
             // 1. Update single users/{uid} document with phoneNumber, email, and linkedProviders
             val identityDoc = mutableMapOf<String, Any>(
@@ -1247,7 +1276,7 @@ class UserRepository(
                 "linkedProviders" to linked,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!email.isNullOrBlank()) identityDoc["email"] = email.take(160)
+            if (!effectiveEmail.isNullOrBlank()) identityDoc["email"] = effectiveEmail.take(160)
             if (!phone.isNullOrBlank()) identityDoc["phoneNumber"] = phone.take(24)
             db.collection("users").document(uid)
                 .set(identityDoc, SetOptions.merge())
@@ -1256,15 +1285,24 @@ class UserRepository(
             // 2. Keep users_private/{uid} aligned if it exists
             val privateRef = db.collection("users_private").document(uid)
             val privateSnap = privateRef.get().await()
+            val publicSnap = runCatching { db.collection("users_public").document(uid).get().await() }.getOrNull()
+            val effectiveAuthEmail = (
+                passwordProviderEmail
+                    ?: privateSnap.getString("authEmail")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ?: primaryEmail
+                )?.take(160)
+
             if (privateSnap.exists()) {
                 val privateUpdates = mutableMapOf<String, Any>(
                     "linkedProviders" to linked,
                     "hasPasswordAuth" to hasPassword,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (!email.isNullOrBlank()) {
-                    privateUpdates["email"] = email.take(120)
-                    privateUpdates["authEmail"] = email.take(160)
+                if (!effectiveEmail.isNullOrBlank()) {
+                    privateUpdates["email"] = effectiveEmail.take(120)
+                }
+                if (hasPassword && !effectiveAuthEmail.isNullOrBlank()) {
+                    privateUpdates["authEmail"] = effectiveAuthEmail
                 }
                 if (!phone.isNullOrBlank()) {
                     privateUpdates["phoneNumber"] = phone.take(20)
@@ -1275,14 +1313,26 @@ class UserRepository(
                 privateRef.update(privateUpdates).await()
             }
 
-            // 3. Keep auth_aliases updated so sign-in by email/phone resolves cleanly across devices
-            val effectiveAuthEmail = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            // 3. Keep ALL auth_aliases (username, phone, email) aligned with the exact password provider email
             if (hasPassword && !effectiveAuthEmail.isNullOrBlank()) {
-                if (!email.isNullOrBlank()) {
-                    writeAuthAlias(uid = uid, key = "email:$email", authEmail = effectiveAuthEmail, entryType = "email")
+                val username = publicSnap?.getString("username")?.let { normalizeUsername(it) }.orEmpty()
+                if (username.length >= 3) {
+                    writeAuthAlias(uid = uid, key = "username:$username", authEmail = effectiveAuthEmail, entryType = "username")
                 }
-                val crDigits = normalizeCrPhone(phone)
-                if (crDigits != null) {
+                val candidateEmails = listOfNotNull(
+                    effectiveAuthEmail.takeIf { !it.endsWith("@vyb.cr") },
+                    primaryEmail,
+                    privateSnap.getString("email")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                ).distinct()
+                candidateEmails.forEach { emailKey ->
+                    writeAuthAlias(uid = uid, key = "email:$emailKey", authEmail = effectiveAuthEmail, entryType = "email")
+                }
+                val candidatePhones = listOfNotNull(
+                    normalizeCrPhone(phone),
+                    normalizeCrPhone(privateSnap.getString("phone")),
+                    normalizeCrPhone(privateSnap.getString("phoneNumber"))
+                ).distinct()
+                candidatePhones.forEach { crDigits ->
                     writeAuthAlias(uid = uid, key = "phone:$crDigits", authEmail = effectiveAuthEmail, entryType = "phone")
                 }
             }
@@ -1293,6 +1343,16 @@ class UserRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "users/$uid")
             Result.failure(e)
+        }
+    }
+
+    suspend fun autoRepairAuthAliasesIfNeeded() {
+        val user = auth.currentUser ?: return
+        runCatching {
+            user.reload().await()
+            if (hasEmailPasswordProvider()) {
+                syncLinkedProvidersToFirestore()
+            }
         }
     }
 
@@ -1496,6 +1556,43 @@ class UserRepository(
             return (byPhone.values + withoutPhone)
                 .distinctBy { it.contactUid.trim().ifBlank { it.id.trim() } }
                 .sortedBy { it.displayName.lowercase() }
+        }
+
+        enum class LoginIdentifierKind { EMAIL, PHONE, USERNAME }
+
+        data class ParsedLoginIdentifier(
+            val kind: LoginIdentifierKind,
+            val normalizedKey: String
+        )
+
+        fun classifyLoginIdentifier(rawIdentifier: String): ParsedLoginIdentifier? {
+            val trimmed = rawIdentifier.trim()
+            if (trimmed.isBlank()) return null
+            val isEmail = !trimmed.startsWith("@") && trimmed.contains("@") && trimmed.contains(".")
+            if (isEmail) {
+                return ParsedLoginIdentifier(LoginIdentifierKind.EMAIL, trimmed.lowercase())
+            }
+            val phone8 = if (!trimmed.startsWith("@") && !trimmed.any { it.isLetter() }) {
+                normalizeCrPhone(trimmed)
+            } else {
+                null
+            }
+            if (phone8 != null) {
+                return ParsedLoginIdentifier(LoginIdentifierKind.PHONE, phone8)
+            }
+            val cleanUser = normalizeUsername(trimmed)
+            if (cleanUser.length < 3) return null
+            return ParsedLoginIdentifier(LoginIdentifierKind.USERNAME, cleanUser)
+        }
+
+        fun buildCandidateAuthEmails(
+            directEmail: String?,
+            aliasEmail: String?
+        ): List<String> {
+            return listOfNotNull(
+                aliasEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() },
+                directEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ).distinct()
         }
     }
 }

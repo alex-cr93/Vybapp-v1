@@ -521,41 +521,13 @@ fun ProfileScreen(
                                         }
                                     }
 
-                                    // Prominent Primary Edit Profile Button + Quick Settings Button
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        VybPrimaryGradientButton(
-                                            text = "Editar perfil",
-                                            onClick = { showEditModal = true },
-                                            testTag = "profile_edit_button",
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        OutlinedButton(
-                                            onClick = { settingsPage = ProfileSettingsPage.LIST },
-                                            shape = RoundedCornerShape(16.dp),
-                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 50.dp)
-                                                .testTag("profile_quick_settings_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Settings,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                                tint = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = "Ajustes",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
+                                    // Prominent Primary Edit Profile Button (Settings lives solely in top-right gear icon)
+                                    VybPrimaryGradientButton(
+                                        text = "Editar perfil",
+                                        onClick = { showEditModal = true },
+                                        testTag = "profile_edit_button",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                             }
                         }
@@ -565,7 +537,7 @@ fun ProfileScreen(
                     item {
                         Card(
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             border = BorderStroke(1.dp, vybColors.hairlineBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {

@@ -535,7 +535,6 @@ fun ContactsAndGroupSheet(
 
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Contactos, 1 = Crear Grupo
     var searchInput by remember { mutableStateOf("") }
-    var requestNote by remember { mutableStateOf("") }
     var groupTitle by remember { mutableStateOf("") }
     var groupUserQuery by remember { mutableStateOf("") }
     var selectedMembers by remember { mutableStateOf<Map<String, GroupMemberSelection>>(emptyMap()) }
@@ -616,8 +615,8 @@ fun ContactsAndGroupSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
@@ -918,16 +917,19 @@ fun ContactsAndGroupSheet(
                                     color = vybColors.secondaryText
                                 )
                             } else {
+                                val isAlreadyContact = remember(uniqueContacts, found.uid) {
+                                    uniqueContacts.any { it.contactUid == found.uid }
+                                }
                                 Card(
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = vybColors.nestedSurface),
-                                    border = BorderStroke(1.dp, VybElectricBlue.copy(alpha = 0.45f))
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -951,49 +953,41 @@ fun ContactsAndGroupSheet(
                                                 )
                                             }
                                             if (found.uid != currentUser.userId) {
-                                                IconButton(
-                                                    onClick = { chatViewModel.saveContact(found) },
-                                                    modifier = Modifier.size(48.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.PersonAdd, contentDescription = "Guardar contacto", tint = VybElectricBlue)
+                                                if (isAlreadyContact) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = MaterialTheme.colorScheme.primaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "Contacto",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    IconButton(
+                                                        onClick = { chatViewModel.saveContact(found) },
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("directory_save_contact_button")
+                                                    ) {
+                                                        Icon(Icons.Filled.PersonAdd, contentDescription = "Guardar contacto", tint = VybElectricBlue)
+                                                    }
                                                 }
                                             }
                                         }
                                         if (found.uid != currentUser.userId) {
-                                            OutlinedTextField(
-                                                value = requestNote,
-                                                onValueChange = { requestNote = it.take(180) },
-                                                label = { Text("Nota de solicitud (opcional)") },
-                                                placeholder = { Text("Ej. ¡Hola! Soy de VYB") },
-                                                singleLine = true,
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        chatViewModel.sendChatRequest(
-                                                            currentUser = currentUser,
-                                                            target = found,
-                                                            note = requestNote,
-                                                            onSent = { onDismiss() }
-                                                        )
-                                                    },
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("send_chat_request_button")
-                                                ) {
-                                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("Solicitud")
-                                                }
                                                 Button(
                                                     onClick = {
+                                                        if (!isAlreadyContact) {
+                                                            chatViewModel.saveContact(found)
+                                                        }
                                                         chatViewModel.startDirectChat(
                                                             currentUser = currentUser,
                                                             peerUid = found.uid,
@@ -1002,16 +996,36 @@ fun ContactsAndGroupSheet(
                                                         )
                                                         onDismiss()
                                                     },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                                     shape = RoundedCornerShape(14.dp),
                                                     modifier = Modifier
-                                                        .weight(1f)
+                                                        .weight(1.25f)
                                                         .heightIn(min = 48.dp)
                                                         .testTag("start_direct_chat_button")
                                                 ) {
                                                     Icon(Icons.Filled.AddComment, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
                                                     Spacer(Modifier.width(6.dp))
-                                                    Text("Chatear", color = Color.White)
+                                                    Text("Chatear", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        chatViewModel.sendChatRequest(
+                                                            currentUser = currentUser,
+                                                            target = found,
+                                                            note = "",
+                                                            onSent = { onDismiss() }
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("send_chat_request_button")
+                                                ) {
+                                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Solicitud")
                                                 }
                                             }
                                         }

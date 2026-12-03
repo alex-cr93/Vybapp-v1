@@ -689,6 +689,13 @@ private fun AuthenticatedVybShell(
 
     LaunchedEffect(fbUser.uid) {
         PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+        userRepo.autoRepairAuthAliasesIfNeeded()
+        val hintEmail = userRepo.getEmailPasswordProviderEmail()
+            ?.takeIf { !it.endsWith("@vyb.cr", ignoreCase = true) }
+            ?: fbUser.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr", ignoreCase = true) }
+        if (!hintEmail.isNullOrBlank()) {
+            runCatching { preferencesStore.setLastLoginIdentifier(hintEmail) }
+        }
     }
 
     val profileViewModel: ProfileViewModel = viewModel(
@@ -1584,6 +1591,9 @@ private fun VybMainScaffold(
                                 currentUser = publicUser,
                                 privateAreaLabel = privateAreaLabel,
                                 widthSizeClass = widthSizeClass,
+                                onUpdateQuickStatus = { newStatus ->
+                                    profileViewModel.updateQuickStatus(newStatus)
+                                },
                                 onReplyToStoryAuthor = { authorId, authorName, authorAvatar, replyText ->
                                     chatViewModel.startDirectChat(
                                         currentUser = publicUser,

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -69,12 +70,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.example.core.ResolvedMediaInfo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,6 +87,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -127,6 +132,7 @@ import com.example.data.model.Post
 import com.example.data.model.PublicUser
 import com.example.data.model.Story
 import com.example.data.model.UiState
+import com.example.data.model.VybConstants
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FeedShimmerSkeleton
@@ -139,6 +145,7 @@ import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.PostCommentsModalSheet
 import com.example.ui.components.VybPostCard
 import com.example.ui.components.sharePostExternally
+import com.example.ui.components.statusRingColorFor
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybGradientBrush
@@ -159,6 +166,7 @@ fun HomeFeedScreen(
     currentUser: PublicUser,
     privateAreaLabel: String?,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
+    onUpdateQuickStatus: (String) -> Unit = {},
     onReplyToStoryAuthor: (authorId: String, authorName: String, authorAvatar: String?, replyText: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -182,6 +190,7 @@ fun HomeFeedScreen(
     var quickPostText by remember { mutableStateOf("") }
     var showCreatePostModal by remember { mutableStateOf(false) }
     var showCreateStoryModal by remember { mutableStateOf(false) }
+    var showQuickStatusSheet by remember { mutableStateOf(false) }
     var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
     var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
     var pendingDeletePost by remember { mutableStateOf<Post?>(null) }
@@ -249,6 +258,82 @@ fun HomeFeedScreen(
                                 tint = Color.White
                             )
                         }
+                    }
+                }
+
+                // Interactive Material 3 Quick Status Chip Strip (1-tap edit / publish status)
+                val activeStatusLabel = currentUser.quickStatus?.takeIf { it.isNotBlank() } ?: "Disponible"
+                val statusAccent = remember(activeStatusLabel) {
+                    statusRingColorFor(activeStatusLabel) ?: VybElectricBlue
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Surface(
+                        onClick = { showQuickStatusSheet = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .testTag("feed_quick_status_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(statusAccent)
+                            )
+                            Text(
+                                text = "Tu estado:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.secondaryText
+                            )
+                            Text(
+                                text = activeStatusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Editar estado rápido",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { showCreateStoryModal = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("feed_header_story_shortcut")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CameraAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Historia",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
 
@@ -603,6 +688,18 @@ fun HomeFeedScreen(
                 }
             }
         }
+    }
+
+    if (showQuickStatusSheet) {
+        HomeQuickStatusBottomSheet(
+            currentStatus = currentUser.quickStatus,
+            onDismiss = { showQuickStatusSheet = false },
+            onSelectStatus = { chosen ->
+                onUpdateQuickStatus(chosen)
+                showQuickStatusSheet = false
+                Toast.makeText(context, "Estado actualizado: $chosen", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     if (showCreatePostModal) {
@@ -1065,5 +1162,125 @@ private fun StoryViewerDialog(
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun HomeQuickStatusBottomSheet(
+    currentStatus: String?,
+    onDismiss: () -> Unit,
+    onSelectStatus: (String) -> Unit
+) {
+    val vybColors = LocalVybColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var customStatus by remember(currentStatus) {
+        mutableStateOf(
+            currentStatus?.takeIf { it.isNotBlank() && it !in VybConstants.QUICK_STATUSES }.orEmpty()
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = vybColors.hairlineBorder) },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 600.dp)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag("feed_quick_status_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Tu estado en VYB",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Elige un estado rápido o escribe uno propio. Se actualiza al instante en Inicio, Chats y Perfil.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = vybColors.secondaryText
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                VybConstants.QUICK_STATUSES.forEach { preset ->
+                    val isSelected = currentStatus == preset
+                    val accent = statusRingColorFor(preset) ?: VybElectricBlue
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectStatus(preset) },
+                        shape = RoundedCornerShape(14.dp),
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            selectedContainerColor = accent.copy(alpha = 0.22f),
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = vybColors.hairlineBorder,
+                            selectedBorderColor = accent.copy(alpha = 0.65f)
+                        ),
+                        label = {
+                            Text(
+                                text = preset,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 42.dp)
+                            .testTag("feed_status_preset_$preset")
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+            OutlinedTextField(
+                value = customStatus,
+                onValueChange = { customStatus = it.take(36) },
+                label = { Text("Estado personalizado") },
+                placeholder = { Text("Ej. En el gym, Estudiando, Café...") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("feed_quick_status_input")
+            )
+
+            VybPrimaryGradientButton(
+                text = "Publicar estado",
+                enabled = customStatus.trim().isNotBlank(),
+                onClick = {
+                    val trimmed = customStatus.trim()
+                    if (trimmed.isNotBlank()) onSelectStatus(trimmed)
+                },
+                testTag = "feed_quick_status_publish_button",
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+        }
     }
 }

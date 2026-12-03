@@ -110,10 +110,12 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.PersonAdd
@@ -122,6 +124,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Summarize
@@ -499,6 +502,11 @@ private fun ChatListView(
     isMediumScreen: Boolean = false,
     listState: LazyListState = rememberLazyListState()
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefsStore = remember(context) { PreferencesStore(context) }
+    val pinnedChatIds by prefsStore.pinnedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val mutedChatIds by prefsStore.mutedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val vybColors = LocalVybColors.current
     val haptic = LocalHapticFeedback.current
     val chatsState by chatViewModel.filteredChatsState.collectAsStateWithLifecycle()
@@ -901,17 +909,21 @@ private fun ChatListView(
                                 )
                             }
                         } else {
+                            val orderedChats = state.data.sortedByDescending { it.id in pinnedChatIds }
                             items(
-                                items = state.data,
+                                items = orderedChats,
                                 key = { it.id },
                                 contentType = { it.chatType }
                             ) { chat ->
+                                val isPinned = chat.id in pinnedChatIds
+                                val isMuted = chat.id in mutedChatIds
                                 val peerUid = if (chat.chatType == "direct") {
                                     ChatViewModel.resolvePeerUid(chat, currentUser.userId)
                                 } else {
                                     null
                                 }
                                 val livePeer = peerUid?.let { peerProfiles[it] }
+                                val isPeerOnline = livePeer?.quickStatus == "Disponible"
                                 val displayTitle = livePeer?.displayName?.takeIf { it.isNotBlank() }
                                     ?: ChatViewModel.resolveChatDisplayTitle(chat, currentUser.userId)
                                 val peerAvatar = livePeer?.avatarUrl?.takeIf { it.isNotBlank() }
@@ -944,14 +956,22 @@ private fun ChatListView(
                                 Card(
                                     shape = RoundedCornerShape(22.dp),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = if (isSelected) vybColors.nestedSurface else MaterialTheme.colorScheme.surface
+                                        containerColor = when {
+                                            isSelected -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                            isPinned -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                            else -> MaterialTheme.colorScheme.surfaceContainer
+                                        }
                                     ),
                                     elevation = CardDefaults.cardElevation(
                                         defaultElevation = if (isSelected) 0.dp else vybColors.cardElevationDp
                                     ),
                                     border = BorderStroke(
                                         if (isSelected) 1.5.dp else 0.75.dp,
-                                        if (isSelected) MaterialTheme.colorScheme.primary else vybColors.hairlineBorder
+                                        when {
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            isPinned -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                            else -> vybColors.hairlineBorder
+                                        }
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -966,17 +986,28 @@ private fun ChatListView(
                                         .testTag("chat_item_${chat.id}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(16.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(modifier = Modifier.clip(CircleShape)) {
+                                        Box(contentAlignment = Alignment.BottomEnd) {
                                             VybAvatar(
                                                 avatarUrl = peerAvatar,
                                                 displayName = displayTitle,
-                                                size = 48.dp,
+                                                size = 50.dp,
                                                 showGradientRing = unread > 0L,
                                                 isVerified = livePeer?.verified == true
                                             )
+                                            if (isPeerOnline) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                        .padding(2.dp)
+                                                        .clip(CircleShape)
+                                                        .background(vybColors.sageGreen)
+                                                )
+                                            }
                                         }
                                         Spacer(Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -993,7 +1024,7 @@ private fun ChatListView(
                                                     Text(
                                                         text = displayTitle,
                                                         style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontWeight = if (unread > 0L) FontWeight.Bold else FontWeight.SemiBold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false)
@@ -1029,14 +1060,15 @@ private fun ChatListView(
                                                     Text(
                                                         text = formatRelativeTime(chat.lastMessageAt),
                                                         style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                                        color = vybColors.secondaryText
+                                                        color = if (unread > 0L) MaterialTheme.colorScheme.primary else vybColors.secondaryText
                                                     )
                                                 }
                                             }
                                             Spacer(Modifier.height(4.dp))
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
                                                     text = visibleLastMessage.ifBlank { "Sin mensajes todavía" },
@@ -1047,8 +1079,27 @@ private fun ChatListView(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
+                                                if (isPinned) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.PushPin,
+                                                        contentDescription = "Conversación fijada",
+                                                        tint = MaterialTheme.colorScheme.secondary,
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .testTag("chat_pinned_badge_${chat.id}")
+                                                    )
+                                                }
+                                                if (isMuted) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.NotificationsOff,
+                                                        contentDescription = "Conversación silenciada",
+                                                        tint = vybColors.secondaryText,
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .testTag("chat_muted_badge_${chat.id}")
+                                                    )
+                                                }
                                                 if (unread > 0L) {
-                                                    Spacer(Modifier.width(8.dp))
                                                     Box(
                                                         modifier = Modifier
                                                             .size(22.dp)
@@ -1114,6 +1165,28 @@ private fun ChatListView(
             peerAvatar = ctxAvatar,
             currentUser = currentUser,
             remainingBuzzes = remainingBuzzes,
+            isPinned = targetChat.id in pinnedChatIds,
+            isMuted = targetChat.id in mutedChatIds,
+            onTogglePin = {
+                scope.launch {
+                    val pinned = prefsStore.togglePinnedChat(targetChat.id)
+                    Toast.makeText(
+                        context,
+                        if (pinned) "Conversación fijada" else "Conversación desfijada",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onToggleMute = {
+                scope.launch {
+                    val muted = prefsStore.toggleMutedChat(targetChat.id)
+                    Toast.makeText(
+                        context,
+                        if (muted) "Conversación silenciada" else "Notificaciones activadas",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onDismiss = { contextMenuChat = null },
             onOpenChat = { chatViewModel.openChat(targetChat.id, readReceiptsEnabled) },
             onSendBuzz = {
@@ -1455,6 +1528,7 @@ private fun ChatRoomScreen(
     var pendingMediaUri by remember { mutableStateOf<Uri?>(null) }
     var pendingMediaCaption by remember { mutableStateOf("") }
     var pendingMediaBombSec by remember { mutableStateOf<Int?>(null) }
+    var pendingMediaIsHd by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var isSendingMediaDraft by remember { mutableStateOf(false) }
     var isSendingAttachmentAction by remember { mutableStateOf(false) }
@@ -1663,6 +1737,7 @@ private fun ChatRoomScreen(
             pendingMediaUri = uri
             pendingMediaCaption = ""
             pendingMediaBombSec = selectedBombSec
+            pendingMediaIsHd = false
             selectedBombSec = null
             showBombTimerPicker = false
             showAttachmentSheet = false
@@ -1678,6 +1753,7 @@ private fun ChatRoomScreen(
             pendingMediaUri = camUri
             pendingMediaCaption = ""
             pendingMediaBombSec = selectedBombSec
+            pendingMediaIsHd = false
             selectedBombSec = null
             showBombTimerPicker = false
             showAttachmentSheet = false
@@ -2705,6 +2781,8 @@ private fun ChatRoomScreen(
                 PendingMediaDraftBar(
                     uri = mediaUri,
                     isVideo = isVideoDraft,
+                    isHd = pendingMediaIsHd,
+                    onToggleHd = { pendingMediaIsHd = !pendingMediaIsHd },
                     caption = pendingMediaCaption,
                     onCaptionChange = { pendingMediaCaption = it.take(400) },
                     selectedBombSec = pendingMediaBombSec,
@@ -2715,11 +2793,13 @@ private fun ChatRoomScreen(
                         pendingMediaUri = null
                         pendingMediaCaption = ""
                         pendingMediaBombSec = null
+                        pendingMediaIsHd = false
                     },
                     onSend = {
                         if (!isSendingMediaDraft) {
                             isSendingMediaDraft = true
                             val bomb = pendingMediaBombSec
+                            val sendHd = !isVideoDraft && pendingMediaIsHd
                             val captionText = pendingMediaCaption.trim().takeIf { it.isNotBlank() }
                             chatViewModel.sendMediaAttachment(
                                 context = context,
@@ -2728,12 +2808,14 @@ private fun ChatRoomScreen(
                                 uri = mediaUri,
                                 caption = captionText,
                                 bombDurationSec = bomb,
+                                isHd = sendHd,
                                 onResult = { success ->
                                     isSendingMediaDraft = false
                                     if (success) {
                                         pendingMediaUri = null
                                         pendingMediaCaption = ""
                                         pendingMediaBombSec = null
+                                        pendingMediaIsHd = false
                                     }
                                 }
                             )
@@ -4129,6 +4211,8 @@ private fun BombTimerPill(
 private fun PendingMediaDraftBar(
     uri: Uri,
     isVideo: Boolean,
+    isHd: Boolean = false,
+    onToggleHd: () -> Unit = {},
     caption: String,
     onCaptionChange: (String) -> Unit,
     selectedBombSec: Int?,
@@ -4151,7 +4235,7 @@ private fun PendingMediaDraftBar(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = vybColors.incomingBubbleBg,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(
                 width = 1.dp,
                 color = if (selectedBombSec != null) {
@@ -4176,12 +4260,58 @@ private fun PendingMediaDraftBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (isVideo) "Vista previa de video" else "Vista previa de imagen",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = vybColors.linkAccent
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (isVideo) "Vista previa de video" else "Vista previa de imagen",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = vybColors.linkAccent
+                        )
+                        if (!isVideo) {
+                            Surface(
+                                onClick = { if (!isSending) onToggleHd() },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isHd) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isHd) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        vybColors.hairlineBorder
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .testTag("media_draft_hd_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Hd,
+                                        contentDescription = if (isHd) "Alta definición activada" else "Calidad estándar",
+                                        tint = if (isHd) Color.White else vybColors.secondaryText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isHd) "HD activo" else "Estándar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isHd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = onCancel,
                         enabled = !isSending,
@@ -4640,7 +4770,251 @@ private fun ChatMessageBubbleBody(
         else -> {
             val isBombArmed = msg.bombDurationSec != null
             val useDarkGlassForeground = isMine || isBombArmed
+            val isVisualMediaBubble = !isBombArmed &&
+                msg.messageType == "media" &&
+                (msg.mediaType == "image" || msg.mediaType == "video") &&
+                !msg.mediaPreviewData.isNullOrBlank()
+            val isHdVisualPhoto = isVisualMediaBubble &&
+                msg.mediaType == "image" &&
+                (msg.text.trim() == "Foto HD" || (msg.mediaPreviewData?.length ?: 0) > 155_000)
+            val customMediaCaption = if (isVisualMediaBubble) {
+                msg.text.trim().takeIf {
+                    it.isNotBlank() && it != "Foto adjunta" && it != "Foto HD" && it != "Video adjunto"
+                }
+            } else null
 
+            val bubbleShape = RoundedCornerShape(
+                topStart = if (!isMine && groupMeta.isGroupedWithPrevious) 8.dp else 20.dp,
+                topEnd = if (isMine && groupMeta.isGroupedWithPrevious) 8.dp else 20.dp,
+                bottomStart = when {
+                    isMine -> 20.dp
+                    groupMeta.isGroupedWithNext -> 8.dp
+                    else -> 6.dp
+                },
+                bottomEnd = when {
+                    !isMine -> 20.dp
+                    groupMeta.isGroupedWithNext -> 8.dp
+                    else -> 6.dp
+                }
+            )
+
+            @Composable
+            fun MetaTimestampAndChecks(overPhoto: Boolean = false) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (msg.editedAt != null) {
+                        Text(
+                            text = "Editado ·",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontStyle = FontStyle.Italic,
+                            color = if (overPhoto || useDarkGlassForeground) Color(0xFFCBD5E1).copy(alpha = 0.88f) else vybColors.secondaryText
+                        )
+                    }
+                    Text(
+                        text = formatMessageTime(msg.createdAt),
+                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                        color = when {
+                            overPhoto -> Color.White.copy(alpha = 0.94f)
+                            useDarkGlassForeground -> {
+                                if (isBombArmed) Color(0xFFCBD5E1).copy(alpha = 0.86f)
+                                else Color.White.copy(alpha = 0.78f)
+                            }
+                            else -> vybColors.secondaryText
+                        }
+                    )
+                    if (isMine) {
+                        val deliveryStatus = ChatViewModel.resolveMessageDeliveryStatus(
+                            chat = chat,
+                            message = msg,
+                            currentUid = currentUser.userId,
+                            readReceiptsEnabled = readReceiptsEnabled
+                        )
+                        val checkTint by animateColorAsState(
+                            targetValue = when (deliveryStatus) {
+                                MessageDeliveryStatus.READ ->
+                                    if (isBombArmed) Color(0xFF67E8F9) else Color(0xFF38BDF8)
+                                MessageDeliveryStatus.DELIVERED ->
+                                    Color.White.copy(alpha = 0.78f)
+                                MessageDeliveryStatus.SENT ->
+                                    Color.White.copy(alpha = 0.58f)
+                            },
+                            animationSpec = tween(220),
+                            label = "msg_read_tint"
+                        )
+                        Icon(
+                            imageVector = if (deliveryStatus == MessageDeliveryStatus.SENT) {
+                                Icons.Filled.Done
+                            } else {
+                                Icons.Filled.DoneAll
+                            },
+                            contentDescription = when (deliveryStatus) {
+                                MessageDeliveryStatus.READ -> "Leído"
+                                MessageDeliveryStatus.DELIVERED -> "Entregado"
+                                MessageDeliveryStatus.SENT -> "Enviado"
+                            },
+                            tint = checkTint,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .then(if (isSpotlightPreview) Modifier else Modifier.testTag("msg_read_check_${msg.id}"))
+                        )
+                    }
+                }
+            }
+
+            if (isVisualMediaBubble) {
+                val previewData = msg.mediaPreviewData.orEmpty()
+                val decodeDim = if (isHdVisualPhoto) 1080 else 720
+                val cachedBmp = remember(previewData, decodeDim) {
+                    BitmapMemoryCache.getCached(previewData, maxDim = decodeDim)
+                }
+                val previewBmp by produceState(initialValue = cachedBmp, key1 = previewData, key2 = decodeDim) {
+                    value = BitmapMemoryCache.decodeDataUriCached(previewData, maxDim = decodeDim)
+                }
+                val aspectFloat = (msg.mediaAspectRatio ?: 1.15).toFloat().coerceIn(0.68f, 1.65f)
+
+                Surface(
+                    shape = bubbleShape,
+                    color = if (isMine) Color.Transparent else vybColors.incomingBubbleBg,
+                    border = BorderStroke(
+                        width = 0.5.dp,
+                        color = if (isMine) vybColors.senderBubbleBorder else vybColors.incomingBubbleBorder
+                    ),
+                    tonalElevation = if (isMine) 0.dp else 1.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .widthIn(min = 210.dp, max = 300.dp)
+                        .animateContentSize(
+                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                        )
+                ) {
+                    Column(
+                        modifier = (if (isMine) Modifier.background(VybSenderBubbleBrush) else Modifier)
+                            .padding(3.dp)
+                    ) {
+                        if (!isMine && chat.chatType == "group" && !groupMeta.isGroupedWithPrevious) {
+                            Text(
+                                text = msg.senderName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.linkAccent,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = 4.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(aspectFloat)
+                                .heightIn(min = 175.dp, max = 270.dp)
+                                .clip(RoundedCornerShape(17.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .then(
+                                    if (isSpotlightPreview) Modifier
+                                    else Modifier.combinedClickable(
+                                        onClick = { onOpenMediaLightbox(msg) },
+                                        onDoubleClick = onDoubleTapBubble,
+                                        onLongClick = onLongPressBubble
+                                    )
+                                )
+                        ) {
+                            val currentBmp = previewBmp
+                            if (currentBmp != null) {
+                                Image(
+                                    bitmap = currentBmp,
+                                    contentDescription = if (msg.mediaType == "video") "Video adjunto" else "Foto adjunta",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            if (msg.mediaType == "video") {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.56f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "Reproducir video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+
+                            if (isHdVisualPhoto) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.Black.copy(alpha = 0.58f),
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                        .testTag("msg_hd_badge_${msg.id}")
+                                ) {
+                                    Text(
+                                        text = "HD",
+                                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            if (customMediaCaption == null) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Black.copy(alpha = 0.54f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(7.dp)
+                                ) {
+                                    Box(modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)) {
+                                        MetaTimestampAndChecks(overPhoto = true)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (customMediaCaption != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = customMediaCaption,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    MetaTimestampAndChecks(overPhoto = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             val bubbleInnerContent: @Composable () -> Unit = {
                 Column {
                     if (!isMine && chat.chatType == "group" && !groupMeta.isGroupedWithPrevious) {
@@ -4773,65 +5147,7 @@ private fun ChatMessageBubbleBody(
                                 stage = bombStage
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (msg.editedAt != null) {
-                                Text(
-                                    text = "Editado ·",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontStyle = FontStyle.Italic,
-                                    color = if (useDarkGlassForeground) Color(0xFFCBD5E1).copy(alpha = 0.85f) else vybColors.secondaryText
-                                )
-                            }
-                            Text(
-                                text = formatMessageTime(msg.createdAt),
-                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                color = if (useDarkGlassForeground) {
-                                    if (isBombArmed) Color(0xFFCBD5E1).copy(alpha = 0.86f)
-                                    else Color.White.copy(alpha = 0.78f)
-                                } else {
-                                    vybColors.secondaryText
-                                }
-                            )
-                            if (isMine) {
-                                val deliveryStatus = ChatViewModel.resolveMessageDeliveryStatus(
-                                    chat = chat,
-                                    message = msg,
-                                    currentUid = currentUser.userId,
-                                    readReceiptsEnabled = readReceiptsEnabled
-                                )
-                                val checkTint by animateColorAsState(
-                                    targetValue = when (deliveryStatus) {
-                                        MessageDeliveryStatus.READ ->
-                                            if (isBombArmed) Color(0xFF67E8F9) else Color(0xFF38BDF8)
-                                        MessageDeliveryStatus.DELIVERED ->
-                                            Color.White.copy(alpha = 0.74f)
-                                        MessageDeliveryStatus.SENT ->
-                                            Color.White.copy(alpha = 0.56f)
-                                    },
-                                    animationSpec = tween(220),
-                                    label = "msg_read_tint"
-                                )
-                                Icon(
-                                    imageVector = if (deliveryStatus == MessageDeliveryStatus.SENT) {
-                                        Icons.Filled.Done
-                                    } else {
-                                        Icons.Filled.DoneAll
-                                    },
-                                    contentDescription = when (deliveryStatus) {
-                                        MessageDeliveryStatus.READ -> "Leído"
-                                        MessageDeliveryStatus.DELIVERED -> "Entregado"
-                                        MessageDeliveryStatus.SENT -> "Enviado"
-                                    },
-                                    tint = checkTint,
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .then(if (isSpotlightPreview) Modifier else Modifier.testTag("msg_read_check_${msg.id}"))
-                                )
-                            }
-                        }
+                        MetaTimestampAndChecks(overPhoto = false)
                     }
                 }
             }
@@ -4842,20 +5158,7 @@ private fun ChatMessageBubbleBody(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(
-                        topStart = if (!isMine && groupMeta.isGroupedWithPrevious) 8.dp else 20.dp,
-                        topEnd = if (isMine && groupMeta.isGroupedWithPrevious) 8.dp else 20.dp,
-                        bottomStart = when {
-                            isMine -> 20.dp
-                            groupMeta.isGroupedWithNext -> 8.dp
-                            else -> 6.dp
-                        },
-                        bottomEnd = when {
-                            !isMine -> 20.dp
-                            groupMeta.isGroupedWithNext -> 8.dp
-                            else -> 6.dp
-                        }
-                    ),
+                    shape = bubbleShape,
                     color = if (isMine) Color.Transparent else vybColors.incomingBubbleBg,
                     border = when {
                         isMine -> BorderStroke(0.75.dp, vybColors.senderBubbleBorder)
@@ -4879,6 +5182,7 @@ private fun ChatMessageBubbleBody(
                         bubbleInnerContent()
                     }
                 }
+            }
             }
         }
     }

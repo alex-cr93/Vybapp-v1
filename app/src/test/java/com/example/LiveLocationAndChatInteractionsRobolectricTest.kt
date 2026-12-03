@@ -86,6 +86,8 @@ class LiveLocationAndChatInteractionsRobolectricTest: BaseRobolectricTest() {
     fun `chat list context menu exposes all 4 actions for direct and group chats`() {
         var opened = false
         var buzzed = false
+        var pinned = false
+        var muted = false
         var blocked = false
         var deletedDirect = false
         var leftGroup = false
@@ -116,9 +118,13 @@ class LiveLocationAndChatInteractionsRobolectricTest: BaseRobolectricTest() {
                     peerAvatar = null,
                     currentUser = me,
                     remainingBuzzes = if (isGrp) 1 else 2,
+                    isPinned = false,
+                    isMuted = false,
                     onDismiss = {},
                     onOpenChat = { opened = true },
                     onSendBuzz = { buzzed = true },
+                    onTogglePin = { pinned = true },
+                    onToggleMute = { muted = true },
                     onRequestBlock = { blocked = true },
                     onRequestDeleteDirectChat = { deletedDirect = true },
                     onRequestLeaveGroup = { leftGroup = true },
@@ -129,11 +135,15 @@ class LiveLocationAndChatInteractionsRobolectricTest: BaseRobolectricTest() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_ctx_open").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("chat_ctx_buzz").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("chat_ctx_pin").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("chat_ctx_mute").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("chat_ctx_block").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("chat_ctx_delete").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
 
         assertTrue(opened)
         assertTrue(buzzed)
+        assertTrue(pinned)
+        assertTrue(muted)
         assertTrue(blocked)
         assertTrue(deletedDirect)
 

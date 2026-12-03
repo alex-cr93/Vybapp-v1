@@ -24,7 +24,11 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,7 +75,11 @@ fun ChatListContextMenuSheet(
     onRequestBlock: () -> Unit,
     onRequestDeleteDirectChat: () -> Unit,
     onRequestLeaveGroup: () -> Unit,
-    onRequestDeleteGroup: () -> Unit
+    onRequestDeleteGroup: () -> Unit,
+    isPinned: Boolean = false,
+    isMuted: Boolean = false,
+    onTogglePin: () -> Unit = {},
+    onToggleMute: () -> Unit = {}
 ) {
     val vybColors = LocalVybColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -81,7 +89,9 @@ fun ChatListContextMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = vybColors.hairlineBorder) },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -140,12 +150,44 @@ fun ChatListContextMenuSheet(
                 } else {
                     "Ya usaste tus 2 bips diarios"
                 },
-                tint = if (remainingBuzzes > 0) Color(0xFF00D2FF) else vybColors.secondaryText,
+                tint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.primary else vybColors.secondaryText,
                 enabled = remainingBuzzes > 0,
                 testTag = "chat_ctx_buzz",
                 onClick = {
                     onDismiss()
                     onSendBuzz()
+                }
+            )
+
+            ChatContextActionItem(
+                icon = Icons.Filled.PushPin,
+                title = if (isPinned) "Desfijar conversación" else "Fijar conversación",
+                subtitle = if (isPinned) {
+                    "Volver al orden cronológico normal"
+                } else {
+                    "Mantener este chat siempre al principio"
+                },
+                tint = MaterialTheme.colorScheme.secondary,
+                testTag = "chat_ctx_pin",
+                onClick = {
+                    onDismiss()
+                    onTogglePin()
+                }
+            )
+
+            ChatContextActionItem(
+                icon = if (isMuted) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
+                title = if (isMuted) "Activar notificaciones" else "Silenciar conversación",
+                subtitle = if (isMuted) {
+                    "Volver a recibir avisos de este chat"
+                } else {
+                    "Ocultar alertas sonoras para este chat"
+                },
+                tint = vybColors.linkAccent,
+                testTag = "chat_ctx_mute",
+                onClick = {
+                    onDismiss()
+                    onToggleMute()
                 }
             )
 

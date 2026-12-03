@@ -8,9 +8,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.example.core.AuthCredentialHelper
+import com.example.core.PreferencesStore
 import com.example.data.model.RegistrationUiModel
 import com.example.data.model.ThemeMode
+import com.example.data.repository.UserRepository
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.UpdatePasswordDialog
 import com.example.ui.theme.VYBTheme
@@ -18,6 +21,7 @@ import com.example.ui.viewmodel.AuthViewModel
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -163,5 +167,46 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
 
         assertEquals("ActualClave2025", submittedCurrent)
         assertEquals("NuevaClave2026", submittedNew)
+    }
+
+    @Test
+    fun classifyLoginIdentifier_andCandidateEmails_supportDirectFallbackAndAliases() {
+        val emailParsed = UserRepository.classifyLoginIdentifier("  Persona@Gmail.COM ")
+        assertEquals(UserRepository.Companion.LoginIdentifierKind.EMAIL, emailParsed?.kind)
+        assertEquals("persona@gmail.com", emailParsed?.normalizedKey)
+
+        val phoneParsed = UserRepository.classifyLoginIdentifier("+506 8888-7777")
+        assertEquals(UserRepository.Companion.LoginIdentifierKind.PHONE, phoneParsed?.kind)
+        assertEquals("88887777", phoneParsed?.normalizedKey)
+
+        val userParsed = UserRepository.classifyLoginIdentifier("  @Thiago_CR ")
+        assertEquals(UserRepository.Companion.LoginIdentifierKind.USERNAME, userParsed?.kind)
+        assertEquals("thiago_cr", userParsed?.normalizedKey)
+
+        // Direct email fallback works even when alias lookup is null
+        assertEquals(
+            listOf("persona@gmail.com"),
+            UserRepository.buildCandidateAuthEmails(directEmail = "persona@gmail.com", aliasEmail = null)
+        )
+        // Alias email tried first, direct email kept as fallback when they differ
+        assertEquals(
+            listOf("linked@vyb.cr", "persona@gmail.com"),
+            UserRepository.buildCandidateAuthEmails(directEmail = "persona@gmail.com", aliasEmail = "linked@vyb.cr")
+        )
+        // Deduplicated when alias and direct email match
+        assertEquals(
+            listOf("persona@gmail.com"),
+            UserRepository.buildCandidateAuthEmails(directEmail = "persona@gmail.com", aliasEmail = "PERSONA@gmail.com")
+        )
+    }
+
+    @Test
+    fun preferencesStore_remembersNonSensitiveLastLoginIdentifier() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = PreferencesStore(ctx)
+        store.setLastLoginIdentifier("  thiago@gmail.com ")
+        assertEquals("thiago@gmail.com", store.getLastLoginIdentifier())
+        store.setLastLoginIdentifier(null)
+        assertNull(store.getLastLoginIdentifier())
     }
 }

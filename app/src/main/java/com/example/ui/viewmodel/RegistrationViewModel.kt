@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AuthCredentialHelper
+import com.example.core.PreferencesStore
 import com.example.data.model.RegistrationStep
 import com.example.data.model.RegistrationUiModel
 import com.example.data.model.SinpeVisibility
@@ -233,6 +234,22 @@ class RegistrationViewModel(
                 }
             }
 
+            val savedLoginId = state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                ?: "@${state.cleanUsername}"
+            runCatching {
+                PreferencesStore(context.applicationContext).setLastLoginIdentifier(savedLoginId)
+            }
+            // Show Android Password Manager save prompt BEFORE saveFullProfile triggers navigation out of RegistrationScreen
+            if (!keepExistingPassword) {
+                AuthCredentialHelper.savePasswordCredentialDetailed(
+                    context = context,
+                    id = savedLoginId,
+                    password = cleanPassword
+                )
+            } else {
+                AuthCredentialHelper.commitAutofill(context)
+            }
+
             val result = userRepository.saveFullProfile(
                 displayName = state.displayName,
                 rawUsername = state.cleanUsername,
@@ -249,17 +266,7 @@ class RegistrationViewModel(
                 sinpeVisibility = state.sinpeVisibility
             )
             if (result.isSuccess) {
-                if (!keepExistingPassword) {
-                    val savedLoginId = state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                        ?: "@${state.cleanUsername}"
-                    AuthCredentialHelper.savePasswordCredential(
-                        context = context,
-                        id = savedLoginId,
-                        password = cleanPassword
-                    )
-                } else {
-                    AuthCredentialHelper.commitAutofill(context)
-                }
+                runCatching { userRepository.syncLinkedProvidersToFirestore() }
                 _uiState.update { it.copy(isSaving = false, password = "", confirmPassword = "") }
             } else {
                 _uiState.update {

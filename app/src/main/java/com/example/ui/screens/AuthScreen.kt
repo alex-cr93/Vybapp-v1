@@ -265,6 +265,10 @@ fun AuthScreen(
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
     var resetIdentifier by remember { mutableStateOf("") }
 
+    LaunchedEffect(context) {
+        authViewModel.loadRememberedIdentifier(context)
+    }
+
     LaunchedEffect(activity, isSplashFinished) {
         if (activity != null && isSplashFinished && !activity.isFinishing && !activity.isDestroyed) {
             delay(450L)
@@ -410,6 +414,58 @@ fun AuthScreen(
                     Spacer(Modifier.height(18.dp))
 
                     if (selectedTab == 0) {
+                        val rememberedHint = uiState.rememberedIdentifier
+                        if (!rememberedHint.isNullOrBlank()) {
+                            Surface(
+                                onClick = {
+                                    authViewModel.updateIdentifierInput(rememberedHint)
+                                    activity?.let {
+                                        authViewModel.requestSavedPasswordSignIn(it, silentAutoAttempt = false)
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                                    .testTag("remembered_account_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Key,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Última cuenta usada",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = vybColors.secondaryText
+                                        )
+                                        Text(
+                                            text = rememberedHint,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "Autocompletar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = uiState.identifierInput,
                             onValueChange = authViewModel::updateIdentifierInput,
