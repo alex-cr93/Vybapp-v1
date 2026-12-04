@@ -71,7 +71,7 @@ android {
     minSdk = 24
     targetSdk = 36
     versionCode = 2
-    versionName = "1.1.13"
+    versionName = "1.2.45"
 
     val escapedMapsKey = resolvedMapsApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedDebugToken = resolvedAppCheckDebugToken.replace("\\", "\\\\").replace("\"", "\\\"")
