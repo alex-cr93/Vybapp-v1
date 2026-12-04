@@ -9,6 +9,7 @@ import com.example.core.MediaUtils
 import com.example.core.PreferencesStore
 import com.example.data.model.Post
 import com.example.data.model.PostComment
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
 import com.example.data.model.Story
@@ -110,7 +111,7 @@ class FeedViewModel(
         )
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val storiesState: StateFlow<UiState<List<Story>>> = combine(
+    private val rawStoriesState: StateFlow<UiState<List<Story>>> = combine(
         allowedAuthorIdsInternal,
         _feedRefreshTick
     ) { allowedIds, _ -> allowedIds }
@@ -134,6 +135,24 @@ class FeedViewModel(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val storiesState: StateFlow<UiState<List<Story>>> = combine(
+        rawStoriesState,
+        allowedAuthorIds,
+        _authorProfiles
+    ) { state, allowedIds, profiles ->
+        when (state) {
+            is UiState.Success -> UiState.Success(
+                filterVisibleStories(
+                    stories = state.data,
+                    allowedAuthorIds = allowedIds,
+                    currentUserId = currentUserId,
+                    authorProfiles = profiles
+                )
+            )
+            else -> state
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val rawPostsState: StateFlow<UiState<List<Post>>> = combine(
@@ -281,6 +300,17 @@ class FeedViewModel(
         }
         viewModelScope.launch {
             rawPostsState.collect { state ->
+                if (state is UiState.Success) {
+                    val authorIds = state.data
+                        .map { it.authorId }
+                        .filter { it.isNotBlank() }
+                        .toSet()
+                    authorIds.forEach { ensureObservingAuthor(it) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            rawStoriesState.collect { state ->
                 if (state is UiState.Success) {
                     val authorIds = state.data
                         .map { it.authorId }
@@ -440,8 +470,12 @@ class FeedViewModel(
             _publishError.value = null
             preferencesStore.rememberComposerMediaUri(mediaUri.toString())
             _uploadProgress.value = 0.04f
-            _uploadStageLabel.value = "Procesando historia..."
-            val prep = MediaUtils.prepareMediaPayload(context, mediaUri) { prepProgress ->
+            _uploadStageLabel.value = "Procesando historia en alta resolución..."
+            val prep = MediaUtils.prepareMediaPayload(
+                context = context,
+                uri = mediaUri,
+                isHd = true
+            ) { prepProgress ->
                 _uploadProgress.value = (0.04f + prepProgress * 0.46f).coerceIn(0.04f, 0.50f)
             }
             if (prep.isFailure) {
@@ -472,10 +506,54 @@ class FeedViewModel(
     }
 
     fun markStoryViewed(story: Story) {
-        if (currentUserId in story.viewerUids) return
+        if (story.authorId == currentUserId || currentUserId in story.viewerUids) return
         viewModelScope.launch {
             feedRepository.markStoryViewed(story.id)
         }
+    }
+
+    fun updateStoryCaption(story: Story, newCaption: String, onSuccess: () -> Unit = {}) {
+        if (!canEditStoryCaption(story)) {
+            _actionError.value = "Solo puedes editar el texto durante la primera hora tras publicar."
+            return
+        }
+        viewModelScope.launch {
+            val res = feedRepository.updateStoryCaption(story.id, newCaption)
+            if (res.isSuccess) {
+                _actionMessage.value = "Comentario de historia actualizado."
+                onSuccess()
+            } else {
+                _actionError.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo actualizar el comentario de la historia."
+            }
+        }
+    }
+
+    suspend fun loadStoryViewers(viewerUids: List<String>, authorId: String): List<PublicUser> {
+        val targetUids = viewerUids
+            .filter { it.isNotBlank() && it != authorId }
+            .distinct()
+        if (targetUids.isEmpty()) return emptyList()
+        val cached = _authorProfiles.value
+        val results = mutableListOf<PublicUser>()
+        for (uid in targetUids) {
+            val profile = cached[uid] ?: userRepository.getPublicUser(uid)?.also { loaded ->
+                _authorProfiles.update { it + (uid to loaded) }
+            }
+            if (profile != null) {
+                results.add(profile)
+            } else {
+                results.add(
+                    PublicUser(
+                        id = uid,
+                        userId = uid,
+                        displayName = "Usuario VYB",
+                        username = "vyb"
+                    )
+                )
+            }
+        }
+        return results
     }
 
     fun deleteStory(story: Story, onSuccess: () -> Unit = {}) {
@@ -495,6 +573,16 @@ class FeedViewModel(
             val res = feedRepository.toggleLike(post)
             if (res.isFailure) {
                 _actionError.value = res.exceptionOrNull()?.localizedMessage ?: "Error al actualizar Me gusta."
+            }
+        }
+    }
+
+    fun togglePostReaction(post: Post, reactionKey: String) {
+        viewModelScope.launch {
+            val res = feedRepository.togglePostReaction(post, reactionKey)
+            if (res.isFailure) {
+                _actionError.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo guardar tu reacción."
             }
         }
     }
@@ -555,6 +643,14 @@ class FeedViewModel(
     }
 
     companion object {
+        const val STORY_CAPTION_EDIT_WINDOW_MS = 60L * 60L * 1000L
+
+        fun canEditStoryCaption(story: Story, nowMs: Long = System.currentTimeMillis()): Boolean {
+            val createdMs = story.createdAt?.toDate()?.time ?: return true
+            val elapsedMs = nowMs - createdMs
+            return elapsedMs in 0L..STORY_CAPTION_EDIT_WINDOW_MS || elapsedMs < 0L
+        }
+
         fun buildAllowedAuthorIds(currentUserId: String, contacts: List<SavedContact>): Set<String> =
             buildSet {
                 if (currentUserId.isNotBlank()) add(currentUserId)
@@ -566,7 +662,25 @@ class FeedViewModel(
         fun filterVisiblePosts(posts: List<Post>, allowedAuthorIds: Set<String>): List<Post> =
             posts.filter { it.authorId.isNotBlank() && it.authorId in allowedAuthorIds }
 
-        fun filterVisibleStories(stories: List<Story>, allowedAuthorIds: Set<String>): List<Story> =
-            stories.filter { it.authorId.isNotBlank() && it.authorId in allowedAuthorIds }
+        fun filterVisibleStories(
+            stories: List<Story>,
+            allowedAuthorIds: Set<String>,
+            currentUserId: String = "",
+            authorProfiles: Map<String, PublicUser> = emptyMap()
+        ): List<Story> = stories.filter { story ->
+            if (story.authorId.isBlank()) return@filter false
+            if (currentUserId.isNotBlank() && story.authorId == currentUserId) return@filter true
+            if (story.authorId !in allowedAuthorIds) return@filter false
+            val profile = authorProfiles[story.authorId]
+            val visibility = PrivacyVisibility.fromKey(
+                profile?.storiesVisibility,
+                fallback = PrivacyVisibility.CONTACTS
+            )
+            when (visibility) {
+                PrivacyVisibility.EVERYONE -> true
+                PrivacyVisibility.CONTACTS -> story.authorId in allowedAuthorIds
+                PrivacyVisibility.NOBODY -> false
+            }
+        }
     }
 }

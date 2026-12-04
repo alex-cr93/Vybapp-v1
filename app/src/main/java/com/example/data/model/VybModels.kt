@@ -139,6 +139,20 @@ enum class SinpeVisibility(
     }
 }
 
+enum class PrivacyVisibility(
+    val key: String,
+    val label: String
+) {
+    EVERYONE("everyone", "Todos"),
+    CONTACTS("contacts", "Solo contactos"),
+    NOBODY("nobody", "Nadie");
+
+    companion object {
+        fun fromKey(raw: String?, fallback: PrivacyVisibility = EVERYONE): PrivacyVisibility =
+            entries.firstOrNull { it.key == raw } ?: fallback
+    }
+}
+
 @Keep
 @Immutable
 @IgnoreExtraProperties
@@ -155,6 +169,12 @@ data class PublicUser(
     val sinpeVisibility: String = SinpeVisibility.CONTACTS_ONLY.key,
     val verified: Boolean = false,
     val postsCount: Long = 0L,
+    val isOnline: Boolean? = null,
+    val lastSeenAt: Timestamp? = null,
+    val presenceVisible: Boolean? = null,
+    val lastSeenVisibility: String? = null,
+    val onlineStatusVisibility: String? = null,
+    val storiesVisibility: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -178,6 +198,9 @@ data class PrivateUser(
     val liveLocationShowDistance: Boolean = true,
     val readReceipts: Boolean = true,
     val showOnlineStatus: Boolean = true,
+    val lastSeenVisibility: String = PrivacyVisibility.EVERYONE.key,
+    val onlineStatusVisibility: String = PrivacyVisibility.EVERYONE.key,
+    val storiesVisibility: String = PrivacyVisibility.CONTACTS.key,
     val soundEnabled: Boolean = true,
     val callAlertsEnabled: Boolean = true,
     val sinpeAlertsEnabled: Boolean = true,
@@ -276,6 +299,7 @@ data class Post(
     val mediaPreviewData: String? = null,
     val mediaAspectRatio: Double? = null,
     val likedBy: List<String> = emptyList(),
+    val reactions: Map<String, List<String>> = emptyMap(),
     val commentsCount: Long = 0L,
     val shareCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,

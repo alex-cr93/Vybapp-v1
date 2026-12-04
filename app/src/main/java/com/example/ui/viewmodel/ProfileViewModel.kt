@@ -18,6 +18,7 @@ import com.example.core.PasswordSaveOutcome
 import com.example.core.PreferencesStore
 import com.example.data.model.AiModelChoice
 import com.example.data.model.LiveLocationScope
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
@@ -313,6 +314,24 @@ class ProfileViewModel(
                 callAlertsEnabled = callAlertsEnabled,
                 sinpeAlertsEnabled = sinpeAlertsEnabled
             )
+        }
+    }
+
+    fun updateGranularPrivacyVisibility(
+        lastSeenVisibility: PrivacyVisibility,
+        onlineStatusVisibility: PrivacyVisibility,
+        storiesVisibility: PrivacyVisibility
+    ) {
+        viewModelScope.launch {
+            val res = userRepository.updateGranularPrivacyVisibility(
+                lastSeenVisibility = lastSeenVisibility,
+                onlineStatusVisibility = onlineStatusVisibility,
+                storiesVisibility = storiesVisibility
+            )
+            if (res.isFailure) {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo guardar tu configuración de privacidad."
+            }
         }
     }
 

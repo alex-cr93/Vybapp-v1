@@ -349,7 +349,7 @@ object MediaUtils {
             if (info.isVideo) {
                 extractVideoThumbnailBitmap(context, uri)
             } else {
-                decodeBitmapFromUri(context, uri, maxDim = 720)
+                decodeBitmapFromUri(context, uri, maxDim = 1280)
             }
         }
 

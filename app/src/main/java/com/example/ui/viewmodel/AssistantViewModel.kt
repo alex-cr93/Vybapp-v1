@@ -14,6 +14,7 @@ import com.example.data.model.ScannedReceipt
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.ToneVariants
 import com.example.data.repository.AiRepository
+import com.example.ui.components.GoogleAiAccessHelper
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.CancellationException
@@ -51,8 +52,19 @@ data class AssistantUiState(
 )
 
 class AssistantViewModel(
-    private val aiRepository: AiRepository = AiRepository()
+    private val aiRepository: AiRepository = AiRepository(),
+    private val isGoogleLinkedProvider: () -> Boolean = { GoogleAiAccessHelper.isGoogleLinked() }
 ) : ViewModel() {
+
+    private fun requireGoogleLinkedForAi(): Boolean {
+        if (isGoogleLinkedProvider()) return true
+        _uiState.update {
+            it.copy(
+                errorMessage = "Vincula tu cuenta de Google para activar las funciones de Gemini IA."
+            )
+        }
+        return false
+    }
 
     private val _uiState = MutableStateFlow(AssistantUiState())
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
@@ -93,6 +105,7 @@ class AssistantViewModel(
         privateAreaLabel: String? = null
     ) {
         if (_uiState.value.isStreaming) return
+        if (!requireGoogleLinkedForAi()) return
         val clean = prompt.trim()
         if (clean.isBlank() && imageUri == null) return
 
@@ -200,6 +213,7 @@ class AssistantViewModel(
     }
 
     fun summarizeMessages(modelChoice: AiModelChoice, messages: List<ChatMessage>) {
+        if (!requireGoogleLinkedForAi()) return
         val transcript = buildSanitizedTranscript(messages)
         if (transcript.isBlank()) {
             _uiState.update { it.copy(errorMessage = "No hay mensajes suficientes en este chat para resumir.") }
@@ -250,6 +264,7 @@ class AssistantViewModel(
     }
 
     fun generateToneVariants(modelChoice: AiModelChoice, draft: String) {
+        if (!requireGoogleLinkedForAi()) return
         if (draft.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Escribe un borrador primero para transformarlo.") }
             return
@@ -271,6 +286,7 @@ class AssistantViewModel(
     }
 
     fun scanReceipt(context: Context, modelChoice: AiModelChoice, imageUri: Uri, peopleCount: Int) {
+        if (!requireGoogleLinkedForAi()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isToolLoading = true, scannedReceipt = null, errorMessage = null) }
             val bitmap = MediaUtils.decodeBitmapFromUri(context, imageUri, maxDim = 1024)

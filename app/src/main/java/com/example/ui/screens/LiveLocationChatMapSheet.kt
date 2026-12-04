@@ -62,12 +62,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +82,7 @@ import com.example.R
 import com.example.core.LiveLocationCluster
 import com.example.core.LiveLocationClusterer
 import com.example.core.LocationHelper
+import com.example.core.MapAvatarMarkerRenderer
 import com.example.core.MapsConfigHelper
 import com.example.core.PermissionDenialBottomSheet
 import com.example.core.PermissionFeature
@@ -96,6 +99,7 @@ import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
+import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
@@ -103,6 +107,7 @@ import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerComposable
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.rememberCameraPositionState
@@ -406,6 +411,44 @@ fun LiveLocationChatMapSheet(
             shares = activeShares,
             zoomLevel = cameraPositionState.position.zoom
         )
+    }
+
+    // Asynchronously load real profile photos (both https:// and data:image base64) into crisp Google Maps BitmapDescriptors
+    val markerAvatarSignature = remember(clusters, currentUid, vybColors.isDark, isMapLoaded) {
+        clusters.joinToString("|") { c ->
+            "${c.id}:${c.members.size}:${c.primaryMember.userId}:${c.primaryMember.displayName}:${c.primaryMember.avatarUrl.orEmpty()}"
+        } + "|dark=${vybColors.isDark}|loaded=$isMapLoaded"
+    }
+    val markerIcons by produceState<Map<String, BitmapDescriptor>>(
+        initialValue = emptyMap(),
+        key1 = markerAvatarSignature,
+        key2 = hasValidMapsKey
+    ) {
+        if (!hasValidMapsKey || clusters.isEmpty()) return@produceState
+        val built = mutableMapOf<String, BitmapDescriptor>()
+        clusters.forEach { cluster ->
+            val descriptor = if (cluster.isCluster) {
+                MapAvatarMarkerRenderer.buildClusterPinDescriptor(
+                    context = context,
+                    primaryAvatarUrl = cluster.primaryMember.avatarUrl,
+                    memberCount = cluster.members.size,
+                    isDarkTheme = vybColors.isDark
+                )
+            } else {
+                val member = cluster.primaryMember
+                MapAvatarMarkerRenderer.buildUserPinDescriptor(
+                    context = context,
+                    avatarUrl = member.avatarUrl,
+                    displayName = member.displayName,
+                    isSelf = member.userId == currentUid,
+                    isDarkTheme = vybColors.isDark
+                )
+            }
+            if (descriptor != null) {
+                built[cluster.id] = descriptor
+            }
+        }
+        value = built
     }
 
     fun tryStartWithPrivacyRules() {
@@ -749,49 +792,91 @@ fun LiveLocationChatMapSheet(
                 ) {
                     clusters.forEach { cluster ->
                         val pos = LatLng(cluster.latitude, cluster.longitude)
+                        val renderedIcon = markerIcons[cluster.id]
                         if (cluster.isCluster) {
                             val clusterMarkerState = remember(cluster.id) { MarkerState(position = pos) }
                             LaunchedEffect(pos) { clusterMarkerState.position = pos }
-                            MarkerComposable(
-                                keys = arrayOf<Any>(cluster.id, cluster.members.size, cluster.latitude, cluster.longitude),
-                                state = clusterMarkerState,
-                                onClick = {
-                                    val nextZoom = (cameraPositionState.position.zoom + 2.2f).coerceAtMost(19f)
-                                    scope.launch {
-                                        runCatching {
-                                            cameraPositionState.animate(
-                                                CameraUpdateFactory.newLatLngZoom(pos, nextZoom)
-                                            )
+                            if (renderedIcon != null) {
+                                Marker(
+                                    state = clusterMarkerState,
+                                    icon = renderedIcon,
+                                    anchor = Offset(0.5f, 0.5f),
+                                    title = "${cluster.members.size} personas cercanas",
+                                    onClick = {
+                                        val nextZoom = (cameraPositionState.position.zoom + 2.2f).coerceAtMost(19f)
+                                        scope.launch {
+                                            runCatching {
+                                                cameraPositionState.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(pos, nextZoom)
+                                                )
+                                            }
                                         }
+                                        true
                                     }
-                                    true
+                                )
+                            } else {
+                                MarkerComposable(
+                                    keys = arrayOf<Any>(cluster.id, cluster.members.size, cluster.latitude, cluster.longitude),
+                                    state = clusterMarkerState,
+                                    onClick = {
+                                        val nextZoom = (cameraPositionState.position.zoom + 2.2f).coerceAtMost(19f)
+                                        scope.launch {
+                                            runCatching {
+                                                cameraPositionState.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(pos, nextZoom)
+                                                )
+                                            }
+                                        }
+                                        true
+                                    }
+                                ) {
+                                    ClusterAvatarMarkerBadge(cluster = cluster)
                                 }
-                            ) {
-                                ClusterAvatarMarkerBadge(cluster = cluster)
                             }
                         } else {
                             val member = cluster.primaryMember
                             val memberMarkerState = remember(member.userId) { MarkerState(position = pos) }
                             LaunchedEffect(pos) { memberMarkerState.position = pos }
-                            MarkerComposable(
-                                keys = arrayOf<Any>(member.userId, member.latitude, member.longitude, member.avatarUrl ?: ""),
-                                state = memberMarkerState,
-                                onClick = {
-                                    focusedShareUid = member.userId
-                                    scope.launch {
-                                        runCatching {
-                                            cameraPositionState.animate(
-                                                CameraUpdateFactory.newLatLngZoom(pos, 16f)
-                                            )
+                            if (renderedIcon != null) {
+                                Marker(
+                                    state = memberMarkerState,
+                                    icon = renderedIcon,
+                                    anchor = Offset(0.5f, 0.72f),
+                                    title = if (member.userId == currentUid) "Tú" else member.displayName,
+                                    snippet = "Ubicación en tiempo real",
+                                    onClick = {
+                                        focusedShareUid = member.userId
+                                        scope.launch {
+                                            runCatching {
+                                                cameraPositionState.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(pos, 16f)
+                                                )
+                                            }
                                         }
+                                        true
                                     }
-                                    true
-                                }
-                            ) {
-                                UserAvatarMapMarker(
-                                    share = member,
-                                    isSelf = member.userId == currentUid
                                 )
+                            } else {
+                                MarkerComposable(
+                                    keys = arrayOf<Any>(member.userId, member.latitude, member.longitude, member.avatarUrl ?: ""),
+                                    state = memberMarkerState,
+                                    onClick = {
+                                        focusedShareUid = member.userId
+                                        scope.launch {
+                                            runCatching {
+                                                cameraPositionState.animate(
+                                                    CameraUpdateFactory.newLatLngZoom(pos, 16f)
+                                                )
+                                            }
+                                        }
+                                        true
+                                    }
+                                ) {
+                                    UserAvatarMapMarker(
+                                        share = member,
+                                        isSelf = member.userId == currentUid
+                                    )
+                                }
                             }
                         }
                     }

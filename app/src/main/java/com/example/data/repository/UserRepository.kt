@@ -7,6 +7,7 @@ import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.data.model.DirectoryEntry
 import com.example.data.model.LiveLocationScope
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
@@ -232,6 +233,9 @@ class UserRepository(
             require(trimmedPhoneInput.isEmpty() || cleanPhone != null) {
                 "El número de teléfono debe tener exactamente 8 dígitos (formato XXXX-XXXX)."
             }
+            require(cleanEmail == null || (cleanEmail.contains("@") && cleanEmail.contains(".") && !cleanEmail.contains(" "))) {
+                "Ingresa un correo electrónico válido."
+            }
 
             val existingPublic = db.collection("users_public").document(uid).get().await()
             val existingPrivate = db.collection("users_private").document(uid).get().await()
@@ -273,11 +277,17 @@ class UserRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 safeAvatarUrl?.let { publicUpdates["avatarUrl"] = it }
-                locationLabel?.trim()?.take(80)?.takeIf { it.isNotBlank() }?.let {
-                    publicUpdates["locationLabel"] = it
+                val trimmedLoc = locationLabel?.trim()?.take(80)
+                if (!trimmedLoc.isNullOrBlank()) {
+                    publicUpdates["locationLabel"] = trimmedLoc
+                } else if (locationLabel != null && existingPublic.contains("locationLabel")) {
+                    publicUpdates["locationLabel"] = FieldValue.delete()
                 }
-                bio?.trim()?.take(240)?.takeIf { it.isNotBlank() }?.let {
-                    publicUpdates["bio"] = it
+                val trimmedBio = bio?.trim()?.take(240)
+                if (!trimmedBio.isNullOrBlank()) {
+                    publicUpdates["bio"] = trimmedBio
+                } else if (bio != null && existingPublic.contains("bio")) {
+                    publicUpdates["bio"] = FieldValue.delete()
                 }
                 if (exposePublicSinpe) {
                     publicUpdates["sinpeBank"] = cleanBank
@@ -997,6 +1007,81 @@ class UserRepository(
         }
     }
 
+    suspend fun updatePresence(
+        isOnline: Boolean,
+        showOnlineStatus: Boolean,
+        lastSeenVisibility: PrivacyVisibility = if (showOnlineStatus) PrivacyVisibility.EVERYONE else PrivacyVisibility.NOBODY,
+        onlineStatusVisibility: PrivacyVisibility = if (showOnlineStatus) PrivacyVisibility.EVERYONE else PrivacyVisibility.NOBODY
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val allowOnline = onlineStatusVisibility != PrivacyVisibility.NOBODY
+            val allowLastSeen = lastSeenVisibility != PrivacyVisibility.NOBODY
+            val updates = buildMap<String, Any> {
+                put("isOnline", isOnline && allowOnline)
+                put("presenceVisible", allowOnline || allowLastSeen)
+                put("onlineStatusVisibility", onlineStatusVisibility.key)
+                put("lastSeenVisibility", lastSeenVisibility.key)
+                put(
+                    "lastSeenAt",
+                    if (allowLastSeen) FieldValue.serverTimestamp() else FieldValue.delete()
+                )
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("users_public").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Presence is best-effort and may run before profile creation completes.
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun updateGranularPrivacyVisibility(
+        lastSeenVisibility: PrivacyVisibility,
+        onlineStatusVisibility: PrivacyVisibility,
+        storiesVisibility: PrivacyVisibility
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val anyPresenceVisible =
+                lastSeenVisibility != PrivacyVisibility.NOBODY || onlineStatusVisibility != PrivacyVisibility.NOBODY
+            db.collection("users_private").document(uid).update(
+                mapOf(
+                    "lastSeenVisibility" to lastSeenVisibility.key,
+                    "onlineStatusVisibility" to onlineStatusVisibility.key,
+                    "storiesVisibility" to storiesVisibility.key,
+                    "showOnlineStatus" to anyPresenceVisible,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val pubUpdates = buildMap<String, Any> {
+                put("lastSeenVisibility", lastSeenVisibility.key)
+                put("onlineStatusVisibility", onlineStatusVisibility.key)
+                put("storiesVisibility", storiesVisibility.key)
+                put("presenceVisible", anyPresenceVisible)
+                put("isOnline", onlineStatusVisibility != PrivacyVisibility.NOBODY)
+                put(
+                    "lastSeenAt",
+                    if (lastSeenVisibility != PrivacyVisibility.NOBODY) {
+                        FieldValue.serverTimestamp()
+                    } else {
+                        FieldValue.delete()
+                    }
+                )
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("users_public").document(uid).update(pubUpdates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePrivacySettings(
         readReceipts: Boolean,
         showOnlineStatus: Boolean,
@@ -1393,13 +1478,14 @@ class UserRepository(
         return try {
             user.linkWithCredential(credential).await()
             runCatching { user.reload().await() }
+            runCatching { user.getIdToken(true).await() }
             syncLinkedProvidersToFirestore()
             Result.success(getLinkedProviderIds())
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseAuthUserCollisionException) {
             Result.failure(
-                IllegalStateException("Este método de acceso ya está vinculado a otra cuenta de VYB.")
+                IllegalStateException("Esta cuenta de Google ya está vinculada a otro perfil de VYB. Inicia sesión con ella o elige otra cuenta.")
             )
         } catch (e: Exception) {
             Result.failure(
@@ -1430,6 +1516,10 @@ class UserRepository(
     suspend fun linkGoogleIdTokenToCurrentUser(idToken: String): Result<List<String>> {
         if (idToken.isBlank()) {
             return Result.failure(IllegalArgumentException("Token de Google inválido."))
+        }
+        if (GoogleAuthProvider.PROVIDER_ID in getLinkedProviderIds()) {
+            syncLinkedProvidersToFirestore()
+            return Result.success(getLinkedProviderIds())
         }
         return linkCredentialToCurrentUser(GoogleAuthProvider.getCredential(idToken, null))
     }

@@ -60,6 +60,14 @@ class VybMessagingService : FirebaseMessagingService() {
         val data = remoteMessage.data
         val notif = remoteMessage.notification
         val rawType = (data["channelType"] ?: data["type"] ?: "chat").trim().lowercase()
+        val callId = data["callId"]?.takeIf { it.isNotBlank() }
+
+        // Silent cancellation push when caller hangs up while callee's app is closed
+        if (rawType == "call_cancel" && callId != null) {
+            NotificationHelper.cancelNotification(appContext, "call_$callId".hashCode())
+            return
+        }
+
         val channelType = when (rawType) {
             "call", "sinpe", "request", "buzz" -> rawType
             else -> "chat"
@@ -87,6 +95,7 @@ class VybMessagingService : FirebaseMessagingService() {
             ?: when {
                 rawType == "live_location" -> "Compartió su ubicación en tiempo real."
                 channelType == "buzz" -> "Te envió un bip"
+                channelType == "call" -> "Tienes una llamada entrante en VYB."
                 else -> "Tienes un mensaje nuevo en VYB."
             }
 
@@ -102,12 +111,16 @@ class VybMessagingService : FirebaseMessagingService() {
             return
         }
 
-        val eventKey = data["eventId"]?.takeIf { it.isNotBlank() }
-            ?: messageId?.let { "msg_${targetChatId.orEmpty()}_$it" }
-            ?: "fcm_${remoteMessage.messageId ?: "${channelType}_${targetChatId.orEmpty()}_${remoteMessage.sentTime}_${body.hashCode()}"}"
+        val eventKey = when {
+            channelType == "call" && callId != null -> "call_$callId"
+            else -> data["eventId"]?.takeIf { it.isNotBlank() }
+                ?: messageId?.let { "msg_${targetChatId.orEmpty()}_$it" }
+                ?: "fcm_${remoteMessage.messageId ?: "${channelType}_${targetChatId.orEmpty()}_${remoteMessage.sentTime}_${body.hashCode()}"}"
+        }
 
         val isViewingTargetChatInForeground =
-            ActiveChatTracker.isAppForeground &&
+            channelType != "call" &&
+                ActiveChatTracker.isAppForeground &&
                 targetChatId != null &&
                 ActiveChatTracker.activeChatId == targetChatId
 

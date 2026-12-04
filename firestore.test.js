@@ -2126,4 +2126,282 @@ test("26. Live location sharing supports atomic transaction updates, coordinate 
   );
 });
 
+test("Public user presence fields can only be updated by owner and validate types", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      quickStatus: "Disponible",
+      verified: false,
+      postsCount: 0,
+      isOnline: true,
+      presenceVisible: true,
+      lastSeenAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner can mark offline and update lastSeenAt
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      isOnline: false,
+      presenceVisible: true,
+      lastSeenAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Owner can hide presence
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      isOnline: false,
+      presenceVisible: false,
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob cannot modify Alice's presence
+  await assertFails(
+    bobDb.collection("users_public").doc(ALICE_UID).update({
+      isOnline: true,
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Story caption editing is allowed within 60 minutes of creation and denied after 60 minutes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const recentTs = new Date(Date.now() - 5 * 60 * 1000);
+  const expiredEditTs = new Date(Date.now() - 65 * 60 * 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_recent").set({
+      authorId: ALICE_UID,
+      authorName: "Alicia",
+      authorUsername: "alicia_cr",
+      authorVerified: false,
+      mediaType: "image",
+      caption: "Inicial",
+      viewerUids: [],
+      active: true,
+      expiresAt: futureDate(),
+      createdAt: recentTs,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_old").set({
+      authorId: ALICE_UID,
+      authorName: "Alicia",
+      authorUsername: "alicia_cr",
+      authorVerified: false,
+      mediaType: "image",
+      caption: "Hace mas de 1 hora",
+      viewerUids: [],
+      active: true,
+      expiresAt: futureDate(),
+      createdAt: expiredEditTs,
+    })
+  );
+
+  // Author can edit caption within 60 minutes
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_recent").update({
+      caption: "Editado a tiempo",
+    })
+  );
+
+  // Another user cannot edit Alice's story caption
+  await assertFails(
+    bobDb.collection("stories").doc("story_recent").update({
+      caption: "Intento de Bob",
+    })
+  );
+
+  // Author CANNOT edit caption after 60 minutes
+  await assertFails(
+    aliceDb.collection("stories").doc("story_old").update({
+      caption: "Editado tarde",
+    })
+  );
+
+  // Author can still deactivate an older story
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_old").update({
+      active: false,
+    })
+  );
+});
+
+test("Granular privacy visibility fields allow everyone/contacts/nobody and reject invalid values", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_priv",
+      quickStatus: "Disponible",
+      verified: false,
+      postsCount: 0,
+      lastSeenVisibility: "contacts",
+      onlineStatusVisibility: "everyone",
+      storiesVisibility: "contacts",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users_private").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      readReceipts: true,
+      showOnlineStatus: true,
+      lastSeenVisibility: "contacts",
+      onlineStatusVisibility: "everyone",
+      storiesVisibility: "contacts",
+      soundEnabled: true,
+      callAlertsEnabled: true,
+      sinpeAlertsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid update to nobody
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      lastSeenVisibility: "nobody",
+      onlineStatusVisibility: "nobody",
+      storiesVisibility: "nobody",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users_private").doc(ALICE_UID).update({
+      lastSeenVisibility: "nobody",
+      onlineStatusVisibility: "nobody",
+      storiesVisibility: "nobody",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Invalid enum rejected
+  await assertFails(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      lastSeenVisibility: "friends_of_friends",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users_private").doc(ALICE_UID).update({
+      storiesVisibility: "public_all",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Another user cannot update Alice's visibility
+  await assertFails(
+    bobDb.collection("users_public").doc(ALICE_UID).update({
+      onlineStatusVisibility: "everyone",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Posts allow custom VYB reactions per user and reject spoofing or unknown reaction keys", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate();
+
+  // Bob adds Alice as a contact so Bob can access Alice's posts
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("contacts").doc(ALICE_UID).set({
+      contactUid: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_react_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alicia",
+      authorUsername: "alicia_cr",
+      authorVerified: false,
+      text: "Que chiva el atardecer!",
+      hashtags: ["#puravida"],
+      mediaType: "none",
+      likedBy: [],
+      reactions: {},
+      commentsCount: 0,
+      shareCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob adds pura_vida reaction
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_react_1").update({
+      reactions: { pura_vida: [BOB_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob switches from pura_vida to que_chiva
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_react_1").update({
+      reactions: { pura_vida: [], que_chiva: [BOB_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Alice adds buena_vibra while preserving Bob's que_chiva
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_react_1").update({
+      reactions: { pura_vida: [], que_chiva: [BOB_UID], buena_vibra: [ALICE_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob cannot spoof Alice's UID or remove Alice's reaction
+  await assertFails(
+    bobDb.collection("posts").doc("post_react_1").update({
+      reactions: { pura_vida: [], que_chiva: [BOB_UID], buena_vibra: [] },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Invalid reaction key is rejected
+  await assertFails(
+    bobDb.collection("posts").doc("post_react_1").update({
+      reactions: { heart_custom: [BOB_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Charlie (not a contact) cannot react
+  await assertFails(
+    charlieDb.collection("posts").doc("post_react_1").update({
+      reactions: { pura_vida: [CHARLIE_UID], que_chiva: [BOB_UID], buena_vibra: [ALICE_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+
+
 

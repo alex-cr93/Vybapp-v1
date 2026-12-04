@@ -69,6 +69,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -108,9 +109,11 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
@@ -132,7 +135,10 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.example.ui.components.VybEmojiPickerPanel
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -208,6 +214,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -231,6 +239,7 @@ import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRequest
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
@@ -268,6 +277,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -923,7 +934,8 @@ private fun ChatListView(
                                     null
                                 }
                                 val livePeer = peerUid?.let { peerProfiles[it] }
-                                val isPeerOnline = livePeer?.quickStatus == "Disponible"
+                                val isPeerSavedContact = peerUid != null && contacts.any { it.contactUid == peerUid }
+                                val isPeerOnline = isPeerOnlineVisible(livePeer, isSavedContact = isPeerSavedContact)
                                 val displayTitle = livePeer?.displayName?.takeIf { it.isNotBlank() }
                                     ?: ChatViewModel.resolveChatDisplayTitle(chat, currentUser.userId)
                                 val peerAvatar = livePeer?.avatarUrl?.takeIf { it.isNotBlank() }
@@ -994,8 +1006,7 @@ private fun ChatListView(
                                                 avatarUrl = peerAvatar,
                                                 displayName = displayTitle,
                                                 size = 50.dp,
-                                                showGradientRing = unread > 0L,
-                                                isVerified = livePeer?.verified == true
+                                                showGradientRing = unread > 0L
                                             )
                                             if (isPeerOnline) {
                                                 Box(
@@ -1440,8 +1451,7 @@ private enum class VoiceDraftStage {
 
 private enum class SpotlightMode {
     REACTION,
-    MENU,
-    MENU_WITH_REACTIONS
+    MENU
 }
 
 private enum class RecentMediaFilter(val label: String) {
@@ -1495,6 +1505,9 @@ private fun ChatRoomScreen(
         ?: ChatViewModel.resolveChatDisplayTitle(chat, currentUser.userId)
     val peerAvatar = livePeer?.avatarUrl?.takeIf { it.isNotBlank() }
         ?: ChatViewModel.resolvePeerAvatar(chat, currentUser.userId)
+
+    val roomPrefsStore = remember(context) { PreferencesStore(context) }
+    val hiddenMessageIds by roomPrefsStore.hiddenMessageIds.collectAsStateWithLifecycle(initialValue = emptySet())
 
     var messageDraft by remember { mutableStateOf("") }
     var selectedBombSec by remember { mutableStateOf<Int?>(null) }
@@ -2065,6 +2078,28 @@ private fun ChatRoomScreen(
                         statusText = livePeer?.quickStatus
                     )
                     Spacer(Modifier.width(10.dp))
+                    val presenceSubtitle = remember(
+                        chat.chatType,
+                        chat.participantUids.size,
+                        livePeer?.isOnline,
+                        livePeer?.lastSeenAt,
+                        livePeer?.presenceVisible,
+                        livePeer?.onlineStatusVisibility,
+                        livePeer?.lastSeenVisibility,
+                        savedContacts
+                    ) {
+                        if (chat.chatType == "group") {
+                            "${chat.participantUids.size} participantes · Toca para ver"
+                        } else {
+                            val isPeerSavedContact = peerUid != null && savedContacts.any { it.contactUid == peerUid }
+                            formatPeerPresenceLabel(livePeer, isSavedContact = isPeerSavedContact)
+                        }
+                    }
+                    val isDirectPeerOnline = chat.chatType == "direct" &&
+                        isPeerOnlineVisible(
+                            peer = livePeer,
+                            isSavedContact = peerUid != null && savedContacts.any { it.contactUid == peerUid }
+                        )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = title,
@@ -2073,18 +2108,30 @@ private fun ChatRoomScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = if (chat.chatType == "group") {
-                                "${chat.participantUids.size} participantes · Toca para ver"
-                            } else {
-                                livePeer?.quickStatus?.takeIf { it.isNotBlank() }?.let { "Chat directo · $it" }
-                                    ?: "Chat directo · Ver perfil"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = vybColors.secondaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!presenceSubtitle.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isDirectPeerOnline) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(vybColors.sageGreen)
+                                    )
+                                }
+                                Text(
+                                    text = presenceSubtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isDirectPeerOnline) vybColors.sageGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isDirectPeerOnline) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("chat_room_presence_label")
+                                )
+                            }
+                        }
                     }
                 }
                 if (chat.chatType == "direct" && peerUid != null) {
@@ -2357,8 +2404,11 @@ private fun ChatRoomScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
-            val groupingMetas = remember(messages, todayKey) {
-                List(messages.size) { i -> ChatViewModel.computeMessageGroupingMeta(messages, i) }
+            val visibleMessages = remember(messages, hiddenMessageIds) {
+                if (hiddenMessageIds.isEmpty()) messages else messages.filterNot { it.id in hiddenMessageIds }
+            }
+            val groupingMetas = remember(visibleMessages, todayKey) {
+                List(visibleMessages.size) { i -> ChatViewModel.computeMessageGroupingMeta(visibleMessages, i) }
             }
 
             LazyColumn(
@@ -2384,18 +2434,18 @@ private fun ChatRoomScreen(
                         illustration = EmptyIllustrationKind.CHATS
                     )
                 }
-            } else if (messages.isEmpty()) {
+            } else if (visibleMessages.isEmpty()) {
                 item(key = "chat_empty_state", contentType = "empty_state") {
                     EmptyStateView(
                         title = "Conversación lista",
-                        subtitle = "Envía tu primer mensaje, usa modo bomba, /dividir [monto] o menciona @vyb.",
+                        subtitle = "Envía tu primer mensaje o comparte una foto en esta conversación.",
                         illustration = EmptyIllustrationKind.CHATS
                     )
                 }
             }
 
             itemsIndexed(
-                items = messages,
+                items = visibleMessages,
                 key = { _, msg -> msg.id },
                 contentType = { _, msg -> msg.messageType }
             ) { index, msg ->
@@ -2457,8 +2507,9 @@ private fun ChatRoomScreen(
                             val openMenuSpotlight: () -> Unit = {
                                 bubbleBoundsInWindow?.let { rect ->
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    reactionBarController.dismiss()
                                     spotlightAnchorBounds = rect
-                                    spotlightTarget = msg to SpotlightMode.MENU_WITH_REACTIONS
+                                    spotlightTarget = msg to SpotlightMode.MENU
                                 }
                             }
                             val hasActiveReactions = remember(msg.reactions, currentUser.userId) {
@@ -2988,7 +3039,7 @@ private fun ChatRoomScreen(
                                     text = when {
                                         editingMessage != null -> "Edita tu mensaje..."
                                         selectedBombSec != null -> "Mensaje bomba (${selectedBombSec}s)..."
-                                        else -> "Escribe un mensaje, /dividir o @vyb..."
+                                        else -> "Escribe un mensaje..."
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -3345,8 +3396,8 @@ private fun ChatRoomScreen(
         BackHandler(enabled = true) {
             dismissSpotlight()
         }
-        val showReactionsBar = mode == SpotlightMode.REACTION || mode == SpotlightMode.MENU_WITH_REACTIONS
-        val showMenuCard = mode == SpotlightMode.MENU || mode == SpotlightMode.MENU_WITH_REACTIONS
+        val showReactionsBar = mode == SpotlightMode.REACTION
+        val showMenuCard = mode == SpotlightMode.MENU
 
         BoxWithConstraints(
             modifier = Modifier
@@ -3363,7 +3414,7 @@ private fun ChatRoomScreen(
                 .testTag("chat_spotlight_overlay")
         ) {
             val topReservePx = with(density) { (if (showReactionsBar) 148.dp else 36.dp).roundToPx() }
-            val bottomReservePx = with(density) { (if (showMenuCard) 220.dp else 88.dp).roundToPx() }
+            val bottomReservePx = with(density) { (if (showMenuCard) 260.dp else 88.dp).roundToPx() }
             val containerHeightPx = with(density) { maxHeight.roundToPx() }
             val rawRelTopPx = (rawBounds.top - roomRootTopInWindow).roundToInt()
             val bubbleHeightPx = rawBounds.height().coerceAtLeast(with(density) { 48.dp.roundToPx() })
@@ -3408,8 +3459,7 @@ private fun ChatRoomScreen(
                         },
                         {
                             if (spotlightTarget?.first?.id == targetMsg.id &&
-                                (spotlightTarget?.second == SpotlightMode.REACTION ||
-                                    spotlightTarget?.second == SpotlightMode.MENU_WITH_REACTIONS)
+                                spotlightTarget?.second == SpotlightMode.REACTION
                             ) {
                                 spotlightTarget = null
                             }
@@ -3505,19 +3555,25 @@ private fun ChatRoomScreen(
                     ) {
                         SpotlightQuickActionsCard(
                             message = targetMsg,
-                            canEdit = ChatViewModel.canEditMessage(targetMsg, currentUser.userId),
-                            remainingEditMinutes = ChatViewModel.remainingEditMinutes(targetMsg),
                             canDeleteForEveryone = targetMsg.senderId == currentUser.userId && targetMsg.deletedForEveryone != true,
+                            onReply = {
+                                editingMessage = null
+                                replyToMessage = targetMsg
+                                spotlightTarget = null
+                            },
                             onCopy = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("Mensaje VYB", targetMsg.text))
                                 Toast.makeText(context, "Mensaje copiado", Toast.LENGTH_SHORT).show()
                                 spotlightTarget = null
                             },
-                            onEdit = {
-                                editingMessage = targetMsg
-                                messageDraft = targetMsg.text
+                            onDeleteForMe = {
+                                val idToHide = targetMsg.id
                                 spotlightTarget = null
+                                scope.launch {
+                                    roomPrefsStore.hideMessageForMe(idToHide)
+                                }
+                                Toast.makeText(context, "Mensaje eliminado para ti", Toast.LENGTH_SHORT).show()
                             },
                             onRequestDeleteForEveryone = {
                                 confirmDeleteMsg = targetMsg
@@ -3579,11 +3635,12 @@ private fun ChatRoomScreen(
         }
     }
 
-    // Expandable WhatsApp-style bottom attachment sheet ('+' button)
+    // Material 3 bottom attachment sheet ('+' button)
     if (showAttachmentSheet) {
         AttachmentOptionsSheet(
             recentMessages = messages,
             isBusy = isSendingAttachmentAction,
+            remainingBuzzes = remainingBuzzes,
             onDismiss = { showAttachmentSheet = false },
             onPickPhotos = {
                 mediaPicker.launch(
@@ -3631,6 +3688,10 @@ private fun ChatRoomScreen(
             onSplitBill = {
                 showAttachmentSheet = false
                 showBillSplitterSheet = true
+            },
+            onSendBuzz = {
+                showAttachmentSheet = false
+                requestSendBuzz()
             },
             onSelectRecentMedia = { recentMsg ->
                 showAttachmentSheet = false
@@ -4207,6 +4268,46 @@ private fun BombTimerPill(
     }
 }
 
+internal fun isPeerOnlineVisible(peer: PublicUser?, isSavedContact: Boolean = true): Boolean {
+    if (peer == null || peer.isOnline != true || peer.presenceVisible == false) return false
+    val visibility = peer.onlineStatusVisibility
+        ?.let { PrivacyVisibility.fromKey(it) }
+        ?: PrivacyVisibility.EVERYONE
+    return when (visibility) {
+        PrivacyVisibility.EVERYONE -> true
+        PrivacyVisibility.CONTACTS -> isSavedContact
+        PrivacyVisibility.NOBODY -> false
+    }
+}
+
+internal fun formatPeerPresenceLabel(peer: PublicUser?, isSavedContact: Boolean = true): String? {
+    if (peer == null || peer.presenceVisible == false) return null
+    if (isPeerOnlineVisible(peer, isSavedContact)) return "En línea"
+    val lastSeenVisibility = peer.lastSeenVisibility
+        ?.let { PrivacyVisibility.fromKey(it) }
+        ?: PrivacyVisibility.EVERYONE
+    val canShowLastSeen = when (lastSeenVisibility) {
+        PrivacyVisibility.EVERYONE -> true
+        PrivacyVisibility.CONTACTS -> isSavedContact
+        PrivacyVisibility.NOBODY -> false
+    }
+    if (!canShowLastSeen) return null
+    val lastSeenDate = peer.lastSeenAt?.toDate() ?: return null
+    val nowCal = java.util.Calendar.getInstance()
+    val seenCal = java.util.Calendar.getInstance().apply { time = lastSeenDate }
+    val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val sameYear = nowCal.get(java.util.Calendar.YEAR) == seenCal.get(java.util.Calendar.YEAR)
+    val dayDiff = nowCal.get(java.util.Calendar.DAY_OF_YEAR) - seenCal.get(java.util.Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dayDiff == 0 -> "Última vez hoy a las ${timeFmt.format(lastSeenDate)}"
+        sameYear && dayDiff == 1 -> "Última vez ayer a las ${timeFmt.format(lastSeenDate)}"
+        else -> {
+            val dateFmt = SimpleDateFormat("d MMM, HH:mm", Locale("es", "CR"))
+            "Última vez ${dateFmt.format(lastSeenDate)}"
+        }
+    }
+}
+
 @Composable
 private fun PendingMediaDraftBar(
     uri: Uri,
@@ -4222,41 +4323,34 @@ private fun PendingMediaDraftBar(
     onCancel: () -> Unit,
     onSend: () -> Unit
 ) {
-    val vybColors = LocalVybColors.current
     val presets = listOf(5, 15, 30, 60)
     val isCustomActive = selectedBombSec != null && selectedBombSec !in presets
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(vybColors.chatCanvas)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = { if (!isSending) onCancel() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (selectedBombSec != null) {
-                    Color(0xFF4F46E5).copy(alpha = 0.78f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                }
-            ),
-            tonalElevation = 6.dp,
-            shadowElevation = 6.dp,
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier
-                .widthIn(max = 756.dp)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .testTag("media_draft_preview_card")
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
+                // Top Floating Controls: Close + Title + HD Quality Selector
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -4264,203 +4358,239 @@ private fun PendingMediaDraftBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        IconButton(
+                            onClick = onCancel,
+                            enabled = !isSending,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .testTag("media_draft_cancel_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Cancelar adjunto",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         Text(
-                            text = if (isVideo) "Vista previa de video" else "Vista previa de imagen",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (isVideo) "Vista previa de video" else "Vista previa",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = vybColors.linkAccent
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (!isVideo) {
-                            Surface(
-                                onClick = { if (!isSending) onToggleHd() },
-                                shape = RoundedCornerShape(999.dp),
+                    }
+
+                    if (!isVideo) {
+                        Surface(
+                            onClick = { if (!isSending) onToggleHd() },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isHd) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
                                 color = if (isHd) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                },
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (isHd) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        vybColors.hairlineBorder
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .heightIn(min = 32.dp)
-                                    .testTag("media_draft_hd_toggle")
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("media_draft_hd_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Hd,
-                                        contentDescription = if (isHd) "Alta definición activada" else "Calidad estándar",
-                                        tint = if (isHd) Color.White else vybColors.secondaryText,
-                                        modifier = Modifier.size(16.dp)
+                                Icon(
+                                    imageVector = Icons.Filled.Hd,
+                                    contentDescription = if (isHd) "Alta definición activada" else "Calidad estándar",
+                                    tint = if (isHd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isHd) "HD activo" else "HD",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isHd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Dominant Large Image / Video Preview Area
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = uri,
+                        contentDescription = "Vista previa antes de enviar",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (isVideo) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayCircleFilled,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Organized Bottom Tray: Bomb Mode Pills + Compact Single-Line Expandable Caption & Send
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 756.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            MinimalBombIcon(
+                                bodyStrokeColor = if (selectedBombSec != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                sparkColor = if (selectedBombSec != null) {
+                                    Color(0xFFF97316)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (selectedBombSec != null) {
+                                    "Modo bomba · ${selectedBombSec}s al abrir"
+                                } else {
+                                    "Modo bomba"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selectedBombSec != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LazyRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                item {
+                                    BombTimerPill(
+                                        label = "OFF",
+                                        selected = selectedBombSec == null,
+                                        isAccent = false,
+                                        onClick = { if (!isSending) onSelectBombSec(null) },
+                                        testTag = "media_draft_bomb_off"
                                     )
-                                    Text(
-                                        text = if (isHd) "HD activo" else "Estándar",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isHd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                items(presets) { secs ->
+                                    BombTimerPill(
+                                        label = "${secs}s",
+                                        selected = selectedBombSec == secs,
+                                        isAccent = true,
+                                        onClick = {
+                                            if (!isSending) {
+                                                onSelectBombSec(if (selectedBombSec == secs) null else secs)
+                                            }
+                                        },
+                                        testTag = "media_draft_bomb_${secs}s"
+                                    )
+                                }
+                                item {
+                                    BombTimerPill(
+                                        label = if (isCustomActive) "${selectedBombSec}s ✎" else "Más",
+                                        selected = isCustomActive,
+                                        isAccent = true,
+                                        onClick = { if (!isSending) onOpenCustomBomb() },
+                                        testTag = "media_draft_bomb_custom"
                                     )
                                 }
                             }
                         }
-                    }
-                    IconButton(
-                        onClick = onCancel,
-                        enabled = !isSending,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("media_draft_cancel_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cancelar adjunto",
-                            tint = vybColors.secondaryText
-                        )
-                    }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AsyncImage(
-                            model = uri,
-                            contentDescription = "Vista previa antes de enviar",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (isVideo) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayCircleFilled,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = caption,
+                                onValueChange = onCaptionChange,
+                                placeholder = {
+                                    Text(
+                                        text = "Comentario opcional...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                minLines = 1,
+                                maxLines = 3,
+                                enabled = !isSending,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("media_draft_caption_input")
                             )
-                        }
-                    }
 
-                    OutlinedTextField(
-                        value = caption,
-                        onValueChange = onCaptionChange,
-                        placeholder = { Text("Comentario opcional...") },
-                        singleLine = true,
-                        enabled = !isSending,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("media_draft_caption_input")
-                    )
-
-                    IconButton(
-                        onClick = onSend,
-                        enabled = !isSending,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(VybGradientBrush)
-                            .testTag("media_draft_send_button")
-                    ) {
-                        if (isSending) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Enviar multimedia",
-                                tint = Color.White
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MinimalBombIcon(
-                        bodyStrokeColor = if (selectedBombSec != null) {
-                            if (vybColors.isDark) Color(0xFF93C5FD) else Color(0xFF3730A3)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        sparkColor = if (selectedBombSec != null) {
-                            Color(0xFFF97316)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (selectedBombSec != null) {
-                            "Se eliminará en ${selectedBombSec}s al abrirse"
-                        } else {
-                            "Activa modo bomba para auto-eliminar:"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selectedBombSec != null) {
-                            if (vybColors.isDark) Color(0xFF93C5FD) else Color(0xFF4F46E5)
-                        } else {
-                            vybColors.secondaryText
-                        },
-                        fontWeight = if (selectedBombSec != null) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    item {
-                        BombTimerPill(
-                            label = "OFF",
-                            selected = selectedBombSec == null,
-                            isAccent = false,
-                            onClick = { if (!isSending) onSelectBombSec(null) },
-                            testTag = "media_draft_bomb_off"
-                        )
-                    }
-                    items(presets) { secs ->
-                        BombTimerPill(
-                            label = "${secs}s",
-                            selected = selectedBombSec == secs,
-                            isAccent = true,
-                            onClick = {
-                                if (!isSending) {
-                                    onSelectBombSec(if (selectedBombSec == secs) null else secs)
+                            IconButton(
+                                onClick = onSend,
+                                enabled = !isSending,
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(VybGradientBrush)
+                                    .testTag("media_draft_send_button")
+                            ) {
+                                if (isSending) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Enviar multimedia",
+                                        tint = Color.White
+                                    )
                                 }
-                            },
-                            testTag = "media_draft_bomb_${secs}s"
-                        )
-                    }
-                    item {
-                        BombTimerPill(
-                            label = if (isCustomActive) "${selectedBombSec}s ✎" else "Más",
-                            selected = isCustomActive,
-                            isAccent = true,
-                            onClick = { if (!isSending) onOpenCustomBomb() },
-                            testTag = "media_draft_bomb_custom"
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -5506,38 +5636,31 @@ private fun PollBubbleContent(
 @Composable
 private fun SpotlightQuickActionsCard(
     message: ChatMessage,
-    canEdit: Boolean,
-    remainingEditMinutes: Int,
     canDeleteForEveryone: Boolean,
+    onReply: () -> Unit,
     onCopy: () -> Unit,
-    onEdit: () -> Unit,
+    onDeleteForMe: () -> Unit,
     onRequestDeleteForEveryone: () -> Unit
 ) {
-    val vybColors = LocalVybColors.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = if (vybColors.isDark) Color(0xF0111C36) else Color(0xFAFFFFFF),
-        border = BorderStroke(
-            1.dp,
-            if (vybColors.isDark) Color(0x736488EA) else Color(0x552563EB)
-        ),
-        tonalElevation = 8.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 6.dp,
         shadowElevation = 10.dp,
         modifier = Modifier
-            .widthIn(min = 230.dp, max = 300.dp)
+            .widthIn(min = 240.dp, max = 300.dp)
             .testTag("message_floating_menu")
     ) {
         Column(modifier = Modifier.padding(vertical = 6.dp)) {
-            if (canEdit) {
-                FloatingMenuActionRow(
-                    icon = Icons.Filled.Edit,
-                    title = "Editar mensaje",
-                    subtitle = "Te quedan $remainingEditMinutes min para editar",
-                    tint = VybElectricBlue,
-                    testTag = "menu_action_edit",
-                    onClick = onEdit
-                )
-            }
+            FloatingMenuActionRow(
+                icon = Icons.AutoMirrored.Filled.Reply,
+                title = "Responder",
+                subtitle = null,
+                tint = MaterialTheme.colorScheme.primary,
+                testTag = "menu_action_reply",
+                onClick = onReply
+            )
             if (message.text.isNotBlank() && message.deletedForEveryone != true) {
                 FloatingMenuActionRow(
                     icon = Icons.Filled.ContentCopy,
@@ -5548,6 +5671,19 @@ private fun SpotlightQuickActionsCard(
                     onClick = onCopy
                 )
             }
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+            )
+            FloatingMenuActionRow(
+                icon = Icons.Filled.DeleteOutline,
+                title = "Eliminar para mí",
+                subtitle = "Se oculta solo en este dispositivo",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                testTag = "menu_action_delete_me",
+                onClick = onDeleteForMe
+            )
             if (canDeleteForEveryone) {
                 FloatingMenuActionRow(
                     icon = Icons.Filled.DeleteForever,
@@ -5556,14 +5692,6 @@ private fun SpotlightQuickActionsCard(
                     tint = MaterialTheme.colorScheme.error,
                     testTag = "menu_action_delete_both",
                     onClick = onRequestDeleteForEveryone
-                )
-            }
-            if (!canEdit && !canDeleteForEveryone && message.text.isBlank()) {
-                Text(
-                    text = "No hay acciones disponibles para este mensaje.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
             }
         }
@@ -5579,10 +5707,10 @@ private fun FloatingMenuActionRow(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val vybColors = LocalVybColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag(testTag),
@@ -5606,7 +5734,7 @@ private fun FloatingMenuActionRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = vybColors.secondaryText
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -5618,6 +5746,7 @@ private fun FloatingMenuActionRow(
 private fun AttachmentOptionsSheet(
     recentMessages: List<ChatMessage>,
     isBusy: Boolean,
+    remainingBuzzes: Int,
     onDismiss: () -> Unit,
     onPickPhotos: () -> Unit,
     onPickVideos: () -> Unit,
@@ -5628,10 +5757,11 @@ private fun AttachmentOptionsSheet(
     onPickContact: () -> Unit,
     onCreatePoll: () -> Unit,
     onSplitBill: () -> Unit,
+    onSendBuzz: () -> Unit,
     onSelectRecentMedia: (ChatMessage) -> Unit
 ) {
     val vybColors = LocalVybColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var mediaFilter by remember { mutableStateOf(RecentMediaFilter.ALL) }
 
     val recentMedia = remember(recentMessages, mediaFilter) {
@@ -5652,248 +5782,294 @@ private fun AttachmentOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.testTag("chat_attachment_sheet")
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
         ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (isBusy) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(CircleShape)
-                )
-            }
-
-            // 7 separate WhatsApp-style attachment buttons across 2 rows
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                AttachmentTileButton(
-                    icon = Icons.Filled.PhotoLibrary,
-                    label = "Fotos",
-                    tint = VybElectricBlue,
-                    testTag = "attach_photos",
-                    onClick = onPickPhotos,
-                    modifier = Modifier.weight(1f)
-                )
-                AttachmentTileButton(
-                    icon = Icons.Filled.VideoLibrary,
-                    label = "Videos",
-                    tint = VybViolet,
-                    testTag = "attach_videos",
-                    onClick = onPickVideos,
-                    modifier = Modifier.weight(1f)
-                )
-                AttachmentTileButton(
-                    icon = Icons.Filled.CameraAlt,
-                    label = "Cámara",
-                    tint = VybPink,
-                    testTag = "attach_camera",
-                    onClick = onOpenCamera,
-                    modifier = Modifier.weight(1f)
-                )
-                AttachmentTileButton(
-                    icon = Icons.Filled.Description,
-                    label = "Documentos",
-                    tint = Color(0xFF6366F1),
-                    testTag = "attach_document",
-                    onClick = onPickDocument,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                AttachmentTileButton(
-                    icon = Icons.Filled.LocationOn,
-                    label = "Ubicación",
-                    tint = vybColors.sageGreen,
-                    testTag = "attach_location",
-                    onClick = onShareLocation,
-                    modifier = Modifier.weight(1f)
-                )
-                AttachmentTileButton(
-                    icon = Icons.Filled.Contacts,
-                    label = "Contacto",
-                    tint = MaterialTheme.colorScheme.primary,
-                    testTag = "attach_contact",
-                    onClick = onPickContact,
-                    modifier = Modifier.weight(1f)
-                )
-                AttachmentTileButton(
-                    icon = Icons.Filled.Poll,
-                    label = "Encuestas",
-                    tint = Color(0xFFD99B4E),
-                    testTag = "attach_poll",
-                    onClick = onCreatePoll,
-                    modifier = Modifier.weight(1f)
-                )
-                AttachmentTileButton(
-                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                    label = "Dividir",
-                    tint = vybColors.sageGreen,
-                    testTag = "attach_bill_split",
-                    onClick = onSplitBill,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-
-            // Expandable recent chat media & full gallery launcher
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Recientes en este chat",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                TextButton(
-                    onClick = onOpenSystemGallery,
-                    modifier = Modifier.testTag("attach_full_gallery_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PermMedia,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Compartir en este chat",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.width(5.dp))
-                    Text("Galería completa")
-                }
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(RecentMediaFilter.entries) { f ->
-                    FilterChip(
-                        selected = mediaFilter == f,
-                        onClick = { mediaFilter = f },
-                        label = { Text(f.label, style = MaterialTheme.typography.labelMedium) }
+                    Text(
+                        text = "Multimedia, herramientas y acciones rápidas",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
 
-            if (recentMedia.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = vybColors.nestedSurface,
-                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable(onClick = onOpenSystemGallery)
-                ) {
-                    Column(
+                if (isBusy) {
+                    LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                    )
+                }
+
+                // Clean Material 3 3x3 rounded tonal action cards
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AttachmentTileButton(
+                            icon = Icons.Filled.PhotoLibrary,
+                            label = "Fotos",
+                            tint = VybElectricBlue,
+                            testTag = "attach_photos",
+                            onClick = onPickPhotos,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
+                            icon = Icons.Filled.VideoLibrary,
+                            label = "Videos",
+                            tint = VybViolet,
+                            testTag = "attach_videos",
+                            onClick = onPickVideos,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
+                            icon = Icons.Filled.CameraAlt,
+                            label = "Cámara",
+                            tint = VybPink,
+                            testTag = "attach_camera",
+                            onClick = onOpenCamera,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AttachmentTileButton(
+                            icon = Icons.Filled.Description,
+                            label = "Documentos",
+                            tint = Color(0xFF6366F1),
+                            testTag = "attach_document",
+                            onClick = onPickDocument,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
+                            icon = Icons.Filled.LocationOn,
+                            label = "Ubicación",
+                            tint = vybColors.sageGreen,
+                            testTag = "attach_location",
+                            onClick = onShareLocation,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
+                            icon = Icons.Filled.Contacts,
+                            label = "Contacto",
+                            tint = MaterialTheme.colorScheme.primary,
+                            testTag = "attach_contact",
+                            onClick = onPickContact,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AttachmentTileButton(
+                            icon = Icons.Filled.Poll,
+                            label = "Encuestas",
+                            tint = Color(0xFFD99B4E),
+                            testTag = "attach_poll",
+                            onClick = onCreatePoll,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                            label = "Dividir",
+                            tint = vybColors.sageGreen,
+                            testTag = "attach_bill_split",
+                            onClick = onSplitBill,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
+                            icon = Icons.Filled.Bolt,
+                            label = "Bip ($remainingBuzzes/2)",
+                            tint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            enabled = remainingBuzzes > 0,
+                            testTag = "attach_buzz",
+                            onClick = onSendBuzz,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                )
+
+                // Recent chat media & full gallery launcher
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Recientes en este chat",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = onOpenSystemGallery,
+                        modifier = Modifier.testTag("attach_full_gallery_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PermMedia,
                             contentDescription = null,
-                            tint = vybColors.linkAccent,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Text(
-                            text = "Sin fotos o videos recientes en el chat",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Toca aquí para abrir la galería completa del dispositivo",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText,
-                            textAlign = TextAlign.Center
+                        Spacer(Modifier.width(5.dp))
+                        Text("Galería completa")
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(RecentMediaFilter.entries) { f ->
+                        FilterChip(
+                            selected = mediaFilter == f,
+                            onClick = { mediaFilter = f },
+                            label = { Text(f.label, style = MaterialTheme.typography.labelMedium) }
                         )
                     }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 104.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 190.dp, max = 460.dp)
-                        .padding(bottom = 20.dp)
-                        .testTag("attach_recent_media_grid")
-                ) {
-                    gridItems(recentMedia, key = { it.id }) { mediaMsg ->
-                        val preview = mediaMsg.mediaPreviewData
-                        val cachedBmp = remember(preview) {
-                            preview?.let { BitmapMemoryCache.getCached(it, maxDim = 360) }
-                        }
-                        val thumbBmp by produceState(initialValue = cachedBmp, key1 = preview) {
-                            value = preview?.let { BitmapMemoryCache.decodeDataUriCached(it, maxDim = 360) }
-                        }
-                        Box(
+
+                if (recentMedia.isEmpty()) {
+                    Surface(
+                        onClick = onOpenSystemGallery,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 24.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable { onSelectRecentMedia(mediaMsg) }
-                                .testTag("recent_media_tile_${mediaMsg.id}"),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            val bmp = thumbBmp
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = mediaMsg.text.ifBlank { "Archivo multimedia reciente" },
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    imageVector = if (mediaMsg.mediaType == "video") Icons.Filled.PlayCircleFilled else Icons.Filled.PhotoLibrary,
+                                    imageVector = Icons.Filled.PermMedia,
                                     contentDescription = null,
-                                    tint = VybElectricBlue,
-                                    modifier = Modifier.size(32.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
-                            if (mediaMsg.mediaType == "video") {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = "Video",
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .padding(4.dp)
-                                            .size(16.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sin archivos recientes en el chat",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Toca para abrir la galería completa",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 104.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 340.dp)
+                            .padding(bottom = 20.dp)
+                            .testTag("attach_recent_media_grid")
+                    ) {
+                        gridItems(recentMedia, key = { it.id }) { mediaMsg ->
+                            val preview = mediaMsg.mediaPreviewData
+                            val cachedBmp = remember(preview) {
+                                preview?.let { BitmapMemoryCache.getCached(it, maxDim = 360) }
+                            }
+                            val thumbBmp by produceState(initialValue = cachedBmp, key1 = preview) {
+                                value = preview?.let { BitmapMemoryCache.decodeDataUriCached(it, maxDim = 360) }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { onSelectRecentMedia(mediaMsg) }
+                                    .testTag("recent_media_tile_${mediaMsg.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val bmp = thumbBmp
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = mediaMsg.text.ifBlank { "Archivo multimedia reciente" },
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                } else {
+                                    Icon(
+                                        imageVector = if (mediaMsg.mediaType == "video") Icons.Filled.PlayCircleFilled else Icons.Filled.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                                if (mediaMsg.mediaType == "video") {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = "Video",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .padding(4.dp)
+                                                .size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -5905,40 +6081,53 @@ private fun AttachmentTileButton(
     tint: Color,
     testTag: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
-    val vybColors = LocalVybColors.current
-    Column(
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.72f else 0.35f)
+        ),
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp)
-            .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .heightIn(min = 90.dp)
+            .alpha(if (enabled) 1f else 0.52f)
+            .testTag(testTag)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = tint.copy(alpha = if (vybColors.isDark) 0.2f else 0.12f),
-            border = BorderStroke(0.9.dp, tint.copy(alpha = 0.45f)),
-            modifier = Modifier.size(54.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = tint,
-                    modifier = Modifier.size(25.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

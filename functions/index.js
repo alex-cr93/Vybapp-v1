@@ -1,4 +1,4 @@
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 
@@ -6,7 +6,14 @@ admin.initializeApp();
 
 const DATABASE_ID = "ai-studio-android-vyb-b1f7dbb7-9d46-4609-8c96-2ec46e3c990e";
 
-async function dispatchHighPriorityDataPush(db, recipientUids, senderId, channelType, payloadData) {
+async function dispatchHighPriorityDataPush(
+  db,
+  recipientUids,
+  senderId,
+  channelType,
+  payloadData,
+  chatIdForMuteCheck = null
+) {
   const uniqueRecipients = Array.from(
     new Set(recipientUids.filter((uid) => typeof uid === "string" && uid && uid !== senderId))
   );
@@ -22,9 +29,16 @@ async function dispatchHighPriorityDataPush(db, recipientUids, senderId, channel
     const priv = privSnap.data() || {};
     const blocked = Array.isArray(priv.blockedUids) ? priv.blockedUids : [];
     if (senderId && blocked.includes(senderId)) continue;
+
+    // Respect per-chat mute without dropping normal pushes when only in-app sounds are off
+    if (chatIdForMuteCheck && channelType !== "call" && channelType !== "call_cancel") {
+      const mutedChats = Array.isArray(priv.mutedChatIds) ? priv.mutedChatIds : [];
+      if (mutedChats.includes(chatIdForMuteCheck)) continue;
+    }
+
     if (channelType === "sinpe" && priv.sinpeAlertsEnabled === false) continue;
-    if (channelType === "call" && priv.callAlertsEnabled === false) continue;
-    if (channelType !== "sinpe" && channelType !== "call" && priv.soundEnabled === false) continue;
+    if ((channelType === "call" || channelType === "call_cancel") && priv.callAlertsEnabled === false) continue;
+
     if (typeof priv.fcmToken === "string" && priv.fcmToken.trim()) {
       const cleanToken = priv.fcmToken.trim();
       if (!tokenOwnerMap.has(cleanToken)) {
@@ -36,14 +50,22 @@ async function dispatchHighPriorityDataPush(db, recipientUids, senderId, channel
   const tokens = Array.from(tokenOwnerMap.keys());
   if (tokens.length === 0) return;
 
+  // Ensure every data value is a string as required by FCM
+  const stringData = {};
+  for (const [k, v] of Object.entries(payloadData || {})) {
+    if (v !== undefined && v !== null) {
+      stringData[k] = String(v);
+    }
+  }
+
   // Data-only payload with high Android priority guarantees VybMessagingService.onMessageReceived()
   // executes reliably even when the app is in background or killed state.
   const response = await admin.messaging().sendEachForMulticast({
     tokens,
-    data: payloadData,
+    data: stringData,
     android: {
       priority: "high",
-      ttl: channelType === "call" ? 60 * 1000 : 3600 * 1000,
+      ttl: channelType === "call" || channelType === "call_cancel" ? 45 * 1000 : 3600 * 1000,
     },
   });
 
@@ -91,13 +113,17 @@ exports.sendChatMessagePush = onDocumentCreated(
     const messageId = event.params.messageId;
     const senderId = msg.senderId || "";
     const senderName = (msg.senderName || "Usuario VYB").slice(0, 60);
-    const participants = Array.isArray(msg.participantUids) ? msg.participantUids : [];
-    const recipientUids = participants.filter((uid) => typeof uid === "string" && uid && uid !== senderId);
-    if (recipientUids.length === 0) return;
 
     const db = getFirestore(admin.app(), DATABASE_ID);
     const chatSnap = await db.collection("chats").doc(chatId).get();
     const chatData = chatSnap.exists ? chatSnap.data() || {} : {};
+
+    const rawParticipants = Array.isArray(msg.participantUids) && msg.participantUids.length > 0
+      ? msg.participantUids
+      : (Array.isArray(chatData.participantUids) ? chatData.participantUids : []);
+    const recipientUids = rawParticipants.filter((uid) => typeof uid === "string" && uid && uid !== senderId);
+    if (recipientUids.length === 0) return;
+
     const isGroup = chatData.chatType === "group";
     const title = isGroup && chatData.title ? `${senderName} · ${chatData.title}` : senderName;
 
@@ -129,17 +155,24 @@ exports.sendChatMessagePush = onDocumentCreated(
       body = (msg.aiSummaryTopic ? `Resumen: ${msg.aiSummaryTopic}` : "Resumen del chat").slice(0, 200);
     }
 
-    await dispatchHighPriorityDataPush(db, recipientUids, senderId, channelType, {
-      eventId: `msg_${chatId}_${messageId}`,
-      channelType,
-      type: channelType,
-      chatId,
-      messageId,
+    await dispatchHighPriorityDataPush(
+      db,
+      recipientUids,
       senderId,
-      senderName,
-      title,
-      body,
-    });
+      channelType,
+      {
+        eventId: `msg_${chatId}_${messageId}`,
+        channelType,
+        type: channelType,
+        chatId,
+        messageId,
+        senderId,
+        senderName,
+        title,
+        body,
+      },
+      chatId
+    );
   }
 );
 
@@ -159,25 +192,34 @@ exports.sendLiveLocationPush = onDocumentCreated(
     const chatId = event.params.chatId;
     const senderId = event.params.userId || share.userId || "";
     const senderName = (share.displayName || "Contacto VYB").slice(0, 60);
-    const participants = Array.isArray(share.participantUids) ? share.participantUids : [];
     const db = getFirestore(admin.app(), DATABASE_ID);
 
     const chatSnap = await db.collection("chats").doc(chatId).get();
     const chatData = chatSnap.exists ? chatSnap.data() || {} : {};
+    const participants = Array.isArray(share.participantUids) && share.participantUids.length > 0
+      ? share.participantUids
+      : (Array.isArray(chatData.participantUids) ? chatData.participantUids : []);
     const title = chatData.chatType === "group" && chatData.title
       ? `${senderName} · ${chatData.title}`
       : senderName;
 
-    await dispatchHighPriorityDataPush(db, participants, senderId, "chat", {
-      eventId: `live_loc_${chatId}_${senderId}_${Date.now()}`,
-      channelType: "chat",
-      type: "live_location",
-      chatId,
+    await dispatchHighPriorityDataPush(
+      db,
+      participants,
       senderId,
-      senderName,
-      title,
-      body: `${senderName} está compartiendo su ubicación en tiempo real.`,
-    });
+      "chat",
+      {
+        eventId: `live_loc_${chatId}_${senderId}_${Date.now()}`,
+        channelType: "chat",
+        type: "live_location",
+        chatId,
+        senderId,
+        senderName,
+        title,
+        body: `${senderName} está compartiendo su ubicación en tiempo real.`,
+      },
+      chatId
+    );
   }
 );
 
@@ -198,20 +240,84 @@ exports.sendIncomingCallPush = onDocumentCreated(
     const callerId = call.callerId || "";
     const callerName = (call.callerName || "Llamada VYB").slice(0, 60);
     const isVideo = call.callType === "video";
-    const participants = Array.isArray(call.participantUids)
+    const participants = Array.isArray(call.participantUids) && call.participantUids.length > 0
       ? call.participantUids
       : (call.calleeId ? [call.calleeId] : []);
 
     const db = getFirestore(admin.app(), DATABASE_ID);
     await dispatchHighPriorityDataPush(db, participants, callerId, "call", {
       eventId: `call_${callId}`,
+      callId,
       channelType: "call",
       type: "call",
+      isVideo: isVideo ? "true" : "false",
       openCalls: "true",
       senderId: callerId,
       senderName: callerName,
       title: call.groupCall && call.groupTitle ? `${callerName} · ${call.groupTitle}` : callerName,
       body: isVideo ? "Videollamada entrante en VYB" : "Llamada de voz entrante en VYB",
+    });
+  }
+);
+
+exports.sendCallEndedCancelPush = onDocumentUpdated(
+  {
+    document: "calls/{callId}",
+    database: DATABASE_ID,
+    region: "us-central1",
+  },
+  async (event) => {
+    const before = event.data && event.data.before ? event.data.before.data() || {} : {};
+    const after = event.data && event.data.after ? event.data.after.data() || {} : {};
+    if (before.status !== "ringing") return;
+    if (!["ended", "declined", "missed"].includes(after.status)) return;
+
+    const callId = event.params.callId;
+    const callerId = after.callerId || before.callerId || "";
+    const participants = Array.isArray(after.participantUids) && after.participantUids.length > 0
+      ? after.participantUids
+      : (after.calleeId ? [after.calleeId] : []);
+
+    const db = getFirestore(admin.app(), DATABASE_ID);
+    await dispatchHighPriorityDataPush(db, participants, callerId, "call_cancel", {
+      eventId: `call_cancel_${callId}`,
+      callId,
+      channelType: "call_cancel",
+      type: "call_cancel",
+      senderId: callerId,
+    });
+  }
+);
+
+exports.sendChatRequestPush = onDocumentCreated(
+  {
+    document: "chat_requests/{requestId}",
+    database: DATABASE_ID,
+    region: "us-central1",
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+
+    const req = snap.data() || {};
+    if (req.status && req.status !== "pending") return;
+
+    const requestId = event.params.requestId;
+    const fromUid = req.fromUid || "";
+    const toUid = req.toUid || "";
+    if (!toUid || toUid === fromUid) return;
+
+    const fromName = (req.fromName || "Usuario VYB").slice(0, 60);
+    const db = getFirestore(admin.app(), DATABASE_ID);
+    await dispatchHighPriorityDataPush(db, [toUid], fromUid, "request", {
+      eventId: `req_${requestId}`,
+      channelType: "request",
+      type: "request",
+      openRequests: "true",
+      senderId: fromUid,
+      senderName: fromName,
+      title: "Nueva solicitud en VYB",
+      body: `${fromName} quiere conectar contigo.`,
     });
   }
 );

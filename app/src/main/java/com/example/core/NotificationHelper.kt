@@ -39,7 +39,7 @@ object ActiveChatTracker {
 object NotificationHelper {
     const val CHANNEL_CHAT = "vyb_messages_channel"
     const val CHANNEL_BUZZ = "vyb_buzz_channel"
-    const val CHANNEL_CALL = "vyb_call_channel"
+    const val CHANNEL_CALL = "vyb_calls_ring_v2_channel"
     const val CHANNEL_SINPE = "vyb_sinpe_channel"
     const val CHANNEL_REQUEST = "vyb_request_channel"
 
@@ -92,8 +92,15 @@ object NotificationHelper {
             val defaultSound = runCatching {
                 RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             }.getOrNull()
+            val callRingtone = runCatching {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            }.getOrNull() ?: defaultSound
             val msgAudioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val callAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             nm.createNotificationChannels(
@@ -109,7 +116,7 @@ object NotificationHelper {
                         vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
                         setShowBadge(true)
                         if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
-                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     },
                     NotificationChannel(
                         CHANNEL_BUZZ,
@@ -122,18 +129,19 @@ object NotificationHelper {
                         vibrationPattern = longArrayOf(0L, 260L, 80L, 260L, 80L, 320L)
                         setShowBadge(true)
                         if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
-                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     },
                     NotificationChannel(
                         CHANNEL_CALL,
                         "Llamadas entrantes",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "Alertas de llamadas de voz y videollamadas VYB"
+                        description = "Alertas de llamadas de voz y videollamadas VYB en tiempo real"
                         enableLights(true)
                         enableVibration(true)
-                        vibrationPattern = longArrayOf(0L, 500L, 300L, 500L)
+                        vibrationPattern = longArrayOf(0L, 500L, 300L, 500L, 300L, 500L)
                         setShowBadge(true)
+                        if (callRingtone != null) setSound(callRingtone, callAudioAttrs)
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     },
                     NotificationChannel(
@@ -212,25 +220,44 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val isIncomingCall = channelType == "call"
+        val alertSound = if (isIncomingCall) {
+            runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }.getOrNull()
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        } else {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_vyb_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setCategory(category)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setSound(defaultSound)
+            .setPriority(if (isIncomingCall) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(alertSound)
             .setVibrate(
-                if (channelType == "buzz") longArrayOf(0L, 260L, 80L, 260L, 80L, 320L)
-                else longArrayOf(0L, 180L, 90L, 180L)
+                when (channelType) {
+                    "call" -> longArrayOf(0L, 500L, 300L, 500L, 300L, 500L)
+                    "buzz" -> longArrayOf(0L, 260L, 80L, 260L, 80L, 320L)
+                    else -> longArrayOf(0L, 180L, 90L, 180L)
+                }
             )
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+
+        if (isIncomingCall) {
+            builder
+                .setFullScreenIntent(pendingIntent, true)
+                .setTimeoutAfter(45_000L)
+                .addAction(
+                    R.drawable.ic_vyb_notification,
+                    "Abrir llamada",
+                    pendingIntent
+                )
+        }
 
         val supportsQuickReply = !targetChatId.isNullOrBlank() &&
             (channelType == "chat" || channelType == "sinpe" || channelType == "buzz")
@@ -284,6 +311,12 @@ object NotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        }
+    }
+
+    fun cancelNotification(context: Context, notificationId: Int) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(notificationId)
         }
     }
 

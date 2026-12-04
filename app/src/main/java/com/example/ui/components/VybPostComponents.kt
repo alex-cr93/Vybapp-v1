@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -40,11 +43,14 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,13 +62,16 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,9 +84,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.core.BitmapMemoryCache
 import com.example.data.model.Post
 import com.example.data.model.PostComment
+import com.example.reactions.ReactionCatalog
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybLikeGradientBrush
@@ -115,7 +134,7 @@ fun VybPostCard(
     authorAvatarUrlOverride: String? = null,
     authorStatus: String? = null,
     isBookmarked: Boolean,
-    onLike: () -> Unit,
+    onReact: (String) -> Unit,
     onComment: () -> Unit,
     onShare: () -> Unit,
     onBookmark: () -> Unit,
@@ -127,7 +146,25 @@ fun VybPostCard(
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
-    val isLiked = currentUserId in post.likedBy
+    val allCatalogReactions = remember { ReactionCatalog.getAll() }
+    var showReactionPicker by remember(post.id) { mutableStateOf(false) }
+
+    val activeReactionEntries = remember(post.reactions) {
+        allCatalogReactions.mapNotNull { item ->
+            val uids = post.reactions[item.key].orEmpty().distinct()
+            if (uids.isEmpty()) null else item to uids
+        }
+    }
+    val myActiveReaction = remember(post.reactions, currentUserId) {
+        allCatalogReactions.firstOrNull { item ->
+            currentUserId in post.reactions[item.key].orEmpty()
+        }
+    }
+    val totalReactionsCount = remember(post.reactions, post.likedBy) {
+        val reactionUids = post.reactions.values.flatten().toSet()
+        val legacyOnlyCount = post.likedBy.count { it !in reactionUids }
+        post.reactions.values.sumOf { it.distinct().size } + legacyOnlyCount
+    }
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -155,8 +192,7 @@ fun VybPostCard(
                     VybAvatar(
                         avatarUrl = authorAvatarUrlOverride ?: post.authorAvatarUrl,
                         displayName = post.authorName,
-                        size = 44.dp,
-                        isVerified = post.authorVerified
+                        size = 44.dp
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -295,15 +331,159 @@ fun VybPostCard(
                 }
             }
 
+            if (activeReactionEntries.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("post_reactions_summary_${post.id}")
+                ) {
+                    activeReactionEntries.forEach { (item, uids) ->
+                        val selectedByMe = currentUserId in uids
+                        Surface(
+                            onClick = { onReact(item.key) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selectedByMe) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = if (selectedByMe) 1.dp else 0.75.dp,
+                                color = if (selectedByMe) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("post_reaction_chip_${post.id}_${item.key}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = item.drawableResId),
+                                    contentDescription = item.label,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "${uids.size}",
+                                    style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
+                                    fontWeight = if (selectedByMe) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selectedByMe) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showReactionPicker,
+                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .testTag("post_reaction_picker_bar_${post.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        allCatalogReactions.forEach { item ->
+                            val isSelected = myActiveReaction?.key == item.key
+                            val shortLabel = remember(item.key) {
+                                when (item.key) {
+                                    "pura_vida" -> "Pura vida"
+                                    "buena_vibra" -> "Vibra"
+                                    "que_rajado" -> "Rajado"
+                                    "que_chiva" -> "Chiva"
+                                    "de_una" -> "De una"
+                                    "que_aguevado" -> "Agüevado"
+                                    "que_chicha" -> "Chicha"
+                                    else -> item.label
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    showReactionPicker = false
+                                    onReact(item.key)
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                border = if (isSelected) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                } else null,
+                                modifier = Modifier
+                                    .heightIn(min = 56.dp)
+                                    .testTag("post_reaction_option_${post.id}_${item.key}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = item.drawableResId),
+                                        contentDescription = item.label,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                    Text(
+                                        text = shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
             Spacer(Modifier.height(10.dp))
 
-            val subtleLikeBrush = remember(vybColors.isDark) {
+            val reactionActiveBrush = remember(vybColors.isDark) {
                 Brush.linearGradient(
                     colors = listOf(
-                        VybPink.copy(alpha = if (vybColors.isDark) 0.16f else 0.10f),
-                        VybViolet.copy(alpha = if (vybColors.isDark) 0.14f else 0.08f)
+                        VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.34f else 0.18f),
+                        VybViolet.copy(alpha = if (vybColors.isDark) 0.34f else 0.18f)
+                    )
+                )
+            }
+            val reactionIdleBrush = remember(vybColors.isDark) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        VybViolet.copy(alpha = if (vybColors.isDark) 0.16f else 0.08f),
+                        VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.14f else 0.08f)
                     )
                 )
             }
@@ -329,18 +509,26 @@ fun VybPostCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PostActionPill(
-                    icon = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    countText = "${post.likedBy.size}",
-                    contentDescription = if (isLiked) "Quitar me gusta" else "Me gusta",
-                    backgroundBrush = if (isLiked) VybLikeGradientBrush else subtleLikeBrush,
-                    borderColor = if (isLiked) Color.White.copy(alpha = 0.30f) else VybPink.copy(alpha = 0.32f),
-                    contentTint = if (isLiked) Color.White else VybPink,
-                    emphasisPop = isLiked,
-                    onClick = onLike,
+                PostReactionTriggerPill(
+                    selectedDrawableRes = myActiveReaction?.drawableResId ?: R.drawable.pura_vida,
+                    isActive = myActiveReaction != null || showReactionPicker,
+                    countText = "$totalReactionsCount",
+                    contentDescription = myActiveReaction?.let { "Reacción: ${it.label}" } ?: "Reaccionar a la publicación",
+                    backgroundBrush = if (myActiveReaction != null || showReactionPicker) reactionActiveBrush else reactionIdleBrush,
+                    borderColor = if (myActiveReaction != null || showReactionPicker) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                    contentTint = if (myActiveReaction != null || showReactionPicker) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    onClick = { showReactionPicker = !showReactionPicker },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("post_like_pill_${post.id}")
+                        .testTag("post_reaction_pill_${post.id}")
                 )
 
                 PostActionPill(
@@ -371,6 +559,76 @@ fun VybPostCard(
                         .testTag("post_share_pill_${post.id}")
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PostReactionTriggerPill(
+    selectedDrawableRes: Int,
+    isActive: Boolean,
+    countText: String,
+    contentDescription: String,
+    backgroundBrush: Brush,
+    borderColor: Color,
+    contentTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val scaleAnim = remember { Animatable(1f) }
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(200),
+        label = "post_reaction_border"
+    )
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Transparent,
+        border = BorderStroke(if (isActive) 1.2.dp else 0.9.dp, animatedBorder),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scaleAnim.value
+                scaleY = scaleAnim.value
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(backgroundBrush)
+            .clickable {
+                scope.launch {
+                    scaleAnim.snapTo(0.92f)
+                    scaleAnim.animateTo(
+                        1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
+                }
+                onClick()
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(id = selectedDrawableRes),
+                contentDescription = contentDescription,
+                alpha = if (isActive) 1f else 0.78f,
+                modifier = Modifier.size(21.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
+                fontWeight = FontWeight.SemiBold,
+                color = contentTint,
+                maxLines = 1
+            )
         }
     }
 }
@@ -475,37 +733,89 @@ fun PostCommentsModalSheet(
     onSendComment: (text: String, onSuccess: () -> Unit) -> Unit,
     onRequestDeleteComment: (PostComment) -> Unit
 ) {
-    val vybColors = LocalVybColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
     var newComment by remember { mutableStateOf("") }
+    var showEmojiPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(comments.size) {
+        if (comments.isNotEmpty()) {
+            listState.animateScrollToItem(comments.lastIndex)
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
         Box(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("post_comments_modal_sheet")
             ) {
-                Text("Comentarios en vivo", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(10.dp))
-                if (comments.isEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        "Sé la primera persona en comentar.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = vybColors.secondaryText,
-                        modifier = Modifier.padding(vertical = 20.dp)
+                        text = "Comentarios en vivo",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "${comments.size}",
+                            style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Spacer(Modifier.height(10.dp))
+
+                if (comments.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 100.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Sé la primera persona en comentar.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().height(260.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(min = 120.dp, max = 300.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp)
                     ) {
                         items(
                             items = comments,
@@ -517,15 +827,16 @@ fun PostCommentsModalSheet(
                                 VybAvatar(
                                     avatarUrl = comment.authorAvatarUrl,
                                     displayName = comment.authorName,
-                                    size = 34.dp
+                                    size = 36.dp
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Surface(
-                                    color = vybColors.nestedSurface,
-                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                                         Row(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
@@ -533,16 +844,17 @@ fun PostCommentsModalSheet(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    "${comment.authorName} @${comment.authorUsername}",
+                                                    text = "${comment.authorName} @${comment.authorUsername}",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    formatRelativeTime(comment.createdAt),
+                                                    text = formatRelativeTime(comment.createdAt),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = vybColors.secondaryText
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             if (canDeleteComment) {
@@ -555,44 +867,108 @@ fun PostCommentsModalSheet(
                                                     Icon(
                                                         imageVector = Icons.Filled.DeleteOutline,
                                                         contentDescription = "Eliminar comentario",
-                                                        tint = vybColors.secondaryText,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
                                         }
                                         Spacer(Modifier.height(4.dp))
-                                        Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = comment.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+
+                Spacer(Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (showEmojiPicker) 8.dp else 12.dp)
                 ) {
-                    OutlinedTextField(
-                        value = newComment,
-                        onValueChange = { newComment = it.take(500) },
-                        placeholder = { Text("Escribe un comentario...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
                     IconButton(
                         onClick = {
-                            onSendComment(newComment) { newComment = "" }
+                            showEmojiPicker = !showEmojiPicker
+                            if (showEmojiPicker) {
+                                keyboardController?.hide()
+                            } else {
+                                keyboardController?.show()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("comment_emoji_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (showEmojiPicker) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions,
+                            contentDescription = if (showEmojiPicker) "Mostrar teclado" else "Elegir emoji",
+                            tint = if (showEmojiPicker) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedTextField(
+                        value = newComment,
+                        onValueChange = {
+                            newComment = it.take(500)
+                        },
+                        placeholder = { Text("Escribe un comentario...") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("comment_text_input")
+                    )
+                    IconButton(
+                        onClick = {
+                            val toSend = newComment.trim()
+                            if (toSend.isNotBlank()) {
+                                onSendComment(toSend) {
+                                    newComment = ""
+                                    showEmojiPicker = false
+                                }
+                            }
                         },
                         enabled = newComment.isNotBlank(),
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (newComment.isNotBlank()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                }
+                            )
+                            .testTag("comment_send_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar comentario")
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Enviar comentario",
+                            tint = if (newComment.isNotBlank()) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                 }
+
+                VybEmojiPickerPanel(
+                    visible = showEmojiPicker,
+                    onEmojiSelected = { emoji ->
+                        if (newComment.length + emoji.length <= 500) {
+                            newComment += emoji
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
             }
         }
     }

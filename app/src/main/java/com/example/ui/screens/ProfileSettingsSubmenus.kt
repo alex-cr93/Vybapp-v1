@@ -113,6 +113,7 @@ import com.example.core.NotificationHelper
 import com.example.core.vybAutofill
 import com.example.data.model.AiModelChoice
 import com.example.data.model.LiveLocationScope
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
@@ -172,6 +173,11 @@ fun ProfileSettingsNavigator(
         callAlerts: Boolean,
         billSplitAlerts: Boolean
     ) -> Unit,
+    onUpdateGranularPrivacy: (
+        lastSeenVisibility: PrivacyVisibility,
+        onlineStatusVisibility: PrivacyVisibility,
+        storiesVisibility: PrivacyVisibility
+    ) -> Unit = { _, _, _ -> },
     onUpdateLiveLocationPrivacy: (
         scope: LiveLocationScope,
         durationMin: Int,
@@ -300,7 +306,7 @@ fun ProfileSettingsNavigator(
                                             icon = Icons.Filled.Notifications,
                                             iconTint = vybColors.sageGreen,
                                             title = "Privacidad y Alertas",
-                                            subtitle = "Ubicación privada, en vivo y notificaciones",
+                                            subtitle = "Última vez, en línea, historias y alertas",
                                             testTag = "settings_row_privacy_alerts",
                                             onClick = { onSelectPage(ProfileSettingsPage.PRIVACY_ALERTS) }
                                         )
@@ -372,9 +378,6 @@ fun ProfileSettingsNavigator(
                                     }
                                 }
                             }
-                            item(key = "settings_build_diagnostics") {
-                                BuildHealthDiagnosticsCard()
-                            }
                         }
 
                         ProfileSettingsPage.APPEARANCE -> {
@@ -427,6 +430,10 @@ fun ProfileSettingsNavigator(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
+                                    GranularPrivacyVisibilityCard(
+                                        privateUser = privateUser,
+                                        onUpdateGranularPrivacy = onUpdateGranularPrivacy
+                                    )
                                     PrivacyAndAlertsSubmenuContent(
                                         privateUser = privateUser,
                                         onUpdatePrivacySettings = onUpdatePrivacySettings
@@ -434,12 +441,6 @@ fun ProfileSettingsNavigator(
                                     LiveLocationPrivacySubmenuContent(
                                         privateUser = privateUser,
                                         onUpdateLiveLocationPrivacy = onUpdateLiveLocationPrivacy
-                                    )
-                                    PrivateLocationSubmenuContent(
-                                        privateLocationEnabled = privateLocationEnabled,
-                                        privateLocation = privateLocation,
-                                        onEnablePrivateLocation = onEnablePrivateLocation,
-                                        onDisablePrivateLocation = onDisablePrivateLocation
                                     )
                                 }
                             }
@@ -553,69 +554,152 @@ private fun SettingsRowDivider() {
 }
 
 @Composable
-private fun PrivateLocationSubmenuContent(
-    privateLocationEnabled: Boolean,
-    privateLocation: PrivateLocationInfo?,
-    onEnablePrivateLocation: () -> Unit,
-    onDisablePrivateLocation: () -> Unit
+private fun GranularPrivacyVisibilityCard(
+    privateUser: PrivateUser?,
+    onUpdateGranularPrivacy: (PrivacyVisibility, PrivacyVisibility, PrivacyVisibility) -> Unit
 ) {
-    val context = LocalContext.current
-    val vybColors = LocalVybColors.current
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { map ->
-        val granted = map[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            map[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
-            onEnablePrivateLocation()
-        } else {
-            Toast.makeText(context, "Permiso de ubicación denegado.", Toast.LENGTH_SHORT).show()
-        }
+    val legacyOnlineFallback = if (privateUser?.showOnlineStatus == false) {
+        PrivacyVisibility.NOBODY
+    } else {
+        PrivacyVisibility.EVERYONE
     }
+    val lastSeenVis = PrivacyVisibility.fromKey(
+        privateUser?.lastSeenVisibility,
+        fallback = legacyOnlineFallback
+    )
+    val onlineVis = PrivacyVisibility.fromKey(
+        privateUser?.onlineStatusVisibility,
+        fallback = legacyOnlineFallback
+    )
+    val storiesVis = PrivacyVisibility.fromKey(
+        privateUser?.storiesVisibility,
+        fallback = PrivacyVisibility.CONTACTS
+    )
 
     SettingsSubmenuCard(
-        title = "Ubicación Privada",
-        icon = Icons.Filled.LocationOn
+        title = "¿Quién puede ver mi actividad?",
+        icon = Icons.Filled.Visibility
+    ) {
+        Text(
+            text = "Define exactamente quién puede ver tu última conexión, cuándo estás en línea y tus historias.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        PrivacyVisibilitySelectorSection(
+            title = "Última vez conectado",
+            selected = lastSeenVis,
+            tagPrefix = "privacy_last_seen",
+            onSelect = { chosen ->
+                onUpdateGranularPrivacy(chosen, onlineVis, storiesVis)
+            }
+        )
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        )
+        PrivacyVisibilitySelectorSection(
+            title = "Estado en línea",
+            selected = onlineVis,
+            tagPrefix = "privacy_online",
+            onSelect = { chosen ->
+                onUpdateGranularPrivacy(lastSeenVis, chosen, storiesVis)
+            }
+        )
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        )
+        PrivacyVisibilitySelectorSection(
+            title = "Historias",
+            selected = storiesVis,
+            tagPrefix = "privacy_stories",
+            onSelect = { chosen ->
+                onUpdateGranularPrivacy(lastSeenVis, onlineVis, chosen)
+            }
+        )
+    }
+}
+
+@Composable
+private fun PrivacyVisibilitySelectorSection(
+    title: String,
+    selected: PrivacyVisibility,
+    tagPrefix: String,
+    onSelect: (PrivacyVisibility) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Mostrar mi zona en el mapa", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Solo tú ves tu ubicación; nunca se comparte con otros.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText
-                )
-            }
-            Switch(
-                checked = privateLocationEnabled,
-                onCheckedChange = { checked ->
-                    if (checked) {
-                        val fineOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        val coarseOk = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        if (fineOk || coarseOk) {
-                            onEnablePrivateLocation()
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
-                    } else {
-                        onDisablePrivateLocation()
-                    }
-                },
-                modifier = Modifier.testTag("profile_private_location_switch")
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = selected.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
             )
         }
-        if (privateLocationEnabled) {
-            Spacer(Modifier.height(10.dp))
-            VybMapsPanel(locationInfo = privateLocation)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                PrivacyVisibility.entries.forEach { option ->
+                    val isSelected = selected == option
+                    Surface(
+                        onClick = { onSelect(option) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        } else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .testTag("${tagPrefix}_${option.key}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -788,13 +872,6 @@ private fun PrivacyAndAlertsSubmenuContent(
             onUpdatePrivacySettings(v, showOnline, soundEnabled, callAlerts, sinpeAlerts)
         }
         SettingSwitchRow(
-            label = "Mostrar estado en línea",
-            checked = showOnline,
-            testTag = "privacy_switch_online_status"
-        ) { v ->
-            onUpdatePrivacySettings(readReceipts, v, soundEnabled, callAlerts, sinpeAlerts)
-        }
-        SettingSwitchRow(
             label = "Notificaciones y sonido de mensajes",
             checked = soundEnabled,
             testTag = "privacy_switch_msg_sound"
@@ -813,16 +890,6 @@ private fun PrivacyAndAlertsSubmenuContent(
                 pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             onUpdatePrivacySettings(readReceipts, showOnline, soundEnabled, v, sinpeAlerts)
-        }
-        SettingSwitchRow(
-            label = "Alertas de cuentas compartidas",
-            checked = sinpeAlerts,
-            testTag = "privacy_switch_bill_split_alerts"
-        ) { v ->
-            if (v && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            onUpdatePrivacySettings(readReceipts, showOnline, soundEnabled, callAlerts, v)
         }
     }
 }
@@ -1571,183 +1638,6 @@ private fun SettingSwitchRow(
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )
-    }
-}
-
-@Composable
-private fun BuildHealthDiagnosticsCard() {
-    val context = LocalContext.current
-    val vybColors = LocalVybColors.current
-    val snapshot = remember(context) { BuildDiagnosticsHelper.getHealthSummary(context) }
-    var expanded by remember { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = vybColors.cardElevationDp,
-        shadowElevation = vybColors.cardElevationDp,
-        border = BorderStroke(1.dp, vybColors.hairlineBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_build_diagnostics_card")
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag("settings_build_diagnostics_toggle"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(vybColors.steelBlue.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.VerifiedUser,
-                        contentDescription = null,
-                        tint = vybColors.steelBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Estado técnico y firma (CI)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${snapshot.buildType} · v${snapshot.versionName} (${snapshot.versionCode})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = vybColors.secondaryText
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Ocultar diagnóstico" else "Mostrar diagnóstico",
-                    tint = vybColors.secondaryText
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-
-                    DiagnosticsStatusRow(
-                        label = "Firebase Core",
-                        ok = snapshot.firebaseReady,
-                        okLabel = "Conectado",
-                        warnLabel = "Sin inicializar"
-                    )
-                    DiagnosticsStatusRow(
-                        label = "App Check",
-                        ok = snapshot.appCheckConfigured,
-                        okLabel = if (snapshot.buildType == "Release") "Play Integrity" else "Token Debug listo",
-                        warnLabel = "Debug automático"
-                    )
-                    DiagnosticsStatusRow(
-                        label = "Google Maps",
-                        ok = snapshot.mapsConfigured,
-                        okLabel = "Activo",
-                        warnLabel = "Falta MAPS_API_KEY"
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Huella SHA-1 activa de esta APK",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = vybColors.secondaryText
-                            )
-                            Text(
-                                text = snapshot.signingSha1,
-                                style = VybMonoTabularStyle.copy(
-                                    fontSize = MaterialTheme.typography.labelSmall.fontSize
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("settings_active_sha1_text")
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("VYB SHA-1", snapshot.signingSha1))
-                                    Toast.makeText(context, "SHA-1 copiado", Toast.LENGTH_SHORT).show()
-                                },
-                                enabled = snapshot.signingSha1 != "No disponible",
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("settings_copy_sha1_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = null,
-                                    tint = vybColors.steelBlue,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Copiar SHA-1")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiagnosticsStatusRow(
-    label: String,
-    ok: Boolean,
-    okLabel: String,
-    warnLabel: String
-) {
-    val vybColors = LocalVybColors.current
-    val badgeColor = if (ok) vybColors.sageGreen else vybColors.secondaryText
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = badgeColor.copy(alpha = 0.16f)
-        ) {
-            Text(
-                text = if (ok) okLabel else warnLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = badgeColor,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-        }
     }
 }
 

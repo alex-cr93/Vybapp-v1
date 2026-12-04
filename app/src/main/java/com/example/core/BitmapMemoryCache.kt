@@ -2,6 +2,8 @@ package com.example.core
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -30,28 +32,75 @@ object BitmapMemoryCache {
         override fun sizeOf(key: String, value: CachedEntry): Int = value.sizeKb.coerceAtLeast(1)
     }
 
-    private fun dataUriCacheKey(dataUri: String, maxDim: Int): String =
-        "uri_${maxDim}_${dataUri.length}_${dataUri.hashCode()}"
+    private fun dataUriCacheKey(dataUri: String, maxDim: Int, highQuality: Boolean): String =
+        "uri_${maxDim}_${if (highQuality) "hq" else "std"}_${dataUri.length}_${dataUri.hashCode()}"
 
-    private fun fileCacheKey(file: File, maxDim: Int): String =
-        "file_${maxDim}_${file.absolutePath}_${file.lastModified()}_${file.length()}"
+    private fun fileCacheKey(file: File, maxDim: Int, highQuality: Boolean): String =
+        "file_${maxDim}_${if (highQuality) "hq" else "std"}_${file.absolutePath}_${file.lastModified()}_${file.length()}"
 
     private fun estimateBitmapKb(raw: Bitmap): Int =
         (raw.allocationByteCount / 1024).coerceAtLeast(1)
 
-    fun getCached(dataUri: String?, maxDim: Int = 720): ImageBitmap? {
-        if (dataUri.isNullOrBlank() || !dataUri.startsWith("data:image")) return null
-        return cache.get(dataUriCacheKey(dataUri, maxDim))?.bitmap
+    private fun computeSafeSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var sampleSize = 1
+        val largest = max(width, height)
+        if (largest > maxDim && maxDim > 0) {
+            while (largest / (sampleSize * 2) >= maxDim) {
+                sampleSize *= 2
+            }
+        }
+        return sampleSize
     }
 
-    fun getCachedFile(file: File?, maxDim: Int = 1600): ImageBitmap? {
+    private fun applyFileExifOrientation(path: String, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(path).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated != bitmap) bitmap.recycle()
+            rotated
+        }.getOrDefault(bitmap)
+    }
+
+    fun getCached(dataUri: String?, maxDim: Int = 720, highQuality: Boolean = false): ImageBitmap? {
+        if (dataUri.isNullOrBlank() || !dataUri.startsWith("data:image")) return null
+        return cache.get(dataUriCacheKey(dataUri, maxDim, highQuality))?.bitmap
+    }
+
+    fun getCachedFile(file: File?, maxDim: Int = 1600, highQuality: Boolean = false): ImageBitmap? {
         if (file == null || !file.exists()) return null
-        return cache.get(fileCacheKey(file, maxDim))?.bitmap
+        return cache.get(fileCacheKey(file, maxDim, highQuality))?.bitmap
     }
 
-    suspend fun decodeDataUriCached(dataUri: String?, maxDim: Int = 720): ImageBitmap? {
+    suspend fun decodeDataUriCached(
+        dataUri: String?,
+        maxDim: Int = 720,
+        highQuality: Boolean = false
+    ): ImageBitmap? {
         if (dataUri.isNullOrBlank() || !dataUri.startsWith("data:image")) return null
-        val key = dataUriCacheKey(dataUri, maxDim)
+        val key = dataUriCacheKey(dataUri, maxDim, highQuality)
         cache.get(key)?.let { return it.bitmap }
 
         return withContext(Dispatchers.Default) {
@@ -60,17 +109,10 @@ object BitmapMemoryCache {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
 
-            var sampleSize = 1
-            val largest = max(bounds.outWidth, bounds.outHeight)
-            if (largest > maxDim && maxDim > 0) {
-                while (largest / sampleSize > maxDim) {
-                    sampleSize *= 2
-                }
-            }
-
+            val sampleSize = computeSafeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = if (highQuality) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
             val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@withContext null
             val sizeKb = estimateBitmapKb(rawBitmap)
@@ -80,9 +122,13 @@ object BitmapMemoryCache {
         }
     }
 
-    suspend fun decodeFileCached(file: File?, maxDim: Int = 1600): ImageBitmap? {
+    suspend fun decodeFileCached(
+        file: File?,
+        maxDim: Int = 1600,
+        highQuality: Boolean = false
+    ): ImageBitmap? {
         if (file == null || !file.exists()) return null
-        val key = fileCacheKey(file, maxDim)
+        val key = fileCacheKey(file, maxDim, highQuality)
         cache.get(key)?.let { return it.bitmap }
 
         return withContext(Dispatchers.Default) {
@@ -91,19 +137,13 @@ object BitmapMemoryCache {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
 
-            var sampleSize = 1
-            val largest = max(bounds.outWidth, bounds.outHeight)
-            if (largest > maxDim && maxDim > 0) {
-                while (largest / sampleSize > maxDim) {
-                    sampleSize *= 2
-                }
-            }
-
+            val sampleSize = computeSafeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = if (highQuality) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
-            val rawBitmap = BitmapFactory.decodeFile(path, opts) ?: return@withContext null
+            val decodedRaw = BitmapFactory.decodeFile(path, opts) ?: return@withContext null
+            val rawBitmap = applyFileExifOrientation(path, decodedRaw)
             val sizeKb = estimateBitmapKb(rawBitmap)
             val decoded = rawBitmap.asImageBitmap()
             cache.put(key, CachedEntry(decoded, sizeKb))

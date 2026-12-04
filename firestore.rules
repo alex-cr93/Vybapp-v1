@@ -52,6 +52,12 @@ service cloud.firestore {
              (!('sinpeVisibility' in data) || data.sinpeVisibility in ['contacts_only', 'everyone', 'hidden']) &&
              data.verified is bool &&
              data.postsCount is int && data.postsCount >= 0 &&
+             (!('isOnline' in data) || data.isOnline is bool) &&
+             (!('lastSeenAt' in data) || isValidTimestamp(data.lastSeenAt)) &&
+             (!('presenceVisible' in data) || data.presenceVisible is bool) &&
+             (!('lastSeenVisibility' in data) || data.lastSeenVisibility in ['everyone', 'contacts', 'nobody']) &&
+             (!('onlineStatusVisibility' in data) || data.onlineStatusVisibility in ['everyone', 'contacts', 'nobody']) &&
+             (!('storiesVisibility' in data) || data.storiesVisibility in ['everyone', 'contacts', 'nobody']) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -64,7 +70,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'username', 'quickStatus', 'verified', 'postsCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'avatarUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'avatarUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'isOnline', 'lastSeenAt', 'presenceVisible', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'createdAt', 'updatedAt']) &&
                        isValidPublicUser(incoming());
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -72,7 +78,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidPublicUser(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'avatarUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'avatarUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'isOnline', 'lastSeenAt', 'presenceVisible', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -96,6 +102,9 @@ service cloud.firestore {
              (!('buzzDailyDate' in data) || (data.buzzDailyDate is string && data.buzzDailyDate.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
              (!('buzzDailyCount' in data) || (data.buzzDailyCount is int && data.buzzDailyCount >= 0 && data.buzzDailyCount <= 2)) &&
              (!('savedPostIds' in data) || isBoundedStringList(data.savedPostIds, 500)) &&
+             (!('lastSeenVisibility' in data) || data.lastSeenVisibility in ['everyone', 'contacts', 'nobody']) &&
+             (!('onlineStatusVisibility' in data) || data.onlineStatusVisibility in ['everyone', 'contacts', 'nobody']) &&
+             (!('storiesVisibility' in data) || data.storiesVisibility in ['everyone', 'contacts', 'nobody']) &&
              data.readReceipts is bool &&
              data.showOnlineStatus is bool &&
              data.soundEnabled is bool &&
@@ -132,7 +141,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('buzzDailyCount' in incoming()) || incoming().buzzDailyCount == 0) &&
                        isValidPrivateUser(incoming());
       allow update: if isSignedIn() &&
@@ -142,7 +151,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateUser(incoming()) &&
                        isValidDailyBuzzUpdate() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -337,7 +346,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().expiresAt == existing().expiresAt &&
                        isValidStory(incoming()) && (
-                         (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'active'])) ||
+                         (existing().authorId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'active']) &&
+                          (!('caption' in incoming().diff(existing()).affectedKeys()) ||
+                           request.time <= existing().createdAt + duration.value(60, 'm'))) ||
                          (isAuthorOrContact(existing().authorId) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
                           incoming().viewerUids.hasAll(existing().viewerUids) &&
@@ -348,6 +360,18 @@ service cloud.firestore {
     }
 
     // 6. /posts/{postId} & /posts/{postId}/comments/{commentId}
+    function isValidPostReactionsMap(reactions) {
+      return reactions is map &&
+             reactions.keys().hasOnly(['pura_vida', 'buena_vibra', 'que_rajado', 'que_chiva', 'de_una', 'que_aguevado', 'que_chicha']) &&
+             (!('pura_vida' in reactions) || (reactions.pura_vida is list && reactions.pura_vida.size() <= 500)) &&
+             (!('buena_vibra' in reactions) || (reactions.buena_vibra is list && reactions.buena_vibra.size() <= 500)) &&
+             (!('que_rajado' in reactions) || (reactions.que_rajado is list && reactions.que_rajado.size() <= 500)) &&
+             (!('que_chiva' in reactions) || (reactions.que_chiva is list && reactions.que_chiva.size() <= 500)) &&
+             (!('de_una' in reactions) || (reactions.de_una is list && reactions.de_una.size() <= 500)) &&
+             (!('que_aguevado' in reactions) || (reactions.que_aguevado is list && reactions.que_aguevado.size() <= 500)) &&
+             (!('que_chicha' in reactions) || (reactions.que_chicha is list && reactions.que_chicha.size() <= 500));
+    }
+
     function isValidPost(data) {
       return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
@@ -362,6 +386,7 @@ service cloud.firestore {
              (!('mediaPreviewData' in data) || (data.mediaPreviewData is string && data.mediaPreviewData.size() <= 300000)) &&
              (!('mediaAspectRatio' in data) || (data.mediaAspectRatio is number && data.mediaAspectRatio > 0 && data.mediaAspectRatio <= 5)) &&
              isBoundedStringList(data.likedBy, 500) &&
+             (!('reactions' in data) || isValidPostReactionsMap(data.reactions)) &&
              data.commentsCount is int && data.commentsCount >= 0 &&
              data.shareCount is int && data.shareCount >= 0 &&
              isValidTimestamp(data.createdAt) &&
@@ -375,7 +400,7 @@ service cloud.firestore {
                        isValidId(postId) &&
                        incoming().authorId == request.auth.uid &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUsername', 'authorVerified', 'text', 'hashtags', 'mediaType', 'likedBy', 'commentsCount', 'shareCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'authorVerified', 'text', 'hashtags', 'locationLabel', 'mediaType', 'mediaId', 'mediaPreviewData', 'mediaAspectRatio', 'likedBy', 'commentsCount', 'shareCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'authorVerified', 'text', 'hashtags', 'locationLabel', 'mediaType', 'mediaId', 'mediaPreviewData', 'mediaAspectRatio', 'likedBy', 'reactions', 'commentsCount', 'shareCount', 'createdAt', 'updatedAt']) &&
                        isValidPost(incoming());
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
@@ -384,6 +409,10 @@ service cloud.firestore {
                        isValidPost(incoming()) && (
                          (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'hashtags', 'locationLabel', 'updatedAt'])) ||
                          (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['likedBy', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+                          isAuthorOrContact(existing().authorId) &&
+                          'reactions' in incoming() &&
+                          isValidReactionsUpdate(('reactions' in existing() && existing().reactions is map) ? existing().reactions : {}, incoming().reactions, request.auth.uid)) ||
                          (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['shareCount', 'updatedAt']) && incoming().shareCount == existing().shareCount + 1) ||
                          (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) && (
                            incoming().commentsCount == existing().commentsCount + 1 ||

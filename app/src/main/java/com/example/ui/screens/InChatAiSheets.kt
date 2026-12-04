@@ -90,6 +90,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AiModelChoice
 import com.example.data.model.ChatMessage
 import com.example.data.model.StructuredChatSummary
+import com.example.ui.components.GoogleAiAccessHelper
+import com.example.ui.components.GoogleAiLinkGateCard
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.formatColones
 import com.example.ui.theme.LocalVybColors
@@ -137,12 +139,14 @@ fun InChatAiSheet(
     onPutToneInDraft: (String) -> Unit,
     onSendTextToChat: (String) -> Unit,
     onSendSinpeFromReceipt: (totalAmount: Long, splitCount: Int, reason: String) -> Unit,
+    onGoogleLinked: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isGoogleLinked by remember { mutableStateOf(GoogleAiAccessHelper.isGoogleLinked()) }
 
     var toneDraft by remember(initialDraft, mode) { mutableStateOf(initialDraft) }
     var receiptUri by remember(mode) { mutableStateOf<Uri?>(null) }
@@ -159,8 +163,8 @@ fun InChatAiSheet(
         }
     }
 
-    LaunchedEffect(mode, initialPrompt) {
-        if (mode == InChatAiMode.QUICK_CHAT && !initialPrompt.isNullOrBlank()) {
+    LaunchedEffect(mode, initialPrompt, isGoogleLinked) {
+        if (isGoogleLinked && mode == InChatAiMode.QUICK_CHAT && !initialPrompt.isNullOrBlank()) {
             assistantViewModel.sendChatMessage(
                 context = context,
                 modelChoice = modelChoice,
@@ -264,6 +268,18 @@ fun InChatAiSheet(
                 }
             }
 
+            if (!isGoogleLinked) {
+                GoogleAiLinkGateCard(
+                    featureTitle = mode.title,
+                    autoLaunchSelector = true,
+                    onLinked = {
+                        isGoogleLinked = true
+                        assistantViewModel.clearError()
+                        onGoogleLinked()
+                    },
+                    onDismiss = onDismiss
+                )
+            } else {
             // Compact speed mode switch (user-friendly labels only)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -778,6 +794,7 @@ fun InChatAiSheet(
                         }
                     }
                 }
+            }
             }
 
             Spacer(Modifier.height(8.dp))

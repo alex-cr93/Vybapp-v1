@@ -322,18 +322,6 @@ fun VybAvatar(
                 }
             }
         }
-
-        if (isVerified) {
-            Icon(
-                imageVector = Icons.Filled.Verified,
-                contentDescription = "Cuenta verificada",
-                tint = vybColors.electricBlue,
-                modifier = Modifier
-                    .size(16.dp)
-                    .align(Alignment.BottomEnd)
-                    .background(MaterialTheme.colorScheme.background, CircleShape)
-            )
-        }
     }
 }
 
@@ -467,26 +455,6 @@ fun VybRoundedSquareAvatar(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-            }
-        }
-
-        if (isVerified) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.background,
-                border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(2.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Verified,
-                    contentDescription = "Cuenta verificada",
-                    tint = vybColors.electricBlue,
-                    modifier = Modifier
-                        .padding(3.dp)
-                        .size(16.dp)
-                )
             }
         }
     }

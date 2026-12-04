@@ -126,6 +126,8 @@ import com.example.data.model.AiModelChoice
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.StructuredChatSummary
+import com.example.ui.components.GoogleAiAccessHelper
+import com.example.ui.components.GoogleAiLinkGateCard
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.formatColones
@@ -161,11 +163,13 @@ fun AssistantModal(
     onInsertToneIntoChat: (String) -> Unit = {},
     onSendSinpeFromReceipt: (totalAmount: Long, splitCount: Int, reason: String) -> Unit = { _, _, _ -> },
     onSelectModelChoice: (AiModelChoice) -> Unit = {},
+    onGoogleLinked: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val uiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
+    var isGoogleLinked by remember { mutableStateOf(GoogleAiAccessHelper.isGoogleLinked()) }
 
     var currentTab by remember { mutableStateOf(initialTab) }
     var chatInput by remember { mutableStateOf("") }
@@ -244,8 +248,8 @@ fun AssistantModal(
         }
     }
 
-    LaunchedEffect(initialPrompt) {
-        if (!initialPrompt.isNullOrBlank()) {
+    LaunchedEffect(initialPrompt, isGoogleLinked) {
+        if (isGoogleLinked && !initialPrompt.isNullOrBlank()) {
             assistantViewModel.sendChatMessage(
                 context = context,
                 modelChoice = modelChoice,
@@ -496,7 +500,27 @@ fun AssistantModal(
                     }
                 }
 
-                AnimatedContent(
+                if (!isGoogleLinked) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GoogleAiLinkGateCard(
+                            featureTitle = "el Asistente VYB",
+                            autoLaunchSelector = true,
+                            onLinked = {
+                                isGoogleLinked = true
+                                assistantViewModel.clearError()
+                                onGoogleLinked()
+                            },
+                            onDismiss = onDismiss,
+                            modifier = Modifier.widthIn(max = 460.dp)
+                        )
+                    }
+                } else AnimatedContent(
                     targetState = currentTab,
                     transitionSpec = {
                         (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { width ->

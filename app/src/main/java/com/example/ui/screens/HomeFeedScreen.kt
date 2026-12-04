@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,20 +54,28 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.core.ResolvedMediaInfo
 import androidx.compose.material3.AlertDialog
@@ -76,6 +86,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -109,11 +121,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -190,7 +205,6 @@ fun HomeFeedScreen(
     var quickPostText by remember { mutableStateOf("") }
     var showCreatePostModal by remember { mutableStateOf(false) }
     var showCreateStoryModal by remember { mutableStateOf(false) }
-    var showQuickStatusSheet by remember { mutableStateOf(false) }
     var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
     var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
     var pendingDeletePost by remember { mutableStateOf<Post?>(null) }
@@ -258,82 +272,6 @@ fun HomeFeedScreen(
                                 tint = Color.White
                             )
                         }
-                    }
-                }
-
-                // Interactive Material 3 Quick Status Chip Strip (1-tap edit / publish status)
-                val activeStatusLabel = currentUser.quickStatus?.takeIf { it.isNotBlank() } ?: "Disponible"
-                val statusAccent = remember(activeStatusLabel) {
-                    statusRingColorFor(activeStatusLabel) ?: VybElectricBlue
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Surface(
-                        onClick = { showQuickStatusSheet = true },
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.42f)),
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .testTag("feed_quick_status_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(statusAccent)
-                            )
-                            Text(
-                                text = "Tu estado:",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = vybColors.secondaryText
-                            )
-                            Text(
-                                text = activeStatusLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Editar estado rápido",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = { showCreateStoryModal = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .testTag("feed_header_story_shortcut")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CameraAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Historia",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                     }
                 }
 
@@ -621,16 +559,16 @@ fun HomeFeedScreen(
                                     ) {
                                         rowPosts.forEach { post ->
                                             val liveAuthor = authorProfiles[post.authorId]
-                                            val authorStatus = liveAuthor?.quickStatus
-                                                ?: if (post.authorId == currentUser.userId) currentUser.quickStatus else null
                                             val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
                                             VybPostCard(
                                                 post = post,
                                                 currentUserId = currentUser.userId,
                                                 authorAvatarUrlOverride = authorAvatarOverride,
-                                                authorStatus = authorStatus,
+                                                authorStatus = null,
                                                 isBookmarked = post.id in bookmarks,
-                                                onLike = { feedViewModel.toggleLike(post) },
+                                                onReact = { reactionKey ->
+                                                    feedViewModel.togglePostReaction(post, reactionKey)
+                                                },
                                                 onComment = {
                                                     activeCommentsPost = post
                                                     feedViewModel.openComments(post.id)
@@ -658,16 +596,16 @@ fun HomeFeedScreen(
                                     contentType = { "post_card" }
                                 ) { post ->
                                     val liveAuthor = authorProfiles[post.authorId]
-                                    val authorStatus = liveAuthor?.quickStatus
-                                        ?: if (post.authorId == currentUser.userId) currentUser.quickStatus else null
                                     val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
                                     VybPostCard(
                                         post = post,
                                         currentUserId = currentUser.userId,
                                         authorAvatarUrlOverride = authorAvatarOverride,
-                                        authorStatus = authorStatus,
+                                        authorStatus = null,
                                         isBookmarked = post.id in bookmarks,
-                                        onLike = { feedViewModel.toggleLike(post) },
+                                        onReact = { reactionKey ->
+                                            feedViewModel.togglePostReaction(post, reactionKey)
+                                        },
                                         onComment = {
                                             activeCommentsPost = post
                                             feedViewModel.openComments(post.id)
@@ -688,18 +626,6 @@ fun HomeFeedScreen(
                 }
             }
         }
-    }
-
-    if (showQuickStatusSheet) {
-        HomeQuickStatusBottomSheet(
-            currentStatus = currentUser.quickStatus,
-            onDismiss = { showQuickStatusSheet = false },
-            onSelectStatus = { chosen ->
-                onUpdateQuickStatus(chosen)
-                showQuickStatusSheet = false
-                Toast.makeText(context, "Estado actualizado: $chosen", Toast.LENGTH_SHORT).show()
-            }
-        )
     }
 
     if (showCreatePostModal) {
@@ -760,6 +686,10 @@ fun HomeFeedScreen(
                 currentUserId = currentUser.userId,
                 onViewed = { feedViewModel.markStoryViewed(it) },
                 loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
+                onEditCaption = { story, updatedCaption, done ->
+                    feedViewModel.updateStoryCaption(story, updatedCaption, done)
+                },
                 onDeleteStory = { story ->
                     feedViewModel.deleteStory(story) {
                         if (storyList.size <= 1) {
@@ -860,6 +790,7 @@ fun HomeFeedScreen(
 
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StoryViewerDialog(
     stories: List<Story>,
@@ -867,6 +798,8 @@ private fun StoryViewerDialog(
     currentUserId: String,
     onViewed: (Story) -> Unit,
     loadFullMediaFile: suspend (String) -> File?,
+    loadViewers: suspend (Story) -> List<PublicUser>,
+    onEditCaption: (Story, String, () -> Unit) -> Unit,
     onDeleteStory: (Story) -> Unit,
     onReply: (Story, String) -> Unit,
     onDismiss: () -> Unit
@@ -885,13 +818,53 @@ private fun StoryViewerDialog(
     }
     var isPaused by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showViewersSheet by remember { mutableStateOf(false) }
+    var viewersLoading by remember { mutableStateOf(false) }
+    var loadedViewers by remember { mutableStateOf<List<PublicUser>>(emptyList()) }
+    var showEditCaptionDialog by remember { mutableStateOf(false) }
+    var editCaptionDraft by remember { mutableStateOf("") }
+    var isSavingCaption by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var replyText by remember { mutableStateOf("") }
     val story = stories.getOrNull(currentIndex) ?: stories.last()
+    val isMyStory = story.authorId == currentUserId
+    val canEditCaption = isMyStory && FeedViewModel.canEditStoryCaption(story)
+    val externalViewerUids = remember(story.viewerUids, story.authorId) {
+        story.viewerUids.filter { it.isNotBlank() && it != story.authorId }.distinct()
+    }
     var videoFile by remember { mutableStateOf<File?>(null) }
+    var fullResStoryBitmap by remember(story.id) { mutableStateOf<ImageBitmap?>(null) }
     var isVideoReady by remember(story.id) { mutableStateOf(story.mediaType != "video") }
     var storyStepIncrement by remember(story.id) { mutableStateOf(0.01f) }
+    var isDraggingDown by remember { mutableStateOf(false) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val viewerScope = rememberCoroutineScope()
+    val dismissThresholdPx = with(LocalDensity.current) { 120.dp.toPx() }
     val context = LocalContext.current
+    val vybColors = LocalVybColors.current
+
+    LaunchedEffect(showViewersSheet, story.id, externalViewerUids) {
+        if (showViewersSheet && isMyStory) {
+            viewersLoading = true
+            loadedViewers = loadViewers(story)
+            viewersLoading = false
+        }
+    }
+
+    LaunchedEffect(story.id, story.mediaId, story.mediaType) {
+        fullResStoryBitmap = null
+        if (story.mediaType != "video" && !story.mediaId.isNullOrBlank()) {
+            val file = loadFullMediaFile(story.mediaId)
+            if (file != null) {
+                fullResStoryBitmap = BitmapMemoryCache.decodeFileCached(
+                    file = file,
+                    maxDim = 2160,
+                    highQuality = true
+                )
+            }
+        }
+    }
 
     LaunchedEffect(currentIndex, story.id) {
         progress = 0f
@@ -910,7 +883,9 @@ private fun StoryViewerDialog(
         }
         while (progress < 1f) {
             delay(50L)
-            if (isVideoReady && !isPaused && !showDeleteConfirm && replyText.isEmpty()) {
+            val isOverlayOpen = isPaused || isDraggingDown || dragOffsetY.value > 2f ||
+                showDeleteConfirm || showMoreMenu || showViewersSheet || showEditCaptionDialog
+            if (isVideoReady && !isOverlayOpen && replyText.isEmpty()) {
                 progress += storyStepIncrement
             }
         }
@@ -925,80 +900,135 @@ private fun StoryViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        BackHandler(onBack = onDismiss)
+
+        val dragFraction = (dragOffsetY.value / (dismissThresholdPx * 2.4f)).coerceIn(0f, 1f)
+        val backdropAlpha = (1f - dragFraction * 0.65f).coerceIn(0.25f, 1f)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
-                .pointerInput(currentIndex) {
-                    detectTapGestures(
-                        onLongPress = { isPaused = true },
-                        onPress = {
-                            tryAwaitRelease()
-                            isPaused = false
+                .background(Color.Black.copy(alpha = backdropAlpha))
+                .pointerInput(currentIndex, dismissThresholdPx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { isDraggingDown = true },
+                        onDragCancel = {
+                            isDraggingDown = false
+                            viewerScope.launch {
+                                dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            }
                         },
-                        onTap = { offset ->
-                            if (offset.x < size.width * 0.3f && currentIndex > 0) {
-                                currentIndex--
-                            } else if (offset.x > size.width * 0.7f) {
-                                if (currentIndex < stories.lastIndex) currentIndex++ else onDismiss()
+                        onDragEnd = {
+                            isDraggingDown = false
+                            if (dragOffsetY.value >= dismissThresholdPx) {
+                                onDismiss()
+                            } else {
+                                viewerScope.launch {
+                                    dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            if (dragAmount > 0f || dragOffsetY.value > 0f) {
+                                change.consume()
+                                val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                viewerScope.launch { dragOffsetY.snapTo(next) }
                             }
                         }
                     )
                 }
         ) {
-            if (story.mediaType == "video") {
-                val f = videoFile
-                if (f != null) {
-                    val exo = remember(f) {
-                        ExoPlayer.Builder(context).build().apply {
-                            setMediaItem(MediaItem.fromUri(f.toURI().toString()))
-                            prepare()
-                            playWhenReady = true
-                        }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = dragOffsetY.value
+                        val scale = 1f - (dragFraction * 0.08f)
+                        scaleX = scale
+                        scaleY = scale
                     }
-                    DisposableEffect(exo) {
-                        val listener = object : Player.Listener {
-                            override fun onPlaybackStateChanged(playbackState: Int) {
-                                if (playbackState == Player.STATE_READY) {
-                                    val durMs = exo.duration.takeIf { it > 0L }?.coerceIn(5000L, 15000L) ?: 5000L
-                                    storyStepIncrement = (50f / durMs.toFloat()).coerceIn(0.0033f, 0.01f)
-                                    isVideoReady = true
+                    .background(Color.Black)
+                    .pointerInput(currentIndex) {
+                        detectTapGestures(
+                            onLongPress = { isPaused = true },
+                            onPress = {
+                                tryAwaitRelease()
+                                isPaused = false
+                            },
+                            onTap = { offset ->
+                                if (offset.x < size.width * 0.3f && currentIndex > 0) {
+                                    currentIndex--
+                                } else if (offset.x > size.width * 0.7f) {
+                                    if (currentIndex < stories.lastIndex) currentIndex++ else onDismiss()
                                 }
                             }
-                        }
-                        exo.addListener(listener)
-                        onDispose {
-                            exo.removeListener(listener)
-                            exo.release()
-                        }
+                        )
                     }
-                    AndroidView(
-                        factory = { ctx -> PlayerView(ctx).apply { player = exo; useController = false } },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    .testTag("story_viewer_surface")
+            ) {
+                if (story.mediaType == "video") {
+                    val f = videoFile
+                    if (f != null) {
+                        val exo = remember(f) {
+                            ExoPlayer.Builder(context).build().apply {
+                                setMediaItem(MediaItem.fromUri(f.toURI().toString()))
+                                prepare()
+                                playWhenReady = true
+                            }
+                        }
+                        DisposableEffect(exo) {
+                            val listener = object : Player.Listener {
+                                override fun onPlaybackStateChanged(playbackState: Int) {
+                                    if (playbackState == Player.STATE_READY) {
+                                        val durMs = exo.duration.takeIf { it > 0L }?.coerceIn(5000L, 15000L) ?: 5000L
+                                        storyStepIncrement = (50f / durMs.toFloat()).coerceIn(0.0033f, 0.01f)
+                                        isVideoReady = true
+                                    }
+                                }
+                            }
+                            exo.addListener(listener)
+                            onDispose {
+                                exo.removeListener(listener)
+                                exo.release()
+                            }
+                        }
+                        AndroidView(
+                            factory = { ctx -> PlayerView(ctx).apply { player = exo; useController = false } },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
                 } else {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                    val cachedStoryBmp = remember(story.mediaPreviewData) {
+                        BitmapMemoryCache.getCached(story.mediaPreviewData, maxDim = 1080, highQuality = true)
+                    }
+                    val previewBmp by produceState(initialValue = cachedStoryBmp, key1 = story.mediaPreviewData) {
+                        value = BitmapMemoryCache.decodeDataUriCached(
+                            dataUri = story.mediaPreviewData,
+                            maxDim = 1080,
+                            highQuality = true
+                        )
+                    }
+                    val displayBmp = fullResStoryBitmap ?: previewBmp
+                    if (displayBmp != null) {
+                        Image(
+                            bitmap = displayBmp,
+                            contentDescription = "Historia de ${story.authorName}",
+                            contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
                 }
-            } else {
-                val cachedStoryBmp = remember(story.mediaPreviewData) {
-                    BitmapMemoryCache.getCached(story.mediaPreviewData, maxDim = 1080)
-                }
-                val bmp by produceState(initialValue = cachedStoryBmp, key1 = story.mediaPreviewData) {
-                    value = BitmapMemoryCache.decodeDataUriCached(story.mediaPreviewData, maxDim = 1080)
-                }
-                val currentBmp = bmp
-                if (currentBmp != null) {
-                    Image(
-                        bitmap = currentBmp,
-                        contentDescription = "Historia de ${story.authorName}",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
 
             // Progress bars & author header
             Column(
@@ -1028,19 +1058,23 @@ private fun StoryViewerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         VybAvatar(
                             avatarUrl = story.authorAvatarUrl,
                             displayName = story.authorName,
-                            size = 38.dp,
-                            isVerified = story.authorVerified
+                            size = 38.dp
                         )
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
                                 text = story.authorName,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -1052,7 +1086,9 @@ private fun StoryViewerDialog(
                                     Text(
                                         text = " · ${story.locationLabel}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.8f)
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -1060,36 +1096,93 @@ private fun StoryViewerDialog(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.Visibility,
-                            contentDescription = "Vistas",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "${story.viewerUids.size}",
-                            style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
-                            color = Color.White
-                        )
-                        if (story.authorId == currentUserId) {
-                            Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = { showDeleteConfirm = true },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("story_delete_button")
+                        Surface(
+                            onClick = { if (isMyStory) showViewersSheet = true },
+                            enabled = isMyStory,
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = if (isMyStory) 0.48f else 0.28f),
+                            border = if (isMyStory) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)) else null,
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("story_viewers_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    Icons.Filled.DeleteOutline,
-                                    contentDescription = "Eliminar estado",
-                                    tint = Color.White
+                                    Icons.Filled.Visibility,
+                                    contentDescription = if (isMyStory) "Ver quién vio la historia" else "Vistas",
+                                    tint = Color.White.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "${externalViewerUids.size}",
+                                    style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
+                                    color = Color.White
                                 )
                             }
                         }
-                        Spacer(Modifier.width(4.dp))
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "Cerrar", tint = Color.White)
+                        if (isMyStory) {
+                            Box {
+                                IconButton(
+                                    onClick = { showMoreMenu = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("story_more_menu_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = "Opciones de la historia",
+                                        tint = Color.White
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showMoreMenu,
+                                    onDismissRequest = { showMoreMenu = false },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    if (canEditCaption) {
+                                        DropdownMenuItem(
+                                            text = { Text("Editar comentario/texto") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Edit,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                editCaptionDraft = story.caption.orEmpty()
+                                                showEditCaptionDialog = true
+                                            },
+                                            modifier = Modifier.testTag("story_edit_caption_option")
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Eliminar historia",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showDeleteConfirm = true
+                                        },
+                                        modifier = Modifier.testTag("story_delete_button")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1113,39 +1206,223 @@ private fun StoryViewerDialog(
                     )
                     Spacer(Modifier.height(10.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = replyText,
-                        onValueChange = { replyText = it },
-                        placeholder = { Text("Responder por mensaje directo...", color = Color.White.copy(0.7f)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            if (replyText.isNotBlank()) onReply(story, replyText)
-                        },
-                        enabled = replyText.isNotBlank(),
-                        modifier = Modifier.size(48.dp).background(VybGradientBrush, CircleShape)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Enviar respuesta",
-                            tint = Color.White
+                if (!isMyStory) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            placeholder = { Text("Responder por mensaje directo...", color = Color.White.copy(0.7f)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                if (replyText.isNotBlank()) onReply(story, replyText)
+                            },
+                            enabled = replyText.isNotBlank(),
+                            modifier = Modifier.size(48.dp).background(VybGradientBrush, CircleShape)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Enviar respuesta",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
             }
+            }
         }
+    }
+
+    if (showViewersSheet && isMyStory) {
+        val viewersSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showViewersSheet = false },
+            sheetState = viewersSheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .testTag("story_viewers_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Visibility,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Visto por ${externalViewerUids.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Contactos que ya abrieron tu historia",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+                when {
+                    viewersLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    loadedViewers.isEmpty() -> {
+                        Text(
+                            text = "Aún nadie ha visto esta historia.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp)
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                items = loadedViewers,
+                                key = { it.userId.ifBlank { it.id } }
+                            ) { viewer ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        VybAvatar(
+                                            avatarUrl = viewer.avatarUrl,
+                                            displayName = viewer.displayName,
+                                            size = 40.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = viewer.displayName.ifBlank { "Usuario VYB" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (viewer.username.isNotBlank()) {
+                                                Text(
+                                                    text = "@${viewer.username}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (showEditCaptionDialog && canEditCaption) {
+        AlertDialog(
+            onDismissRequest = { if (!isSavingCaption) showEditCaptionDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Editar comentario de historia") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Disponible durante los primeros 60 minutos desde la publicación.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = editCaptionDraft,
+                        onValueChange = { editCaptionDraft = it.take(300) },
+                        label = { Text("Texto o comentario") },
+                        placeholder = { Text("Agrega o actualiza el texto...") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_edit_caption_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSavingCaption,
+                    onClick = {
+                        isSavingCaption = true
+                        onEditCaption(story, editCaptionDraft) {
+                            isSavingCaption = false
+                            showEditCaptionDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("story_edit_caption_save_button")
+                ) {
+                    Text(if (isSavingCaption) "Guardando..." else "Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSavingCaption,
+                    onClick = { showEditCaptionDialog = false }
+                ) { Text("Cancelar") }
+            }
+        )
     }
 
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Eliminar estado") },
-            text = { Text("¿Deseas eliminar este estado? Dejará de ser visible para tus contactos.") },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Eliminar historia") },
+            text = { Text("¿Deseas eliminar esta historia? Dejará de ser visible para tus contactos.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1155,7 +1432,7 @@ private fun StoryViewerDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("story_confirm_delete_button")
                 ) {
-                    Text("Eliminar", color = Color.White)
+                    Text("Eliminar", color = MaterialTheme.colorScheme.onError)
                 }
             },
             dismissButton = {
@@ -1165,122 +1442,4 @@ private fun StoryViewerDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun HomeQuickStatusBottomSheet(
-    currentStatus: String?,
-    onDismiss: () -> Unit,
-    onSelectStatus: (String) -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var customStatus by remember(currentStatus) {
-        mutableStateOf(
-            currentStatus?.takeIf { it.isNotBlank() && it !in VybConstants.QUICK_STATUSES }.orEmpty()
-        )
-    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = vybColors.hairlineBorder) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag("feed_quick_status_sheet"),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Tu estado en VYB",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Elige un estado rápido o escribe uno propio. Se actualiza al instante en Inicio, Chats y Perfil.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText
-                )
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                VybConstants.QUICK_STATUSES.forEach { preset ->
-                    val isSelected = currentStatus == preset
-                    val accent = statusRingColorFor(preset) ?: VybElectricBlue
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectStatus(preset) },
-                        shape = RoundedCornerShape(14.dp),
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            selectedContainerColor = accent.copy(alpha = 0.22f),
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = vybColors.hairlineBorder,
-                            selectedBorderColor = accent.copy(alpha = 0.65f)
-                        ),
-                        label = {
-                            Text(
-                                text = preset,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .testTag("feed_status_preset_$preset")
-                    )
-                }
-            }
-
-            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-
-            OutlinedTextField(
-                value = customStatus,
-                onValueChange = { customStatus = it.take(36) },
-                label = { Text("Estado personalizado") },
-                placeholder = { Text("Ej. En el gym, Estudiando, Café...") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("feed_quick_status_input")
-            )
-
-            VybPrimaryGradientButton(
-                text = "Publicar estado",
-                enabled = customStatus.trim().isNotBlank(),
-                onClick = {
-                    val trimmed = customStatus.trim()
-                    if (trimmed.isNotBlank()) onSelectStatus(trimmed)
-                },
-                testTag = "feed_quick_status_publish_button",
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-    }
-}

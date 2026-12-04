@@ -20,6 +20,7 @@ import com.example.data.model.AiModelChoice
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.LiveLocationScope
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
@@ -52,6 +53,7 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         var selectedTheme = ThemeMode.LIGHT
         var selectedAiModel = AiModelChoice.LITE
         var lastPrivacyUpdate: List<Boolean>? = null
+        var lastGranularPrivacy: Triple<PrivacyVisibility, PrivacyVisibility, PrivacyVisibility>? = null
         var lastLivePrivacy: Triple<LiveLocationScope, Int, Boolean>? = null
         var unblockedUid: String? = null
         var unblockedPhone: String? = null
@@ -123,6 +125,15 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
                         )
                         lastPrivacyUpdate = listOf(r, s, snd, c, billAlerts)
                     },
+                    onUpdateGranularPrivacy = { lastSeenVis, onlineVis, storiesVis ->
+                        privUser = privUser.copy(
+                            lastSeenVisibility = lastSeenVis.key,
+                            onlineStatusVisibility = onlineVis.key,
+                            storiesVisibility = storiesVis.key,
+                            showOnlineStatus = onlineVis != PrivacyVisibility.NOBODY
+                        )
+                        lastGranularPrivacy = Triple(lastSeenVis, onlineVis, storiesVis)
+                    },
                     onUpdateLiveLocationPrivacy = { scope, durationMin, showDist ->
                         privUser = privUser.copy(
                             liveLocationScope = scope.key,
@@ -180,16 +191,32 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithTag("settings_row_privacy_alerts").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Confirmaciones de lectura").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Mostrar estado en línea").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Notificaciones y sonido de mensajes").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Alertas de llamadas").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("privacy_switch_bill_split_alerts").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(listOf(true, true, true, true, true), lastPrivacyUpdate)
 
-        // Ubicación Privada is nested inside Privacidad y Alertas
-        composeRule.onNodeWithText("Mostrar mi zona en el mapa").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("profile_private_location_switch").performScrollTo().assertIsDisplayed().assertIsOff()
+        // Removed legacy sections must not appear
+        composeRule.onAllNodesWithTag("privacy_switch_bill_split_alerts").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("profile_private_location_switch").assertCountEquals(0)
+
+        // Granular privacy controls (Última vez conectado, Estado en línea, Historias)
+        composeRule.onNodeWithTag("privacy_last_seen_contacts").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            Triple(PrivacyVisibility.CONTACTS, PrivacyVisibility.EVERYONE, PrivacyVisibility.CONTACTS),
+            lastGranularPrivacy
+        )
+        composeRule.onNodeWithTag("privacy_online_nobody").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            Triple(PrivacyVisibility.CONTACTS, PrivacyVisibility.NOBODY, PrivacyVisibility.CONTACTS),
+            lastGranularPrivacy
+        )
+        composeRule.onNodeWithTag("privacy_stories_nobody").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            Triple(PrivacyVisibility.CONTACTS, PrivacyVisibility.NOBODY, PrivacyVisibility.NOBODY),
+            lastGranularPrivacy
+        )
 
         // Granular live location privacy controls
         composeRule.onNodeWithTag("live_loc_scope_all_chats").performScrollTo().performClick()

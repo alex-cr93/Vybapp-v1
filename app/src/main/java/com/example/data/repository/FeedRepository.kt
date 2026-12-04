@@ -11,6 +11,7 @@ import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PublicUser
 import com.example.data.model.Story
+import com.example.reactions.ReactionCatalog
 import com.google.firebase.Timestamp
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -302,6 +303,24 @@ class FeedRepository(
         }
     }
 
+    suspend fun updateStoryCaption(storyId: String, newCaption: String): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            require(storyId.isNotBlank()) { "El identificador de la historia no es válido." }
+            val trimmed = newCaption.trim().take(300)
+            val updateValue: Any = if (trimmed.isNotEmpty()) trimmed else FieldValue.delete()
+            db.collection("stories").document(storyId)
+                .update(mapOf("caption" to updateValue))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "stories/$storyId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun createPost(
         author: PublicUser,
         text: String,
@@ -351,6 +370,7 @@ class FeedRepository(
                 "mediaPreviewData" to media?.previewDataUri?.takeIf { it.isNotBlank() && it.length <= 300_000 },
                 "mediaAspectRatio" to media?.aspectRatio?.coerceIn(0.25, 4.5),
                 "likedBy" to emptyList<String>(),
+                "reactions" to emptyMap<String, List<String>>(),
                 "commentsCount" to 0L,
                 "shareCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -392,6 +412,79 @@ class FeedRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "posts/${post.id}")
             Result.failure(e)
+        }
+    }
+
+    suspend fun togglePostReaction(post: Post, reactionKey: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (ReactionCatalog.findByKey(reactionKey) == null) {
+            return Result.failure(IllegalArgumentException("Reacción no válida."))
+        }
+        return try {
+            val postRef = db.collection("posts").document(post.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(postRef)
+                val existing = extractReactionsMap(snap.get("reactions"))
+                val updated = computeUpdatedPostReactions(existing, uid, reactionKey)
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "reactions" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "posts/${post.id}")
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private val VALID_REACTION_KEYS = ReactionCatalog.getAll().map { it.key }.toSet()
+
+        private fun extractReactionsMap(raw: Any?): Map<String, List<String>> {
+            val map = raw as? Map<*, *> ?: return emptyMap()
+            return buildMap {
+                map.forEach { (k, v) ->
+                    val key = k as? String ?: return@forEach
+                    if (key !in VALID_REACTION_KEYS) return@forEach
+                    val uids = (v as? List<*>)?.mapNotNull { it as? String }?.distinct() ?: emptyList()
+                    if (uids.isNotEmpty()) put(key, uids)
+                }
+            }
+        }
+
+        fun computeUpdatedPostReactions(
+            existing: Map<String, List<String>>,
+            uid: String,
+            reactionKey: String
+        ): Map<String, List<String>> {
+            if (uid.isBlank() || reactionKey !in VALID_REACTION_KEYS) return existing
+            val mutable = LinkedHashMap<String, List<String>>()
+            existing.forEach { (k, v) ->
+                if (k in VALID_REACTION_KEYS) {
+                    val clean = v.distinct()
+                    if (clean.isNotEmpty()) mutable[k] = clean
+                }
+            }
+            val currentList = mutable[reactionKey].orEmpty()
+            if (uid in currentList) {
+                val next = currentList.filterNot { it == uid }
+                if (next.isEmpty()) mutable.remove(reactionKey) else mutable[reactionKey] = next
+            } else {
+                // Remove from at most one previous key to strictly satisfy Firestore rules affectedKeys <= 2
+                val prevKey = mutable.entries.firstOrNull { (k, list) -> k != reactionKey && uid in list }?.key
+                if (prevKey != null) {
+                    val prevNext = mutable[prevKey].orEmpty().filterNot { it == uid }
+                    if (prevNext.isEmpty()) mutable.remove(prevKey) else mutable[prevKey] = prevNext
+                }
+                mutable[reactionKey] = (currentList + uid).distinct()
+            }
+            return mutable
         }
     }
 

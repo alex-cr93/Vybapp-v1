@@ -149,6 +149,7 @@ import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.PrivateUser
+import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PublicUser
 import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
@@ -953,7 +954,33 @@ private fun VybMainScaffold(
         onDispose { callSoundManager.stopAll() }
     }
 
-    DisposableEffect(lifecycleOwner, context) {
+    val lastSeenVisibility = PrivacyVisibility.fromKey(privateUser?.lastSeenVisibility)
+    val onlineStatusVisibility = PrivacyVisibility.fromKey(privateUser?.onlineStatusVisibility)
+    val showOnlineStatus = onlineStatusVisibility != PrivacyVisibility.NOBODY ||
+        lastSeenVisibility != PrivacyVisibility.NOBODY
+
+    LaunchedEffect(
+        publicUser.userId,
+        isAppInForeground,
+        showOnlineStatus,
+        lastSeenVisibility,
+        onlineStatusVisibility
+    ) {
+        userRepo.updatePresence(
+            isOnline = isAppInForeground,
+            showOnlineStatus = showOnlineStatus,
+            lastSeenVisibility = lastSeenVisibility,
+            onlineStatusVisibility = onlineStatusVisibility
+        )
+    }
+
+    DisposableEffect(
+        lifecycleOwner,
+        context,
+        showOnlineStatus,
+        lastSeenVisibility,
+        onlineStatusVisibility
+    ) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -963,6 +990,14 @@ private fun VybMainScaffold(
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
                     ActiveChatTracker.isAppForeground = false
+                    scope.launch {
+                        userRepo.updatePresence(
+                            isOnline = false,
+                            showOnlineStatus = showOnlineStatus,
+                            lastSeenVisibility = lastSeenVisibility,
+                            onlineStatusVisibility = onlineStatusVisibility
+                        )
+                    }
                     PushNotificationRegistrar.triggerExpeditedSync(context)
                 }
                 else -> {}
@@ -1845,6 +1880,9 @@ private fun VybMainScaffold(
                             splitCount = splitCount.coerceAtLeast(1)
                         )
                     }
+                },
+                onGoogleLinked = {
+                    profileViewModel.refreshLinkedProviders()
                 },
                 onDismiss = {
                     assistantViewModel.clearTools()

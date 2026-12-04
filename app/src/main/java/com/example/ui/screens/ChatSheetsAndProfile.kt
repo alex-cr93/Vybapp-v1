@@ -208,8 +208,7 @@ fun ContactProfileSheet(
                             displayName = displayName,
                             size = 82.dp,
                             showGradientRing = true,
-                            statusText = quickStatus,
-                            isVerified = liveProfile?.verified == true
+                            statusText = quickStatus
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(
@@ -221,15 +220,6 @@ fun ContactProfileSheet(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (liveProfile?.verified == true) {
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.Verified,
-                                    contentDescription = "Verificado",
-                                    tint = vybColors.linkAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                         if (username.isNotBlank()) {
                             Text(
@@ -394,7 +384,9 @@ fun ContactProfileSheet(
                             authorAvatarUrlOverride = avatarUrl,
                             authorStatus = quickStatus,
                             isBookmarked = post.id in bookmarks,
-                            onLike = { feedViewModel.toggleLike(post) },
+                            onReact = { reactionKey ->
+                                feedViewModel.togglePostReaction(post, reactionKey)
+                            },
                             onComment = {
                                 activeCommentsPost = post
                                 feedViewModel.openComments(post.id)
@@ -648,59 +640,63 @@ fun ContactsAndGroupSheet(
                     }
                 }
 
-                // Segmented Pill Toggle: Contactos vs Crear Grupo
+                // Segmented M3 Pill Toggle: Contactos vs Crear Grupo (high-contrast in Light & Dark)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = vybColors.nestedSurface,
-                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val isContactsSelected = activeTab == 0
-                        Box(
+                        Surface(
+                            onClick = { activeTab = 0 },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isContactsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .then(
-                                    if (isContactsSelected) Modifier.background(VybGradientBrush)
-                                    else Modifier.background(Color.Transparent)
-                                )
-                                .clickable { activeTab = 0 }
-                                .testTag("tab_contacts_directory"),
-                            contentAlignment = Alignment.Center
+                                .heightIn(min = 44.dp)
+                                .testTag("tab_contacts_directory")
                         ) {
-                            Text(
-                                text = "Contactos",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isContactsSelected) Color.White else vybColors.secondaryText
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Contactos",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isContactsSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
-                        Box(
+                        Surface(
+                            onClick = { activeTab = 1 },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!isContactsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .then(
-                                    if (!isContactsSelected) Modifier.background(VybGradientBrush)
-                                    else Modifier.background(Color.Transparent)
-                                )
-                                .clickable { activeTab = 1 }
-                                .testTag("tab_create_group"),
-                            contentAlignment = Alignment.Center
+                                .heightIn(min = 44.dp)
+                                .testTag("tab_create_group")
                         ) {
-                            Text(
-                                text = "Crear Grupo",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (!isContactsSelected) Color.White else vybColors.secondaryText
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Crear Grupo",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (!isContactsSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1083,13 +1079,13 @@ fun ContactsAndGroupSheet(
                                 val contactPhone = formatCostaRicaPhone(c.sinpePhone?.takeIf { it.isNotBlank() })
 
                                 Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = vybColors.nestedSurface),
-                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .clickable {
                                             chatViewModel.startDirectChat(
                                                 currentUser = currentUser,
@@ -1310,33 +1306,54 @@ fun ContactsAndGroupSheet(
                                     }
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (checked) VybElectricBlue.copy(alpha = 0.14f) else vybColors.nestedSurface,
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (checked) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
                                     border = BorderStroke(
-                                        1.dp,
-                                        if (checked) VybElectricBlue.copy(alpha = 0.45f) else vybColors.hairlineBorder
+                                        width = if (checked) 1.25.dp else 0.75.dp,
+                                        color = if (checked) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                        }
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .clickable { toggleMember() }
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            .heightIn(min = 58.dp)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Checkbox(
                                             checked = checked,
                                             onCheckedChange = { toggleMember() }
                                         )
-                                        VybAvatar(avatarUrl = c.avatarUrl, displayName = c.displayName, size = 36.dp)
-                                        Spacer(Modifier.width(10.dp))
+                                        VybAvatar(avatarUrl = c.avatarUrl, displayName = c.displayName, size = 40.dp)
+                                        Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(c.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                            Text("@${c.username}", style = MaterialTheme.typography.labelSmall, color = vybColors.secondaryText)
+                                            Text(
+                                                text = c.displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "@${c.username}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }

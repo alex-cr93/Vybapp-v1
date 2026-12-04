@@ -38,6 +38,7 @@ class PreferencesStore(private val context: Context) {
         val PINNED_CHAT_IDS = stringSetPreferencesKey("pinned_chat_ids")
         val MUTED_CHAT_IDS = stringSetPreferencesKey("muted_chat_ids")
         val LAST_LOGIN_IDENTIFIER = stringPreferencesKey("last_login_identifier")
+        val HIDDEN_MESSAGE_IDS = stringSetPreferencesKey("hidden_message_ids")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -84,6 +85,10 @@ class PreferencesStore(private val context: Context) {
 
     val lastLoginIdentifier: Flow<String?> = safeData.map { prefs ->
         prefs[Keys.LAST_LOGIN_IDENTIFIER]?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    val hiddenMessageIds: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[Keys.HIDDEN_MESSAGE_IDS] ?: emptySet()
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -275,6 +280,14 @@ class PreferencesStore(private val context: Context) {
             } else {
                 prefs[Keys.LAST_LOGIN_IDENTIFIER] = clean
             }
+        }
+    }
+
+    suspend fun hideMessageForMe(messageId: String) {
+        if (messageId.isBlank()) return
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.HIDDEN_MESSAGE_IDS] ?: emptySet()
+            prefs[Keys.HIDDEN_MESSAGE_IDS] = (current + messageId).toList().takeLast(500).toSet()
         }
     }
 }

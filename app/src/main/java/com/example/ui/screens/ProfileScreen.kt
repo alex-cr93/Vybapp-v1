@@ -39,13 +39,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DynamicFeed
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Settings
@@ -54,8 +57,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,7 +97,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AuthCredentialHelper
+import com.example.core.LocationAutocompleteHelper
+import com.example.core.LocationSuggestion
 import com.example.core.vybAutofill
+import kotlinx.coroutines.delay
 import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PrivateUser
@@ -228,6 +237,9 @@ fun ProfileScreen(
                 onUpdatePrivacySettings = { r, s, snd, c, splitAlerts ->
                     profileViewModel.updatePrivacySettings(r, s, snd, c, splitAlerts)
                 },
+                onUpdateGranularPrivacy = { lastSeen, onlineStatus, stories ->
+                    profileViewModel.updateGranularPrivacyVisibility(lastSeen, onlineStatus, stories)
+                },
                 onUpdateLiveLocationPrivacy = { scope, durationMin, showDistance ->
                     profileViewModel.updateLiveLocationPrivacy(scope, durationMin, showDistance)
                 },
@@ -342,7 +354,6 @@ fun ProfileScreen(
                                                 size = 96.dp,
                                                 cornerRadius = 24.dp,
                                                 showGradientRing = true,
-                                                isVerified = publicUser.verified,
                                                 statusText = publicUser.quickStatus,
                                                 modifier = Modifier.testTag("profile_rounded_square_avatar")
                                             )
@@ -388,15 +399,6 @@ fun ProfileScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
-                                                if (publicUser.verified) {
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Icon(
-                                                        Icons.Filled.Verified,
-                                                        contentDescription = "Verificado",
-                                                        tint = vybColors.electricBlue,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
-                                                }
                                             }
                                             Text(
                                                 text = buildString {
@@ -761,7 +763,9 @@ fun ProfileScreen(
                                                 authorAvatarUrlOverride = authorAvatarOverride,
                                                 authorStatus = authorStatus,
                                                 isBookmarked = post.id in bookmarks,
-                                                onLike = { feedViewModel.toggleLike(post) },
+                                                onReact = { reactionKey ->
+                                                    feedViewModel.togglePostReaction(post, reactionKey)
+                                                },
                                                 onComment = { openCommentsForPost(post) },
                                                 onShare = { sharePostAction(post) },
                                                 onBookmark = { feedViewModel.toggleBookmark(post.id) },
@@ -798,7 +802,9 @@ fun ProfileScreen(
                                         authorAvatarUrlOverride = authorAvatarOverride,
                                         authorStatus = authorStatus,
                                         isBookmarked = post.id in bookmarks,
-                                        onLike = { feedViewModel.toggleLike(post) },
+                                        onReact = { reactionKey ->
+                                            feedViewModel.togglePostReaction(post, reactionKey)
+                                        },
                                         onComment = { openCommentsForPost(post) },
                                         onShare = { sharePostAction(post) },
                                         onBookmark = { feedViewModel.toggleBookmark(post.id) },
@@ -825,13 +831,18 @@ fun ProfileScreen(
             publicUser = publicUser,
             privateUser = privateUser,
             isSaving = isSaving,
-            onSave = { name, username, phone, loc, bio ->
+            onPickAvatar = {
+                avatarPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onSave = { name, username, phone, email, loc, bio ->
                 profileViewModel.saveProfile(
                     displayName = name,
                     username = username,
                     sinpeBank = "",
                     phone = phone,
-                    email = privateUser?.email,
+                    email = email,
                     quickStatus = publicUser.quickStatus,
                     locationLabel = loc,
                     bio = bio,
@@ -949,9 +960,12 @@ private fun EditProfileDialog(
     publicUser: PublicUser,
     privateUser: PrivateUser?,
     isSaving: Boolean,
-    onSave: (name: String, username: String, phone: String?, loc: String?, bio: String?) -> Unit,
+    onPickAvatar: () -> Unit,
+    onSave: (name: String, username: String, phone: String?, email: String?, loc: String?, bio: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val vybColors = LocalVybColors.current
     var name by remember { mutableStateOf(publicUser.displayName) }
     var username by remember { mutableStateOf(publicUser.username) }
     var phone by remember {
@@ -961,39 +975,149 @@ private fun EditProfileDialog(
             ) ?: ""
         )
     }
+    var email by remember {
+        mutableStateOf(
+            privateUser?.email?.takeIf { !it.endsWith("@vyb.cr", ignoreCase = true) } ?: ""
+        )
+    }
     var loc by remember { mutableStateOf(publicUser.locationLabel ?: "") }
     var bio by remember { mutableStateOf(publicUser.bio ?: "") }
 
+    // Predictive location autocomplete state
+    var locationSuggestions by remember { mutableStateOf<List<LocationSuggestion>>(emptyList()) }
+    var isSearchingLocation by remember { mutableStateOf(false) }
+    var suppressNextLocationSearch by remember { mutableStateOf(true) }
+
+    LaunchedEffect(loc) {
+        if (suppressNextLocationSearch) {
+            suppressNextLocationSearch = false
+            return@LaunchedEffect
+        }
+        val query = loc.trim()
+        if (query.length < 2) {
+            locationSuggestions = emptyList()
+            isSearchingLocation = false
+            return@LaunchedEffect
+        }
+        isSearchingLocation = true
+        delay(260L)
+        val results = LocationAutocompleteHelper.search(context, query, limit = 5)
+        locationSuggestions = results
+        isSearchingLocation = false
+    }
+
+    val cleanEmail = email.trim()
+    val emailValid = cleanEmail.isEmpty() ||
+        (cleanEmail.contains("@") && cleanEmail.substringAfter("@").contains(".") && !cleanEmail.contains(" "))
+    val phoneValid = phone.isEmpty() || phone.length == 8
+    val usernameValid = username.length in 3..30
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Editar perfil") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Editar perfil",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Avatar editor header row
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        VybRoundedSquareAvatar(
+                            avatarUrl = publicUser.avatarUrl,
+                            displayName = name.ifBlank { publicUser.displayName },
+                            size = 56.dp,
+                            cornerRadius = 16.dp,
+                            showGradientRing = true,
+                            statusText = publicUser.quickStatus
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Foto de perfil",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Visible en chats, historias y mapa",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onPickAvatar,
+                            enabled = !isSaving,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("edit_profile_change_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CameraAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cambiar", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(60) },
                     label = { Text("Nombre visible") },
+                    leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_name_input")
                 )
+
                 OutlinedTextField(
                     value = username,
                     onValueChange = { raw ->
                         username = raw.lowercase().replace(Regex("[^a-z0-9_]"), "").take(30)
                     },
                     label = { Text("@usuario") },
+                    leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
+                    isError = !usernameValid,
+                    supportingText = if (!usernameValid) {
+                        { Text("Usa entre 3 y 30 caracteres (letras, números o _)") }
+                    } else null,
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_username_input")
                 )
-                val phoneValid = phone.isEmpty() || phone.length == 8
+
                 val phoneMask = remember { CostaRicaPhoneVisualTransformation() }
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it.filter { c -> c.isDigit() }.take(8) },
                     label = { Text("Teléfono (+506, opcional)") },
+                    leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
                     prefix = { Text("+506 ", style = VybMonoTabularStyle) },
                     placeholder = { Text("8888-8888", maxLines = 1, softWrap = false) },
                     visualTransformation = phoneMask,
@@ -1011,31 +1135,156 @@ private fun EditProfileDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     textStyle = VybMonoTabularStyle,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_profile_phone_input")
                 )
+
                 OutlinedTextField(
-                    value = loc,
-                    onValueChange = { loc = it },
-                    label = { Text("Ciudad o zona") },
+                    value = email,
+                    onValueChange = { email = it.trim().take(120) },
+                    label = { Text("Correo electrónico (opcional)") },
+                    leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                    placeholder = { Text("tu@correo.com") },
+                    isError = !emailValid,
+                    supportingText = if (!emailValid) {
+                        { Text("Ingresa un correo electrónico válido", color = MaterialTheme.colorScheme.error) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_email_input")
                 )
+
+                // Predictive location search field ("Ciudad o zona")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = loc,
+                        onValueChange = { loc = it.take(80) },
+                        label = { Text("Ciudad o zona") },
+                        placeholder = { Text("Ej. San José, Escazú, Heredia...") },
+                        leadingIcon = { Icon(Icons.Filled.LocationOn, contentDescription = null) },
+                        trailingIcon = {
+                            when {
+                                isSearchingLocation -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                                loc.isNotBlank() -> {
+                                    IconButton(
+                                        onClick = {
+                                            loc = ""
+                                            locationSuggestions = emptyList()
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Limpiar ubicación",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_location_input")
+                    )
+
+                    if (locationSuggestions.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("edit_profile_location_suggestions")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                locationSuggestions.forEachIndexed { idx, suggestion ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                suppressNextLocationSearch = true
+                                                loc = suggestion.fullLabel
+                                                locationSuggestions = emptyList()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocationOn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = suggestion.primaryText,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (suggestion.secondaryText.isNotBlank()) {
+                                                Text(
+                                                    text = suggestion.secondaryText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (idx < locationSuggestions.lastIndex) {
+                                        HorizontalDivider(
+                                            thickness = 0.5.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = bio,
                     onValueChange = { bio = it.take(200) },
                     label = { Text("Biografía") },
                     maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_bio_input")
                 )
             }
         },
         confirmButton = {
-            val isPhoneValid = phone.isEmpty() || phone.length == 8
             Button(
-                onClick = { onSave(name, username, phone, loc, bio) },
-                enabled = !isSaving && name.isNotBlank() && username.isNotBlank() && isPhoneValid,
+                onClick = {
+                    onSave(
+                        name.trim(),
+                        username.trim(),
+                        phone,
+                        cleanEmail.takeIf { it.isNotBlank() },
+                        loc.trim(),
+                        bio.trim()
+                    )
+                },
+                enabled = !isSaving && name.isNotBlank() && usernameValid && phoneValid && emailValid,
                 modifier = Modifier.testTag("edit_profile_save_button")
             ) {
                 Text(if (isSaving) "Guardando..." else "Guardar")

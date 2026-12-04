@@ -425,8 +425,7 @@ private fun CallHistoryCard(
                     avatarUrl = peerAvatar,
                     displayName = peerName,
                     size = 48.dp,
-                    statusText = livePeer?.quickStatus,
-                    isVerified = livePeer?.verified == true
+                    statusText = livePeer?.quickStatus
                 )
                 if (call.groupCall) {
                     Surface(
