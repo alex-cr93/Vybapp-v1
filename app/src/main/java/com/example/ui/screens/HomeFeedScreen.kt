@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -99,6 +100,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -108,6 +110,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -129,6 +132,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +140,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -380,6 +386,9 @@ fun HomeFeedScreen(
                             contentType = { _, _ -> "story_item" }
                         ) { idx, story ->
                             val isUnseen = currentUser.userId !in story.viewerUids
+                            val liveAuthor = authorProfiles[story.authorId]
+                            val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
+                            val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -390,14 +399,14 @@ fun HomeFeedScreen(
                                     }
                             ) {
                                 VybAvatar(
-                                    avatarUrl = story.authorAvatarUrl,
-                                    displayName = story.authorName,
+                                    avatarUrl = resolvedAvatar,
+                                    displayName = resolvedName,
                                     size = 64.dp,
                                     showGradientRing = isUnseen
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = story.authorName.substringBefore(" "),
+                                    text = resolvedName.substringBefore(" "),
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -629,9 +638,15 @@ fun HomeFeedScreen(
     }
 
     if (showCreatePostModal) {
+        val mentionCandidates = remember(authorProfiles, currentUser) {
+            (authorProfiles.values.toList() + currentUser)
+                .filter { it.username.isNotBlank() }
+                .distinctBy { it.username.lowercase() }
+        }
         CreatePostBottomSheet(
             defaultLocation = privateAreaLabel ?: currentUser.locationLabel.orEmpty(),
             recentMediaUris = recentMediaUris,
+            mentionCandidates = mentionCandidates,
             uploadProgress = uploadProgress,
             uploadStageLabel = uploadStageLabel,
             publishError = publishError,
@@ -684,6 +699,7 @@ fun HomeFeedScreen(
                 stories = storyList,
                 startIndex = index,
                 currentUserId = currentUser.userId,
+                authorProfiles = authorProfiles,
                 onViewed = { feedViewModel.markStoryViewed(it) },
                 loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
                 loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
@@ -701,7 +717,10 @@ fun HomeFeedScreen(
                 },
                 onReply = { story, text ->
                     activeStoryIndex = null
-                    onReplyToStoryAuthor(story.authorId, story.authorName, story.authorAvatarUrl, text)
+                    val liveAuthor = authorProfiles[story.authorId]
+                    val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
+                    val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
+                    onReplyToStoryAuthor(story.authorId, resolvedName, resolvedAvatar, text)
                 },
                 onDismiss = { activeStoryIndex = null }
             )
@@ -796,6 +815,7 @@ private fun StoryViewerDialog(
     stories: List<Story>,
     startIndex: Int,
     currentUserId: String,
+    authorProfiles: Map<String, PublicUser> = emptyMap(),
     onViewed: (Story) -> Unit,
     loadFullMediaFile: suspend (String) -> File?,
     loadViewers: suspend (Story) -> List<PublicUser>,
@@ -896,10 +916,24 @@ private fun StoryViewerDialog(
         }
     }
 
+    val liveStoryAuthor = authorProfiles[story.authorId]
+    val resolvedAuthorName = liveStoryAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
+    val resolvedAuthorAvatar = liveStoryAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+            }
+        }
         BackHandler(onBack = onDismiss)
 
         val dragFraction = (dragOffsetY.value / (dismissThresholdPx * 2.4f)).coerceIn(0f, 1f)
@@ -1035,7 +1069,8 @@ private fun StoryViewerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .padding(top = 18.dp, start = 14.dp, end = 14.dp)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp, start = 14.dp, end = 14.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     stories.forEachIndexed { idx, _ ->
@@ -1063,14 +1098,14 @@ private fun StoryViewerDialog(
                         modifier = Modifier.weight(1f)
                     ) {
                         VybAvatar(
-                            avatarUrl = story.authorAvatarUrl,
-                            displayName = story.authorName,
+                            avatarUrl = resolvedAuthorAvatar,
+                            displayName = resolvedAuthorName,
                             size = 38.dp
                         )
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = story.authorName,
+                                text = resolvedAuthorName,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
                                 maxLines = 1,
@@ -1211,10 +1246,26 @@ private fun StoryViewerDialog(
                         OutlinedTextField(
                             value = replyText,
                             onValueChange = { replyText = it },
-                            placeholder = { Text("Responder por mensaje directo...", color = Color.White.copy(0.7f)) },
+                            placeholder = {
+                                Text(
+                                    "Responder por mensaje directo...",
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            },
                             singleLine = true,
                             shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.weight(1f)
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = Color.White,
+                                focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                                focusedContainerColor = Color.White.copy(alpha = 0.14f),
+                                unfocusedContainerColor = Color.White.copy(alpha = 0.08f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("story_reply_input")
                         )
                         Spacer(Modifier.width(8.dp))
                         IconButton(
@@ -1222,7 +1273,10 @@ private fun StoryViewerDialog(
                                 if (replyText.isNotBlank()) onReply(story, replyText)
                             },
                             enabled = replyText.isNotBlank(),
-                            modifier = Modifier.size(48.dp).background(VybGradientBrush, CircleShape)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(VybGradientBrush, CircleShape)
+                                .testTag("story_reply_send_button")
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Send,

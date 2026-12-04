@@ -97,7 +97,9 @@ import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -106,6 +108,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
@@ -177,6 +180,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -216,8 +220,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.BitmapMemoryCache
@@ -245,6 +251,7 @@ import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
+import com.example.ui.components.COSTA_RICA_TIME_ZONE
 import com.example.ui.components.ChatListShimmerSkeleton
 import com.example.ui.components.ChatWallpaperPattern
 import com.example.ui.components.EmptyIllustrationKind
@@ -2181,17 +2188,55 @@ private fun ChatRoomScreen(
                     DropdownMenu(
                         expanded = showChatOptionsMenu,
                         onDismissRequest = { showChatOptionsMenu = false },
-                        modifier = Modifier.testTag("chat_options_dropdown")
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                        modifier = Modifier
+                            .widthIn(min = 244.dp)
+                            .testTag("chat_options_dropdown")
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Ubicación en tiempo real") },
-                            leadingIcon = {
+                        @Composable
+                        fun MenuIconBadge(
+                            icon: androidx.compose.ui.graphics.vector.ImageVector,
+                            tint: Color,
+                            bg: Color = tint.copy(alpha = if (vybColors.isDark) 0.18f else 0.13f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(bg),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.LocationOn,
+                                    imageVector = icon,
                                     contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = "Ubicación en tiempo real",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                MenuIconBadge(
+                                    icon = Icons.Filled.LocationOn,
                                     tint = vybColors.sageGreen
                                 )
                             },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             onClick = {
                                 showChatOptionsMenu = false
                                 showLiveLocationMapSheet = true
@@ -2200,18 +2245,27 @@ private fun ChatRoomScreen(
                         )
                         DropdownMenuItem(
                             text = {
-                                Text(
-                                    text = "⚡ Bip ($remainingBuzzes/2 hoy)",
-                                    color = if (remainingBuzzes > 0) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText
-                                )
+                                Column {
+                                    Text(
+                                        text = "Bip rápido",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (remainingBuzzes > 0) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText
+                                    )
+                                    Text(
+                                        text = "$remainingBuzzes/2 disponibles hoy",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = vybColors.secondaryText
+                                    )
+                                }
                             },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Bolt,
-                                    contentDescription = null,
+                                MenuIconBadge(
+                                    icon = Icons.Filled.Bolt,
                                     tint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.primary else vybColors.secondaryText
                                 )
                             },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             enabled = remainingBuzzes > 0,
                             onClick = {
                                 showChatOptionsMenu = false
@@ -2219,15 +2273,27 @@ private fun ChatRoomScreen(
                             },
                             modifier = Modifier.testTag("chat_menu_buzz")
                         )
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = vybColors.hairlineBorder,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
                         DropdownMenuItem(
-                            text = { Text("Dividir cuenta") },
+                            text = {
+                                Text(
+                                    text = "Dividir cuenta",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                                    contentDescription = null,
+                                MenuIconBadge(
+                                    icon = Icons.Filled.CallSplit,
                                     tint = vybColors.sageGreen
                                 )
                             },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             onClick = {
                                 showChatOptionsMenu = false
                                 showBillSplitterSheet = true
@@ -2235,14 +2301,21 @@ private fun ChatRoomScreen(
                             modifier = Modifier.testTag("chat_menu_bill_split")
                         )
                         DropdownMenuItem(
-                            text = { Text("Escanear factura") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                                    contentDescription = null,
-                                    tint = vybColors.sageGreen
+                            text = {
+                                Text(
+                                    text = "Escanear factura",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             },
+                            leadingIcon = {
+                                MenuIconBadge(
+                                    icon = Icons.Filled.DocumentScanner,
+                                    tint = Color(0xFFF59E0B)
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             onClick = {
                                 showChatOptionsMenu = false
                                 assistantViewModel.clearTools()
@@ -2250,15 +2323,27 @@ private fun ChatRoomScreen(
                             },
                             modifier = Modifier.testTag("chat_menu_receipt")
                         )
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = vybColors.hairlineBorder,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
                         DropdownMenuItem(
-                            text = { Text("Tono IA") },
+                            text = {
+                                Text(
+                                    text = "Tono IA",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
-                                    contentDescription = null,
+                                MenuIconBadge(
+                                    icon = Icons.Filled.Tune,
                                     tint = vybColors.linkAccent
                                 )
                             },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             onClick = {
                                 showChatOptionsMenu = false
                                 assistantViewModel.clearTools()
@@ -2270,14 +2355,21 @@ private fun ChatRoomScreen(
                             modifier = Modifier.testTag("chat_menu_tone")
                         )
                         DropdownMenuItem(
-                            text = { Text("Resumen IA") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Summarize,
-                                    contentDescription = null,
-                                    tint = vybColors.linkAccent
+                            text = {
+                                Text(
+                                    text = "Resumen IA",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             },
+                            leadingIcon = {
+                                MenuIconBadge(
+                                    icon = Icons.Filled.AutoAwesome,
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             onClick = {
                                 showChatOptionsMenu = false
                                 assistantViewModel.clearTools()
@@ -2289,22 +2381,24 @@ private fun ChatRoomScreen(
                             HorizontalDivider(
                                 thickness = 0.75.dp,
                                 color = vybColors.hairlineBorder,
-                                modifier = Modifier.padding(vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                             )
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = "Eliminar conversación",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 },
                                 leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = null,
+                                    MenuIconBadge(
+                                        icon = Icons.Filled.DeleteOutline,
                                         tint = MaterialTheme.colorScheme.error
                                     )
                                 },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 onClick = {
                                     showChatOptionsMenu = false
                                     showDeleteChatDialog = true
@@ -2578,10 +2672,26 @@ private fun ChatRoomScreen(
                                         message = msg,
                                         isMine = isMine,
                                         onVaporizeStarted = {
-                                            chatViewModel.explodeBombMessage(chat.id, msg, delayMs = 1450L)
+                                            if (activeLightboxMsgId == msg.id) {
+                                                activeLightboxMsgId = null
+                                            }
+                                            chatViewModel.explodeBombMessage(
+                                                chatId = chat.id,
+                                                message = msg,
+                                                delayMs = 0L,
+                                                cacheDir = context.cacheDir
+                                            )
                                         },
                                         onTriggeredExpired = {
-                                            chatViewModel.explodeBombMessage(chat.id, msg)
+                                            if (activeLightboxMsgId == msg.id) {
+                                                activeLightboxMsgId = null
+                                            }
+                                            chatViewModel.explodeBombMessage(
+                                                chatId = chat.id,
+                                                message = msg,
+                                                delayMs = 0L,
+                                                cacheDir = context.cacheDir
+                                            )
                                         },
                                         onDoubleTap = openReactionSpotlight,
                                         onLongPress = openMenuSpotlight
@@ -2601,6 +2711,7 @@ private fun ChatRoomScreen(
                                             downloadingAudioIds = downloadingAudioIds,
                                             downloadingDocIds = downloadingDocIds,
                                             isSpotlightPreview = false,
+                                            loadFullMediaFile = loadFullMediaFile,
                                             onToggleAudioPlay = { audioMsg ->
                                                 val mediaId = audioMsg.mediaId
                                                 if (mediaId.isNullOrBlank()) {
@@ -3075,7 +3186,8 @@ private fun ChatRoomScreen(
                                             }
                                         } else {
                                             val replyPrefix = replyToMessage?.let { target ->
-                                                val snippet = target.text.ifBlank { "Archivo" }.take(64)
+                                                val cleanBase = parseQuotedReplyText(target.text)?.bodyText ?: target.text
+                                                val snippet = cleanBase.replace('\n', ' ').trim().ifBlank { "Archivo" }.take(64)
                                                 "↩ ${target.senderName.ifBlank { "Contacto" }}: \"$snippet\"\n"
                                             }.orEmpty()
                                             val txt = replyPrefix + rawInput
@@ -3532,6 +3644,7 @@ private fun ChatRoomScreen(
                             downloadingAudioIds = emptySet(),
                             downloadingDocIds = emptySet(),
                             isSpotlightPreview = true,
+                            loadFullMediaFile = loadFullMediaFile,
                             onToggleAudioPlay = {},
                             onOpenMediaLightbox = {},
                             onDoubleTapBubble = {},
@@ -3891,6 +4004,14 @@ private fun ChatRoomScreen(
         }
     }
     activeLightboxMsg?.let { lbMsg ->
+        LaunchedEffect(lbMsg.id, lbMsg.bombDurationSec, lbMsg.bombTriggeredAt?.seconds) {
+            if (lbMsg.bombDurationSec != null &&
+                lbMsg.bombTriggeredAt == null &&
+                lbMsg.senderId != currentUser.userId
+            ) {
+                chatViewModel.triggerBombMessage(chat.id, lbMsg.id)
+            }
+        }
         val lbBombRemaining by produceState<Long?>(
             initialValue = lbMsg.bombDurationSec?.let { dur ->
                 val trig = lbMsg.bombTriggeredAt
@@ -3911,11 +4032,20 @@ private fun ChatRoomScreen(
             }
             while (true) {
                 val diff = (System.currentTimeMillis() / 1000L) - trig.seconds
-                val elapsed = if (diff in -15L..2L) 0L else diff.coerceAtLeast(0L)
+                val elapsed = if (diff in -15L..1L) 0L else diff.coerceAtLeast(0L)
                 val rem = (dur - elapsed).coerceAtLeast(0L)
                 value = rem
-                if (rem <= 0L) break
-                delay(1000L)
+                if (rem <= 0L) {
+                    activeLightboxMsgId = null
+                    chatViewModel.explodeBombMessage(
+                        chatId = chat.id,
+                        message = lbMsg,
+                        delayMs = 0L,
+                        cacheDir = context.cacheDir
+                    )
+                    break
+                }
+                delay(250L)
             }
         }
         ZoomableMediaLightbox(
@@ -3924,6 +4054,15 @@ private fun ChatRoomScreen(
             mediaId = lbMsg.mediaId,
             loadFullMediaFile = { id -> loadFullMediaFile(id) },
             bombRemainingSec = lbBombRemaining,
+            onBombExpired = {
+                activeLightboxMsgId = null
+                chatViewModel.explodeBombMessage(
+                    chatId = chat.id,
+                    message = lbMsg,
+                    delayMs = 0L,
+                    cacheDir = context.cacheDir
+                )
+            },
             onDismiss = { activeLightboxMsgId = null }
         )
     }
@@ -4280,7 +4419,11 @@ internal fun isPeerOnlineVisible(peer: PublicUser?, isSavedContact: Boolean = tr
     }
 }
 
-internal fun formatPeerPresenceLabel(peer: PublicUser?, isSavedContact: Boolean = true): String? {
+internal fun formatPeerPresenceLabel(
+    peer: PublicUser?,
+    isSavedContact: Boolean = true,
+    nowMillis: Long = System.currentTimeMillis()
+): String? {
     if (peer == null || peer.presenceVisible == false) return null
     if (isPeerOnlineVisible(peer, isSavedContact)) return "En línea"
     val lastSeenVisibility = peer.lastSeenVisibility
@@ -4293,16 +4436,29 @@ internal fun formatPeerPresenceLabel(peer: PublicUser?, isSavedContact: Boolean 
     }
     if (!canShowLastSeen) return null
     val lastSeenDate = peer.lastSeenAt?.toDate() ?: return null
-    val nowCal = java.util.Calendar.getInstance()
-    val seenCal = java.util.Calendar.getInstance().apply { time = lastSeenDate }
-    val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-    val sameYear = nowCal.get(java.util.Calendar.YEAR) == seenCal.get(java.util.Calendar.YEAR)
-    val dayDiff = nowCal.get(java.util.Calendar.DAY_OF_YEAR) - seenCal.get(java.util.Calendar.DAY_OF_YEAR)
+    val tz = COSTA_RICA_TIME_ZONE
+    val nowStart = java.util.Calendar.getInstance(tz).apply {
+        timeInMillis = nowMillis
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val seenStart = java.util.Calendar.getInstance(tz).apply {
+        time = lastSeenDate
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val dayDiff = ((nowStart.timeInMillis - seenStart.timeInMillis) / 86_400_000L).toInt()
+    val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault()).apply { timeZone = tz }
     return when {
-        sameYear && dayDiff == 0 -> "Última vez hoy a las ${timeFmt.format(lastSeenDate)}"
-        sameYear && dayDiff == 1 -> "Última vez ayer a las ${timeFmt.format(lastSeenDate)}"
+        dayDiff <= 0 -> "Última vez hoy a las ${timeFmt.format(lastSeenDate)}"
+        dayDiff == 1 -> "Última vez ayer a las ${timeFmt.format(lastSeenDate)}"
         else -> {
-            val dateFmt = SimpleDateFormat("d MMM, HH:mm", Locale("es", "CR"))
+            val dateFmt = SimpleDateFormat("d MMM, HH:mm", Locale.Builder().setLanguage("es").setRegion("CR").build())
+                .apply { timeZone = tz }
             "Última vez ${dateFmt.format(lastSeenDate)}"
         }
     }
@@ -4333,6 +4489,12 @@ private fun PendingMediaDraftBar(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            (dialogView.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+            }
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier
@@ -4819,6 +4981,7 @@ private fun ChatMessageBubbleBody(
     downloadingAudioIds: Set<String>,
     downloadingDocIds: Set<String>,
     isSpotlightPreview: Boolean,
+    loadFullMediaFile: suspend (String) -> File? = { null },
     onToggleAudioPlay: (ChatMessage) -> Unit,
     onOpenMediaLightbox: (ChatMessage) -> Unit,
     onDoubleTapBubble: () -> Unit,
@@ -5224,41 +5387,119 @@ private fun ChatMessageBubbleBody(
                             )
                         }
                         else -> {
-                            if (!msg.mediaPreviewData.isNullOrBlank()) {
+                            val isMediaAttachment = msg.messageType == "media" &&
+                                (msg.mediaType == "image" || msg.mediaType == "video")
+                            if (isMediaAttachment || !msg.mediaPreviewData.isNullOrBlank()) {
                                 val previewData = msg.mediaPreviewData
                                 val cachedBmp = remember(previewData) {
-                                    BitmapMemoryCache.getCached(previewData, maxDim = 640)
+                                    BitmapMemoryCache.getCached(previewData, maxDim = 800, highQuality = true)
                                 }
+                                var fullFallbackFile by remember(msg.id, msg.mediaId) { mutableStateOf<File?>(null) }
+                                var isLoadingFallback by remember(msg.id, msg.mediaId) { mutableStateOf(false) }
                                 val previewBmp by produceState(initialValue = cachedBmp, key1 = previewData) {
-                                    value = BitmapMemoryCache.decodeDataUriCached(previewData, maxDim = 640)
-                                }
-                                val currentBmp = previewBmp
-                                if (currentBmp != null) {
-                                    Image(
-                                        bitmap = currentBmp,
-                                        contentDescription = "Archivo adjunto",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(170.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .then(
-                                                if (isSpotlightPreview) Modifier
-                                                else Modifier.combinedClickable(
-                                                    onClick = { onOpenMediaLightbox(msg) },
-                                                    onDoubleClick = onDoubleTapBubble,
-                                                    onLongClick = onLongPressBubble
-                                                )
-                                            )
+                                    value = cachedBmp ?: BitmapMemoryCache.decodeDataUriCached(
+                                        previewData,
+                                        maxDim = 800,
+                                        highQuality = true
                                     )
-                                    Spacer(Modifier.height(6.dp))
                                 }
+                                LaunchedEffect(msg.id, msg.mediaId, previewData, previewBmp) {
+                                    if (previewBmp == null && !msg.mediaId.isNullOrBlank() && fullFallbackFile == null) {
+                                        isLoadingFallback = true
+                                        fullFallbackFile = loadFullMediaFile(msg.mediaId)
+                                        isLoadingFallback = false
+                                    }
+                                }
+                                val fallbackBmp by produceState(
+                                    initialValue = BitmapMemoryCache.getCachedFile(fullFallbackFile, maxDim = 960, highQuality = true),
+                                    key1 = fullFallbackFile
+                                ) {
+                                    value = BitmapMemoryCache.decodeFileCached(fullFallbackFile, maxDim = 960, highQuality = true)
+                                }
+                                val currentBmp = previewBmp ?: fallbackBmp
+                                val aspectFloat = (msg.mediaAspectRatio ?: 1.18).toFloat().coerceIn(0.72f, 1.6f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(aspectFloat)
+                                        .heightIn(min = 148.dp, max = 230.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (useDarkGlassForeground) Color.Black.copy(alpha = 0.34f)
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                                        )
+                                        .then(
+                                            if (isSpotlightPreview) Modifier
+                                            else Modifier.combinedClickable(
+                                                onClick = { onOpenMediaLightbox(msg) },
+                                                onDoubleClick = onDoubleTapBubble,
+                                                onLongClick = onLongPressBubble
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (currentBmp != null) {
+                                        Image(
+                                            bitmap = currentBmp,
+                                            contentDescription = if (msg.mediaType == "video") "Video autodestruible" else "Imagen autodestruible",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (msg.mediaType == "video") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.58f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = "Reproducir video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                    } else if (isLoadingFallback || !previewData.isNullOrBlank()) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.BrokenImage,
+                                                contentDescription = null,
+                                                tint = if (useDarkGlassForeground) Color.White.copy(alpha = 0.72f) else vybColors.secondaryText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Toca para abrir imagen",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (useDarkGlassForeground) Color.White.copy(alpha = 0.85f) else vybColors.secondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
                             }
-                            if (msg.text.isNotBlank()) {
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
+                            val displayBodyText = if (isMediaAttachment) {
+                                msg.text.trim().takeIf {
+                                    it.isNotBlank() && it != "Foto adjunta" && it != "Foto HD" && it != "Video adjunto"
+                                }.orEmpty()
+                            } else {
+                                msg.text
+                            }
+                            if (displayBodyText.isNotBlank()) {
+                                QuotedOrPlainMessageText(
+                                    rawText = displayBodyText,
+                                    useDarkGlassForeground = useDarkGlassForeground
                                 )
                             }
                         }
@@ -5315,6 +5556,135 @@ private fun ChatMessageBubbleBody(
             }
             }
         }
+    }
+}
+
+data class ParsedQuotedReply(
+    val senderName: String,
+    val quotedSnippet: String,
+    val bodyText: String
+)
+
+fun parseQuotedReplyText(raw: String): ParsedQuotedReply? {
+    if (!raw.startsWith("↩ ")) return null
+    val newlineIndex = raw.indexOf('\n')
+    if (newlineIndex <= 2 || newlineIndex >= raw.lastIndex) return null
+    val headerLine = raw.substring(2, newlineIndex).trim()
+    val body = raw.substring(newlineIndex + 1).trimStart()
+    if (body.isBlank()) return null
+    val colonIndex = headerLine.indexOf(':')
+    if (colonIndex <= 0) return null
+    val sender = headerLine.substring(0, colonIndex).trim().ifBlank { "Contacto" }
+    val rawQuote = headerLine.substring(colonIndex + 1).trim()
+    val snippet = rawQuote.removePrefix("\"").removeSuffix("\"").trim()
+    if (snippet.isBlank()) return null
+    return ParsedQuotedReply(
+        senderName = sender,
+        quotedSnippet = snippet,
+        bodyText = body
+    )
+}
+
+@Composable
+private fun QuotedOrPlainMessageText(
+    rawText: String,
+    useDarkGlassForeground: Boolean
+) {
+    val vybColors = LocalVybColors.current
+    val parsed = remember(rawText) { parseQuotedReplyText(rawText) }
+    val primaryTextColor = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
+
+    if (parsed == null) {
+        Text(
+            text = rawText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = primaryTextColor
+        )
+        return
+    }
+
+    val quoteBg = if (useDarkGlassForeground) {
+        Color.White.copy(alpha = 0.12f)
+    } else if (vybColors.isDark) {
+        Color.White.copy(alpha = 0.06f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+    }
+    val quoteBorder = if (useDarkGlassForeground) {
+        Color.White.copy(alpha = 0.16f)
+    } else {
+        vybColors.hairlineBorder.copy(alpha = 0.72f)
+    }
+    val barColor = if (useDarkGlassForeground) {
+        Color.White.copy(alpha = 0.62f)
+    } else {
+        vybColors.linkAccent.copy(alpha = 0.68f)
+    }
+    val quoteAuthorColor = if (useDarkGlassForeground) {
+        Color.White.copy(alpha = 0.76f)
+    } else {
+        vybColors.linkAccent.copy(alpha = 0.80f)
+    }
+    val quoteSnippetColor = if (useDarkGlassForeground) {
+        Color.White.copy(alpha = 0.68f)
+    } else {
+        vybColors.secondaryText.copy(alpha = 0.82f)
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.testTag("quoted_reply_message_block")
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = quoteBg,
+            border = BorderStroke(0.6.dp, quoteBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(0.86f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(barColor)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = parsed.senderName,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = quoteAuthorColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = parsed.quotedSnippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = quoteSnippetColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Text(
+            text = parsed.bodyText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = primaryTextColor
+        )
     }
 }
 

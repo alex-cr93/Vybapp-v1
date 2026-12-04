@@ -29,6 +29,7 @@ import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,7 @@ class AuthViewModel(
 
     private var forceResendingToken: PhoneAuthProvider.ForceResendingToken? = null
     private var autoCredentialCheckDone: Boolean = false
+    private var resendCountdownJob: Job? = null
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
@@ -592,11 +594,14 @@ class AuthViewModel(
     }
 
     fun resetPhoneStep() {
-        _uiState.update { it.copy(smsVerificationId = null, otpCode = "", errorMessage = null) }
+        resendCountdownJob?.cancel()
+        resendCountdownJob = null
+        _uiState.update { it.copy(smsVerificationId = null, otpCode = "", resendSecondsLeft = 0, errorMessage = null) }
     }
 
     private fun startResendCountdown() {
-        viewModelScope.launch {
+        resendCountdownJob?.cancel()
+        resendCountdownJob = viewModelScope.launch {
             for (s in 45 downTo 0) {
                 _uiState.update { it.copy(resendSecondsLeft = s) }
                 if (s > 0) delay(1000L)
@@ -605,6 +610,8 @@ class AuthViewModel(
     }
 
     fun signOut(context: Context, onComplete: () -> Unit = {}) {
+        resendCountdownJob?.cancel()
+        resendCountdownJob = null
         autoCredentialCheckDone = false
         val currentHint = auth.currentUser?.email
             ?.trim()

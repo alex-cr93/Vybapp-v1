@@ -45,6 +45,7 @@ service cloud.firestore {
              data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
              data.username.matches('^[a-z0-9_]+$') &&
              (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 200000)) &&
+             (!('coverPhotoUrl' in data) || (data.coverPhotoUrl is string && data.coverPhotoUrl.size() <= 300000)) &&
              data.quickStatus is string && data.quickStatus.size() >= 1 && data.quickStatus.size() <= 40 &&
              (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
@@ -70,7 +71,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'username', 'quickStatus', 'verified', 'postsCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'avatarUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'isOnline', 'lastSeenAt', 'presenceVisible', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'avatarUrl', 'coverPhotoUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'isOnline', 'lastSeenAt', 'presenceVisible', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'createdAt', 'updatedAt']) &&
                        isValidPublicUser(incoming());
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -78,7 +79,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidPublicUser(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'avatarUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'isOnline', 'lastSeenAt', 'presenceVisible', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'avatarUrl', 'coverPhotoUrl', 'quickStatus', 'locationLabel', 'bio', 'sinpeBank', 'sinpeVisibility', 'verified', 'postsCount', 'isOnline', 'lastSeenAt', 'presenceVisible', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 

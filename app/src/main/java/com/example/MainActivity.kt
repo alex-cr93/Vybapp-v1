@@ -26,6 +26,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -160,6 +161,7 @@ import com.example.data.repository.FeedRepository
 import com.example.data.repository.UserRepository
 import com.example.ui.components.ConfettiOverlay
 import com.example.ui.components.OfflineIndicator
+import com.example.ui.components.VybFloatingSnackbarHost
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.screens.AssistantModal
 import com.example.ui.screens.AssistantToolTab
@@ -1012,11 +1014,22 @@ private fun VybMainScaffold(
     }
 
     LaunchedEffect(selectedChat?.id, currentDest?.route) {
-        ActiveChatTracker.activeChatId = if (currentDest?.hasRoute<RouteChats>() == true) {
+        val visibleChatId = if (currentDest?.hasRoute<RouteChats>() == true) {
             selectedChat?.id
         } else {
             null
         }
+        ActiveChatTracker.activeChatId = visibleChatId
+        if (!visibleChatId.isNullOrBlank()) {
+            NotificationHelper.cancelNotificationsForChat(context, visibleChatId)
+        }
+    }
+
+    // Keep external launcher icon badge & persisted unread count synchronized in real time
+    LaunchedEffect(totalChatBadges) {
+        val badgeCount = totalChatBadges.toInt().coerceIn(0, 999)
+        preferencesStore.setUnreadBadgeCount(badgeCount)
+        NotificationHelper.updateLauncherBadgeCount(context, badgeCount)
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -1280,8 +1293,17 @@ private fun VybMainScaffold(
         }
     }
 
+    val mutedChatIds by preferencesStore.mutedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
+
+    LaunchedEffect(privateUser?.soundEnabled, privateUser?.callAlertsEnabled) {
+        preferencesStore.setAlertPreferences(
+            soundEnabled = privateUser?.soundEnabled != false,
+            callAlertsEnabled = privateUser?.callAlertsEnabled != false
+        )
+    }
+
     // Notify on incoming message / SINPE / Buzz (system notification + in-app floating alert)
-    LaunchedEffect(rawChatsState, isOnline) {
+    LaunchedEffect(rawChatsState, isOnline, mutedChatIds, privateUser?.soundEnabled) {
         val chats = ((rawChatsState as? UiState.Success)?.data ?: return@LaunchedEffect)
             .filter { publicUser.userId !in it.hiddenForUids }
         if (isOnline) {
@@ -1297,14 +1319,21 @@ private fun VybMainScaffold(
             return@LaunchedEffect
         }
 
+        val soundEnabled = privateUser?.soundEnabled != false
         val updatedUnreadChat = chats.firstOrNull { chat ->
             val unread = chat.unreadCounts[publicUser.userId] ?: 0L
             val newTs = currentMap[chat.id] ?: 0L
             val prevTs = seenChatMsgTimestamps[chat.id] ?: 0L
-            val notVisibleInChat = !isAppInForeground || chat.id != selectedChat?.id
+            val allowedByPrefs = NotificationHelper.shouldNotifyChatMessage(
+                chatId = chat.id,
+                mutedChatIds = mutedChatIds,
+                soundEnabled = soundEnabled,
+                isAppForeground = isAppInForeground,
+                activeVisibleChatId = ActiveChatTracker.activeChatId
+            )
             unread > 0L &&
                 chat.lastMessageSenderId != publicUser.userId &&
-                notVisibleInChat &&
+                allowedByPrefs &&
                 newTs > prevTs
         }
         seenChatMsgTimestamps = currentMap
@@ -1314,45 +1343,39 @@ private fun VybMainScaffold(
                 updatedUnreadChat.lastMessageText.contains("Cuenta compartida", ignoreCase = true) ||
                 updatedUnreadChat.lastMessageText.contains("₡")
             val isBuzz = ChatViewModel.isBuzzPreviewText(updatedUnreadChat.lastMessageText)
-            val shouldAlert = if (isBillSplit) {
-                privateUser?.sinpeAlertsEnabled != false
+            val msgTs = currentMap[updatedUnreadChat.id] ?: 0L
+            val eventKey = "msg_${updatedUnreadChat.id}_$msgTs"
+            val isNewEvent = preferencesStore.markEventNotifiedIfNew(eventKey)
+            val title = ChatViewModel.resolveChatDisplayTitle(updatedUnreadChat, publicUser.userId)
+            val body = if (isBuzz) {
+                "$title te envió un bip"
             } else {
-                privateUser?.soundEnabled != false
+                updatedUnreadChat.lastMessageText.ifBlank { "Tienes un mensaje nuevo" }
             }
-            if (shouldAlert) {
-                val msgTs = currentMap[updatedUnreadChat.id] ?: 0L
-                val eventKey = "msg_${updatedUnreadChat.id}_$msgTs"
-                val isNewEvent = preferencesStore.markEventNotifiedIfNew(eventKey)
-                val title = ChatViewModel.resolveChatDisplayTitle(updatedUnreadChat, publicUser.userId)
-                val body = if (isBuzz) {
-                    "$title te envió un bip"
-                } else {
-                    updatedUnreadChat.lastMessageText.ifBlank { "Tienes un mensaje nuevo" }
-                }
-                val channelType = when {
-                    isBuzz -> "buzz"
-                    isBillSplit -> "sinpe"
-                    else -> "chat"
-                }
-                if (isNewEvent) {
-                    NotificationHelper.showNotification(
-                        context = context,
-                        channelType = channelType,
-                        title = title,
-                        body = body,
-                        notificationId = updatedUnreadChat.id.hashCode(),
-                        targetChatId = updatedUnreadChat.id
-                    )
-                }
-                if (isAppInForeground) {
-                    inAppBanner = InAppNotificationBannerData(
-                        id = eventKey,
-                        title = title,
-                        body = body,
-                        channelType = channelType,
-                        targetChatId = updatedUnreadChat.id
-                    )
-                }
+            val channelType = when {
+                isBuzz -> "buzz"
+                isBillSplit -> "sinpe"
+                else -> "chat"
+            }
+            if (isNewEvent) {
+                NotificationHelper.showNotification(
+                    context = context,
+                    channelType = channelType,
+                    title = title,
+                    body = body,
+                    notificationId = updatedUnreadChat.id.hashCode(),
+                    targetChatId = updatedUnreadChat.id,
+                    unreadCount = totalChatBadges.toInt().coerceAtLeast(1)
+                )
+            }
+            if (isAppInForeground) {
+                inAppBanner = InAppNotificationBannerData(
+                    id = eventKey,
+                    title = title,
+                    body = body,
+                    channelType = channelType,
+                    targetChatId = updatedUnreadChat.id
+                )
             }
         }
     }
@@ -1466,7 +1489,7 @@ private fun VybMainScaffold(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = { VybFloatingSnackbarHost(snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 AnimatedVisibility(
@@ -1614,10 +1637,20 @@ private fun VybMainScaffold(
                     NavHost(
                         navController = navController,
                         startDestination = RouteInicio,
-                        enterTransition = { fadeIn(tween(170, easing = FastOutSlowInEasing)) },
-                        exitTransition = { fadeOut(tween(130, easing = FastOutSlowInEasing)) },
-                        popEnterTransition = { fadeIn(tween(170, easing = FastOutSlowInEasing)) },
-                        popExitTransition = { fadeOut(tween(130, easing = FastOutSlowInEasing)) },
+                        enterTransition = {
+                            fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))
+                        },
+                        exitTransition = {
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                        },
+                        popEnterTransition = {
+                            fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))
+                        },
+                        popExitTransition = {
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                        },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         composable<RouteInicio> {

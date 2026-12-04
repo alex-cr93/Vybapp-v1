@@ -6,13 +6,38 @@ admin.initializeApp();
 
 const DATABASE_ID = "ai-studio-android-vyb-b1f7dbb7-9d46-4609-8c96-2ec46e3c990e";
 
+async function computeTotalUnreadForUser(db, uid, mutedChats) {
+  try {
+    const snap = await db
+      .collection("chats")
+      .where("participantUids", "array-contains", uid)
+      .get();
+    let total = 0;
+    const mutedSet = new Set(Array.isArray(mutedChats) ? mutedChats : []);
+    snap.forEach((doc) => {
+      if (mutedSet.has(doc.id)) return;
+      const data = doc.data() || {};
+      const counts = data.unreadCounts || {};
+      const countVal = Number(counts[uid] || 0);
+      if (Number.isFinite(countVal) && countVal > 0) {
+        total += countVal;
+      }
+    });
+    return Math.max(1, Math.min(999, total));
+  } catch (err) {
+    console.warn(`Unable to compute unread count for uid=${uid}: ${err.message}`);
+    return 1;
+  }
+}
+
 async function dispatchHighPriorityDataPush(
   db,
   recipientUids,
   senderId,
   channelType,
   payloadData,
-  chatIdForMuteCheck = null
+  chatIdForMuteCheck = null,
+  includeUnreadBadge = false
 ) {
   const uniqueRecipients = Array.from(
     new Set(recipientUids.filter((uid) => typeof uid === "string" && uid && uid !== senderId))
@@ -23,59 +48,73 @@ async function dispatchHighPriorityDataPush(
     uniqueRecipients.map((uid) => db.collection("users_private").doc(uid).get())
   );
 
-  const tokenOwnerMap = new Map();
+  const deliveries = [];
+  const seenTokens = new Set();
   for (const privSnap of privateSnaps) {
     if (!privSnap.exists) continue;
     const priv = privSnap.data() || {};
     const blocked = Array.isArray(priv.blockedUids) ? priv.blockedUids : [];
     if (senderId && blocked.includes(senderId)) continue;
 
-    // Respect per-chat mute without dropping normal pushes when only in-app sounds are off
+    const mutedChats = Array.isArray(priv.mutedChatIds) ? priv.mutedChatIds : [];
     if (chatIdForMuteCheck && channelType !== "call" && channelType !== "call_cancel") {
-      const mutedChats = Array.isArray(priv.mutedChatIds) ? priv.mutedChatIds : [];
       if (mutedChats.includes(chatIdForMuteCheck)) continue;
     }
 
-    if (channelType === "sinpe" && priv.sinpeAlertsEnabled === false) continue;
     if ((channelType === "call" || channelType === "call_cancel") && priv.callAlertsEnabled === false) continue;
 
     if (typeof priv.fcmToken === "string" && priv.fcmToken.trim()) {
       const cleanToken = priv.fcmToken.trim();
-      if (!tokenOwnerMap.has(cleanToken)) {
-        tokenOwnerMap.set(cleanToken, privSnap.id);
+      if (!seenTokens.has(cleanToken)) {
+        seenTokens.add(cleanToken);
+        deliveries.push({
+          uid: privSnap.id,
+          token: cleanToken,
+          mutedChats,
+        });
       }
     }
   }
 
-  const tokens = Array.from(tokenOwnerMap.keys());
-  if (tokens.length === 0) return;
+  if (deliveries.length === 0) return;
 
-  // Ensure every data value is a string as required by FCM
-  const stringData = {};
+  const baseStringData = {};
   for (const [k, v] of Object.entries(payloadData || {})) {
     if (v !== undefined && v !== null) {
-      stringData[k] = String(v);
+      baseStringData[k] = String(v);
     }
   }
 
+  const ttlMs = channelType === "call" || channelType === "call_cancel" ? 45 * 1000 : 3600 * 1000;
+  const messages = await Promise.all(
+    deliveries.map(async (item) => {
+      const perUserData = { ...baseStringData };
+      if (includeUnreadBadge) {
+        const unreadTotal = await computeTotalUnreadForUser(db, item.uid, item.mutedChats);
+        perUserData.unreadCount = String(unreadTotal);
+      }
+      return {
+        token: item.token,
+        data: perUserData,
+        android: {
+          priority: "high",
+          ttl: ttlMs,
+          directBootOk: true,
+        },
+      };
+    })
+  );
+
   // Data-only payload with high Android priority guarantees VybMessagingService.onMessageReceived()
   // executes reliably even when the app is in background or killed state.
-  const response = await admin.messaging().sendEachForMulticast({
-    tokens,
-    data: stringData,
-    android: {
-      priority: "high",
-      ttl: channelType === "call" || channelType === "call_cancel" ? 45 * 1000 : 3600 * 1000,
-    },
-  });
+  const response = await admin.messaging().sendEach(messages);
 
   if (response.failureCount > 0) {
     const cleanupOps = [];
     response.responses.forEach((resp, idx) => {
       if (!resp.success) {
         const code = resp.error && resp.error.code ? resp.error.code : "unknown";
-        const badToken = tokens[idx];
-        const ownerUid = tokenOwnerMap.get(badToken);
+        const ownerUid = deliveries[idx] ? deliveries[idx].uid : null;
         console.warn(`FCM delivery error (${code}) for uid=${ownerUid}`);
         if (
           ownerUid &&
@@ -134,7 +173,7 @@ exports.sendChatMessagePush = onDocumentCreated(
     if (msgType === "buzz") {
       channelType = "buzz";
       body = `${senderName} te envió un bip`;
-    } else if (msgType === "sinpe") {
+    } else if (msgType === "sinpe" || msgType === "bill_split") {
       channelType = "sinpe";
     } else if (msgType === "media") {
       const mediaFallback = msg.mediaType === "video"
@@ -171,7 +210,8 @@ exports.sendChatMessagePush = onDocumentCreated(
         title,
         body,
       },
-      chatId
+      chatId,
+      true
     );
   }
 );

@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -64,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +74,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,10 +85,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.reactions.ReactionAnimatorHelper
+import com.example.reactions.ReactionBadgesView
+import com.example.reactions.ReactionFloatingBarController
+import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -146,8 +158,16 @@ fun VybPostCard(
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
+    val context = LocalContext.current
+    val hostView = LocalView.current
     val allCatalogReactions = remember { ReactionCatalog.getAll() }
+    val reactionBarController = remember(context) { ReactionFloatingBarController(context) }
+    DisposableEffect(reactionBarController) {
+        onDispose { reactionBarController.dismiss() }
+    }
     var showReactionPicker by remember(post.id) { mutableStateOf(false) }
+    var triggerBoundsInWindow by remember(post.id) { mutableStateOf<Rect?>(null) }
+    var badgesBoundsInWindow by remember(post.id) { mutableStateOf<Rect?>(null) }
 
     val activeReactionEntries = remember(post.reactions) {
         allCatalogReactions.mapNotNull { item ->
@@ -333,137 +353,34 @@ fun VybPostCard(
 
             if (activeReactionEntries.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.testTag("post_reactions_summary_${post.id}")
-                ) {
-                    activeReactionEntries.forEach { (item, uids) ->
-                        val selectedByMe = currentUserId in uids
-                        Surface(
-                            onClick = { onReact(item.key) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selectedByMe) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = BorderStroke(
-                                width = if (selectedByMe) 1.dp else 0.75.dp,
-                                color = if (selectedByMe) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                }
-                            ),
-                            modifier = Modifier.testTag("post_reaction_chip_${post.id}_${item.key}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = item.drawableResId),
-                                    contentDescription = item.label,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "${uids.size}",
-                                    style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
-                                    fontWeight = if (selectedByMe) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selectedByMe) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = showReactionPicker,
-                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    tonalElevation = 2.dp,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .testTag("post_reaction_picker_bar_${post.id}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        allCatalogReactions.forEach { item ->
-                            val isSelected = myActiveReaction?.key == item.key
-                            val shortLabel = remember(item.key) {
-                                when (item.key) {
-                                    "pura_vida" -> "Pura vida"
-                                    "buena_vibra" -> "Vibra"
-                                    "que_rajado" -> "Rajado"
-                                    "que_chiva" -> "Chiva"
-                                    "de_una" -> "De una"
-                                    "que_aguevado" -> "Agüevado"
-                                    "que_chicha" -> "Chicha"
-                                    else -> item.label
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    showReactionPicker = false
-                                    onReact(item.key)
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                                border = if (isSelected) {
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                                } else null,
-                                modifier = Modifier
-                                    .heightIn(min = 56.dp)
-                                    .testTag("post_reaction_option_${post.id}_${item.key}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = item.drawableResId),
-                                        contentDescription = item.label,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                    Text(
-                                        text = shortLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInWindow()
+                            badgesBoundsInWindow = Rect(
+                                pos.x.roundToInt(),
+                                pos.y.roundToInt(),
+                                (pos.x + coords.size.width).roundToInt(),
+                                (pos.y + coords.size.height).roundToInt()
+                            )
                         }
-                    }
+                        .testTag("post_reactions_summary_${post.id}")
+                ) {
+                    AndroidView(
+                        factory = { ctx -> ReactionBadgesView(ctx) },
+                        update = { badgesView ->
+                            badgesView.bindReactions(
+                                post.reactions,
+                                currentUserId,
+                                false,
+                                vybColors.isDark
+                            ) { clickedReaction ->
+                                onReact(clickedReaction.key)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -511,6 +428,7 @@ fun VybPostCard(
             ) {
                 PostReactionTriggerPill(
                     selectedDrawableRes = myActiveReaction?.drawableResId ?: R.drawable.pura_vida,
+                    selectedReactionKey = myActiveReaction?.key,
                     isActive = myActiveReaction != null || showReactionPicker,
                     countText = "$totalReactionsCount",
                     contentDescription = myActiveReaction?.let { "Reacción: ${it.label}" } ?: "Reaccionar a la publicación",
@@ -525,9 +443,45 @@ fun VybPostCard(
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     },
-                    onClick = { showReactionPicker = !showReactionPicker },
+                    onClick = {
+                        if (reactionBarController.isShowing) {
+                            reactionBarController.dismiss()
+                            showReactionPicker = false
+                        } else {
+                            val anchor = triggerBoundsInWindow
+                            if (anchor != null) {
+                                showReactionPicker = true
+                                reactionBarController.showAboveAnchor(
+                                    hostView,
+                                    anchor,
+                                    vybColors.isDark,
+                                    myActiveReaction?.key,
+                                    badgesBoundsInWindow ?: anchor,
+                                    true,
+                                    { chosen ->
+                                        showReactionPicker = false
+                                        onReact(chosen.key)
+                                    },
+                                    {
+                                        showReactionPicker = false
+                                    }
+                                )
+                            } else {
+                                onReact(myActiveReaction?.key ?: "pura_vida")
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInWindow()
+                            triggerBoundsInWindow = Rect(
+                                pos.x.roundToInt(),
+                                pos.y.roundToInt(),
+                                (pos.x + coords.size.width).roundToInt(),
+                                (pos.y + coords.size.height).roundToInt()
+                            )
+                        }
                         .testTag("post_reaction_pill_${post.id}")
                 )
 
@@ -566,6 +520,7 @@ fun VybPostCard(
 @Composable
 private fun PostReactionTriggerPill(
     selectedDrawableRes: Int,
+    selectedReactionKey: String?,
     isActive: Boolean,
     countText: String,
     contentDescription: String,
@@ -582,6 +537,18 @@ private fun PostReactionTriggerPill(
         animationSpec = tween(200),
         label = "post_reaction_border"
     )
+    LaunchedEffect(selectedReactionKey) {
+        if (selectedReactionKey != null) {
+            scaleAnim.snapTo(0.88f)
+            scaleAnim.animateTo(
+                1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = Color.Transparent,
@@ -615,11 +582,23 @@ private fun PostReactionTriggerPill(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(
-                painter = painterResource(id = selectedDrawableRes),
-                contentDescription = contentDescription,
-                alpha = if (isActive) 1f else 0.78f,
-                modifier = Modifier.size(21.dp)
+            AndroidView(
+                factory = { ctx ->
+                    ImageView(ctx).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                },
+                update = { img ->
+                    img.setImageResource(selectedDrawableRes)
+                    img.contentDescription = contentDescription
+                    img.alpha = if (isActive) 1f else 0.80f
+                    if (selectedReactionKey != null) {
+                        ReactionAnimatorHelper.attachIdleAnimation(img, selectedReactionKey, 0L, 0.85f)
+                    } else {
+                        ReactionAnimatorHelper.clearAnimation(img)
+                    }
+                },
+                modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.width(7.dp))
             Text(

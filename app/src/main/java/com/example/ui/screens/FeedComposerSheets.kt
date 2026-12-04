@@ -12,17 +12,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,11 +49,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
@@ -56,6 +69,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -80,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -94,6 +109,8 @@ import com.example.core.PermissionDenialBottomSheet
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
 import com.example.core.ResolvedMediaInfo
+import com.example.data.model.PublicUser
+import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybElectricBlue
@@ -102,6 +119,25 @@ import com.example.ui.theme.VybSageGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal fun extractActiveMentionToken(text: String): String? {
+    val match = Regex("(?:^|\\s)@([a-zA-Z0-9._]{0,30})$").find(text) ?: return null
+    return match.groupValues[1]
+}
+
+internal fun applyMentionSelection(text: String, username: String): String {
+    val cleanUser = username.trim().removePrefix("@")
+    if (cleanUser.isBlank()) return text
+    return text.replace(Regex("(^|\\s)@[a-zA-Z0-9._]{0,30}$"), "$1@$cleanUser ")
+}
+
+internal fun extractInlineHashtagsCsv(text: String): String =
+    Regex("#([\\p{L}\\p{N}_]{2,30})")
+        .findAll(text)
+        .map { it.groupValues[1].lowercase() }
+        .distinct()
+        .take(8)
+        .joinToString(",")
 
 private fun hasAnyLocationPermission(context: Context): Boolean {
     val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -175,16 +211,17 @@ private suspend fun loadPlayCompliantQuickMediaUris(
 }
 
 @Composable
-internal fun ComposerQuickMediaStrip(
+internal fun ComposerExpandableMediaDrawer(
     recentSavedUris: List<String>,
     selectedUri: Uri?,
     isBusy: Boolean,
     onSelectUri: (Uri) -> Unit,
-    onOpenGallery: () -> Unit,
-    onOpenCamera: () -> Unit
+    onOpenPhotoPicker: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
+    var expanded by remember { mutableStateOf(false) }
     val quickUris by produceState<List<Uri>>(
         initialValue = emptyList(),
         key1 = recentSavedUris
@@ -192,45 +229,168 @@ internal fun ComposerQuickMediaStrip(
         value = loadPlayCompliantQuickMediaUris(context, recentSavedUris)
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "Acceso rápido a multimedia",
-            style = MaterialTheme.typography.labelMedium,
-            color = vybColors.secondaryText
-        )
-        Spacer(Modifier.height(8.dp))
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(end = 4.dp),
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { _, dragAmount ->
+                    if (dragAmount < -18f) expanded = true
+                    else if (dragAmount > 18f) expanded = false
+                }
+            }
+            .testTag("composer_expandable_media_drawer")
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("composer_quick_media_strip")
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "quick_tile_gallery") {
-                QuickMediaActionTile(
-                    icon = Icons.Filled.PermMedia,
-                    label = "Galería",
-                    tint = VybElectricBlue,
-                    enabled = !isBusy,
-                    onClick = onOpenGallery
+            // Tactile drag handle + expandable header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = !isBusy) { expanded = !expanded }
+                    .padding(vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.outlineVariant)
                 )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Fotos recientes",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = if (expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                            contentDescription = if (expanded) "Contraer fotos recientes" else "Desplegar más fotos",
+                            tint = vybColors.secondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenPhotoPicker,
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .testTag("composer_drawer_photo_picker_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddPhotoAlternate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Ver toda la galería",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
-            item(key = "quick_tile_camera") {
-                QuickMediaActionTile(
-                    icon = Icons.Filled.CameraAlt,
-                    label = "Cámara",
-                    tint = VybIndigo,
+
+            if (expanded) {
+                if (quickUris.isNotEmpty()) {
+                    val rows = remember(quickUris) { quickUris.chunked(4) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rows.forEach { rowUris ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowUris.forEach { uri ->
+                                    QuickMediaThumbnailTile(
+                                        uri = uri,
+                                        isSelected = selectedUri?.toString() == uri.toString(),
+                                        enabled = !isBusy,
+                                        onClick = { onSelectUri(uri) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                    )
+                                }
+                                repeat(4 - rowUris.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+                FilledTonalButton(
+                    onClick = onOpenPhotoPicker,
                     enabled = !isBusy,
-                    onClick = onOpenCamera
-                )
-            }
-            items(items = quickUris, key = { it.toString() }) { uri ->
-                QuickMediaThumbnailTile(
-                    uri = uri,
-                    isSelected = selectedUri?.toString() == uri.toString(),
-                    enabled = !isBusy,
-                    onClick = { onSelectUri(uri) }
-                )
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("composer_drawer_open_full_picker")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PermMedia,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Explorar todas las fotos y videos",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("composer_quick_media_strip")
+                ) {
+                    items(items = quickUris, key = { it.toString() }) { uri ->
+                        QuickMediaThumbnailTile(
+                            uri = uri,
+                            isSelected = selectedUri?.toString() == uri.toString(),
+                            enabled = !isBusy,
+                            onClick = { onSelectUri(uri) }
+                        )
+                    }
+                    item(key = "quick_tile_more_photos") {
+                        QuickMediaActionTile(
+                            icon = Icons.Filled.AddPhotoAlternate,
+                            label = "Más fotos",
+                            tint = VybElectricBlue,
+                            enabled = !isBusy,
+                            onClick = onOpenPhotoPicker
+                        )
+                    }
+                }
             }
         }
     }
@@ -289,7 +449,8 @@ private fun QuickMediaThumbnailTile(
     uri: Uri,
     isSelected: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.size(72.dp)
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -298,8 +459,7 @@ private fun QuickMediaThumbnailTile(
     }
 
     Box(
-        modifier = Modifier
-            .size(72.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(vybColors.nestedSurface)
             .border(
@@ -771,6 +931,7 @@ internal fun InlineModalErrorBanner(
 internal fun CreatePostBottomSheet(
     defaultLocation: String,
     recentMediaUris: List<String>,
+    mentionCandidates: List<PublicUser> = emptyList(),
     uploadProgress: Float?,
     uploadStageLabel: String?,
     publishError: String?,
@@ -785,11 +946,24 @@ internal fun CreatePostBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var text by remember { mutableStateOf("") }
-    var tags by remember { mutableStateOf("") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
     var showCameraChoice by remember { mutableStateOf(false) }
     var pendingCaptureVideo by remember { mutableStateOf(false) }
+
+    val activeMentionToken = remember(text) { extractActiveMentionToken(text) }
+    val filteredMentionCandidates = remember(activeMentionToken, mentionCandidates) {
+        val token = activeMentionToken ?: return@remember emptyList()
+        mentionCandidates
+            .filter { it.username.isNotBlank() }
+            .distinctBy { it.username.lowercase() }
+            .filter { user ->
+                token.isBlank() ||
+                    user.username.contains(token, ignoreCase = true) ||
+                    user.displayName.contains(token, ignoreCase = true)
+            }
+            .take(8)
+    }
 
     var locationLabel by remember { mutableStateOf(defaultLocation) }
     var isDetectingGps by remember { mutableStateOf(false) }
@@ -979,44 +1153,104 @@ internal fun CreatePostBottomSheet(
                         text = it.take(2000)
                     },
                     label = { Text("¿Qué quieres compartir?") },
+                    placeholder = { Text("Escribe algo... usa @ para mencionar amigos") },
                     minLines = 3,
                     maxLines = 6,
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("post_composer_text_input")
                 )
 
-                Spacer(Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = tags,
-                    onValueChange = { tags = it },
-                    label = { Text("Etiquetas (separadas por comas)") },
-                    placeholder = { Text("pura vida, café, tecnología") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                AnimatedVisibility(
+                    visible = activeMentionToken != null && filteredMentionCandidates.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("post_mention_suggestions_bar")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AlternateEmail,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Mencionar personas",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(
+                                    items = filteredMentionCandidates,
+                                    key = { it.userId.ifBlank { it.username } }
+                                ) { candidate ->
+                                    Surface(
+                                        onClick = {
+                                            text = applyMentionSelection(text, candidate.username)
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .testTag("mention_chip_${candidate.username}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            VybAvatar(
+                                                avatarUrl = candidate.avatarUrl,
+                                                displayName = candidate.displayName,
+                                                size = 24.dp
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = candidate.displayName.ifBlank { candidate.username },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "@${candidate.username}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(Modifier.height(14.dp))
 
-                ComposerQuickMediaStrip(
-                    recentSavedUris = recentMediaUris,
-                    selectedUri = selectedUri,
-                    isBusy = uploadProgress != null,
-                    onSelectUri = { uri ->
-                        onClearError()
-                        selectedUri = uri
-                    },
-                    onOpenGallery = {
-                        mediaPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onOpenCamera = { showCameraChoice = true }
-                )
-
-                Spacer(Modifier.height(12.dp))
-
+                // Top quick actions: Galería, Cámara, Archivos
                 ComposerMediaActionPills(
                     enabled = uploadProgress == null,
                     onGalleryClick = {
@@ -1039,6 +1273,24 @@ internal fun CreatePostBottomSheet(
                         }
                     )
                 }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Bottom expandable recent photos drawer (zero-permission Photo Picker)
+                ComposerExpandableMediaDrawer(
+                    recentSavedUris = recentMediaUris,
+                    selectedUri = selectedUri,
+                    isBusy = uploadProgress != null,
+                    onSelectUri = { uri ->
+                        onClearError()
+                        selectedUri = uri
+                    },
+                    onOpenPhotoPicker = {
+                        mediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    }
+                )
 
                 InlineModalErrorBanner(error = publishError, onDismiss = onClearError)
 
@@ -1076,7 +1328,7 @@ internal fun CreatePostBottomSheet(
                         onClick = {
                             onPublish(
                                 text,
-                                tags,
+                                extractInlineHashtagsCsv(text),
                                 selectedUri,
                                 locationLabel.trim().takeIf { it.isNotBlank() }
                             )
@@ -1313,24 +1565,7 @@ internal fun CreateStoryBottomSheet(
 
                 Spacer(Modifier.height(14.dp))
 
-                ComposerQuickMediaStrip(
-                    recentSavedUris = recentMediaUris,
-                    selectedUri = selectedUri,
-                    isBusy = uploadProgress != null,
-                    onSelectUri = { uri ->
-                        onClearError()
-                        selectedUri = uri
-                    },
-                    onOpenGallery = {
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onOpenCamera = { cameraPermission.launch(Manifest.permission.CAMERA) }
-                )
-
-                Spacer(Modifier.height(12.dp))
-
+                // Top quick actions: Galería, Cámara, Archivos
                 ComposerMediaActionPills(
                     enabled = uploadProgress == null,
                     onGalleryClick = {
@@ -1368,6 +1603,24 @@ internal fun CreateStoryBottomSheet(
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                // Bottom expandable recent photos drawer (zero-permission Photo Picker)
+                ComposerExpandableMediaDrawer(
+                    recentSavedUris = recentMediaUris,
+                    selectedUri = selectedUri,
+                    isBusy = uploadProgress != null,
+                    onSelectUri = { uri ->
+                        onClearError()
+                        selectedUri = uri
+                    },
+                    onOpenPhotoPicker = {
+                        galleryPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    }
                 )
 
                 if (uploadProgress != null) {

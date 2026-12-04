@@ -216,7 +216,8 @@ class UserRepository(
         isVerified: Boolean,
         hasPasswordAuth: Boolean? = null,
         authEmail: String? = null,
-        sinpeVisibility: String? = null
+        sinpeVisibility: String? = null,
+        coverPhotoUrl: String? = null
     ): Result<Unit> {
         val cleanUser = normalizeUsername(rawUsername)
         val trimmedPhoneInput = rawPhone?.trim().orEmpty()
@@ -267,6 +268,7 @@ class UserRepository(
             }
 
             val safeAvatarUrl = avatarUrl?.takeIf { it.isNotBlank() && it.length <= 200_000 }
+            val safeCoverUrl = coverPhotoUrl?.takeIf { it.isNotBlank() && it.length <= 300_000 }
             if (existingPublic.exists()) {
                 val publicUpdates = mutableMapOf<String, Any>(
                     "displayName" to displayName.trim().take(60),
@@ -277,6 +279,7 @@ class UserRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 safeAvatarUrl?.let { publicUpdates["avatarUrl"] = it }
+                safeCoverUrl?.let { publicUpdates["coverPhotoUrl"] = it }
                 val trimmedLoc = locationLabel?.trim()?.take(80)
                 if (!trimmedLoc.isNullOrBlank()) {
                     publicUpdates["locationLabel"] = trimmedLoc
@@ -301,6 +304,7 @@ class UserRepository(
                     "displayName" to displayName.trim().take(60),
                     "username" to cleanUser,
                     "avatarUrl" to safeAvatarUrl,
+                    "coverPhotoUrl" to safeCoverUrl,
                     "quickStatus" to cleanStatus,
                     "locationLabel" to locationLabel?.trim()?.take(80)?.takeIf { it.isNotBlank() },
                     "bio" to bio?.trim()?.take(240)?.takeIf { it.isNotBlank() },
@@ -997,6 +1001,28 @@ class UserRepository(
         return try {
             db.collection("users_public").document(uid)
                 .update(mapOf("quickStatus" to status, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_public/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCoverPhoto(coverPhotoUrl: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val safeCover = coverPhotoUrl.takeIf { it.isNotBlank() && it.length <= 300_000 }
+            ?: return Result.failure(IllegalArgumentException("Imagen de portada inválida o demasiado grande."))
+        return try {
+            db.collection("users_public").document(uid)
+                .update(
+                    mapOf(
+                        "coverPhotoUrl" to safeCover,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {

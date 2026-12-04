@@ -121,9 +121,19 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
         val yaml = workflowFile.readText()
 
         val decodeIndex = yaml.indexOf("debug.keystore.base64")
-        val fallbackKeytoolIndex = yaml.indexOf("keytool -genkeypair")
         assertTrue("Workflow must decode debug.keystore.base64", decodeIndex >= 0)
-        assertTrue("Workflow must have fallback keytool step", fallbackKeytoolIndex > decodeIndex)
+        assertFalse(
+            "Workflow must NEVER generate a random keystore with keytool -genkeypair",
+            yaml.contains("keytool -genkeypair")
+        )
+        assertTrue(
+            "Workflow must pin the fixed debug SHA-1 fingerprint",
+            yaml.contains("7F:B0:D9:83:7B:9B:23:1B:EF:DA:31:F0:59:7B:0F:13:99:24:49:A6")
+        )
+        assertTrue(
+            "Workflow must verify the actual embedded APK signature before upload",
+            yaml.contains("keytool -printcert -jarfile")
+        )
 
         assertTrue(
             "Workflow must validate app/google-services.json package name",
@@ -157,6 +167,124 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
             "Workflow must verify SHA-1 parity against google-services.json",
             yaml.contains("SHA-1 PARITY") && yaml.contains("GITHUB_STEP_SUMMARY")
         )
+    }
+
+    @Test
+    fun notificationHelper_respectsMutedChatsSoundPreferenceAndVisibleChat() {
+        val muted = setOf("chat_muted")
+
+        assertFalse(
+            NotificationHelper.shouldNotifyChatMessage(
+                chatId = "chat_muted",
+                mutedChatIds = muted,
+                soundEnabled = true,
+                isAppForeground = false,
+                activeVisibleChatId = null
+            )
+        )
+        assertFalse(
+            NotificationHelper.shouldNotifyChatMessage(
+                chatId = "chat_open",
+                mutedChatIds = muted,
+                soundEnabled = false,
+                isAppForeground = false,
+                activeVisibleChatId = null
+            )
+        )
+        assertFalse(
+            NotificationHelper.shouldNotifyChatMessage(
+                chatId = "chat_open",
+                mutedChatIds = muted,
+                soundEnabled = true,
+                isAppForeground = true,
+                activeVisibleChatId = "chat_open"
+            )
+        )
+        // User left the Chats tab (activeVisibleChatId == null): must still notify!
+        assertTrue(
+            NotificationHelper.shouldNotifyChatMessage(
+                chatId = "chat_open",
+                mutedChatIds = muted,
+                soundEnabled = true,
+                isAppForeground = true,
+                activeVisibleChatId = null
+            )
+        )
+        // User is in background: must notify for unmuted chat
+        assertTrue(
+            NotificationHelper.shouldNotifyChatMessage(
+                chatId = "chat_open",
+                mutedChatIds = muted,
+                soundEnabled = true,
+                isAppForeground = false,
+                activeVisibleChatId = "chat_open"
+            )
+        )
+    }
+
+    @Test
+    fun notificationHelper_detectsIncomingDirectAndGroupCallsSafely() {
+        val directRinging = com.example.data.model.CallSession(
+            id = "call_1",
+            callerId = "uid_caller",
+            calleeId = "uid_me",
+            participantUids = listOf("uid_caller", "uid_me"),
+            status = "ringing"
+        )
+        assertTrue(NotificationHelper.isIncomingCallForUser(directRinging, "uid_me"))
+        assertFalse(NotificationHelper.isIncomingCallForUser(directRinging, "uid_caller"))
+
+        val groupActive = com.example.data.model.CallSession(
+            id = "call_group",
+            groupCall = true,
+            callerId = "uid_caller",
+            calleeId = "uid_other",
+            participantUids = listOf("uid_caller", "uid_other", "uid_me"),
+            activeParticipantUids = listOf("uid_caller", "uid_other"),
+            declinedUids = emptyList(),
+            status = "active"
+        )
+        assertTrue(NotificationHelper.isIncomingCallForUser(groupActive, "uid_me"))
+        assertFalse(NotificationHelper.isIncomingCallForUser(groupActive, "uid_other"))
+        assertFalse(
+            NotificationHelper.isIncomingCallForUser(
+                groupActive.copy(declinedUids = listOf("uid_me")),
+                "uid_me"
+            )
+        )
+        assertFalse(
+            NotificationHelper.isIncomingCallForUser(
+                groupActive.copy(status = "ended"),
+                "uid_me"
+            )
+        )
+    }
+
+    @Test
+    fun formatPeerPresenceLabel_handlesYearBoundaryAccurately() {
+        val crTz = com.example.ui.components.COSTA_RICA_TIME_ZONE
+        val dec31 = java.util.Calendar.getInstance(crTz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 31, 23, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.time
+        val jan1Millis = java.util.Calendar.getInstance(crTz).apply {
+            set(2027, java.util.Calendar.JANUARY, 1, 0, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val peer = com.example.data.model.PublicUser(
+            userId = "u_peer",
+            displayName = "Camila",
+            isOnline = false,
+            lastSeenAt = com.google.firebase.Timestamp(dec31),
+            lastSeenVisibility = "everyone"
+        )
+        val label = com.example.ui.screens.formatPeerPresenceLabel(
+            peer = peer,
+            isSavedContact = true,
+            nowMillis = jan1Millis
+        )
+        assertEquals("Última vez ayer a las 23:30", label)
     }
 
     @Test

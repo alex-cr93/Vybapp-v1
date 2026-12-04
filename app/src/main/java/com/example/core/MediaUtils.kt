@@ -343,6 +343,25 @@ object MediaUtils {
             encodeBoundedDataUri(bitmap, MAX_AVATAR_DATA_URI_CHARS, startMaxDim = 360)
         }
 
+    suspend fun compressCoverPhotoDataUri(context: Context, uri: Uri): String? =
+        withContext(Dispatchers.IO) {
+            val raw = decodeBitmapFromUri(context, uri, maxDim = 1200) ?: return@withContext null
+            // Center-crop to a clean wide banner ratio (approx 16:9 / 2:1) if very tall
+            val targetAspect = 16f / 9f
+            val srcW = raw.width
+            val srcH = raw.height
+            val cropped = if (srcW > 0 && srcH > 0 && srcW.toFloat() / srcH.toFloat() < 1.35f) {
+                val desiredH = (srcW / targetAspect).toInt().coerceIn(1, srcH)
+                val top = ((srcH - desiredH) / 2).coerceAtLeast(0)
+                runCatching { Bitmap.createBitmap(raw, 0, top, srcW, desiredH) }.getOrDefault(raw)
+            } else {
+                raw
+            }
+            val encoded = encodeBoundedDataUri(cropped, maxBase64DataUriChars = 240_000, startMaxDim = 960)
+            if (cropped !== raw) runCatching { cropped.recycle() }
+            encoded
+        }
+
     suspend fun loadComposerPreviewBitmap(context: Context, uri: Uri): Bitmap? =
         withContext(Dispatchers.IO) {
             val info = inspectMediaUri(context, uri)

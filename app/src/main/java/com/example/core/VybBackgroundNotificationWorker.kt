@@ -42,7 +42,8 @@ class VybBackgroundNotificationWorker(
             )
             val soundEnabled = privateUser?.soundEnabled != false
             val callAlertsEnabled = privateUser?.callAlertsEnabled != false
-            val sinpeAlertsEnabled = privateUser?.sinpeAlertsEnabled != false
+            prefs.setAlertPreferences(soundEnabled = soundEnabled, callAlertsEnabled = callAlertsEnabled)
+            val mutedChatIds = prefs.getMutedChatIds()
 
             // 1. Check unread messages & shared bill splits
             val chatSnaps = db.collection("chats")
@@ -52,10 +53,19 @@ class VybBackgroundNotificationWorker(
                 .await()
 
             val chatRepo = com.example.data.repository.ChatRepository(applicationContext)
-            chatSnaps.documents.forEach { doc ->
-                val chat = doc.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: return@forEach
-                if (uid in chat.hiddenForUids) return@forEach
+            val chatsList = chatSnaps.documents.mapNotNull { doc ->
+                doc.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.filter { uid !in it.hiddenForUids }
+
+            val totalUnreadCount = chatsList.sumOf { chat ->
+                if (chat.id in mutedChatIds) 0L else (chat.unreadCounts[uid] ?: 0L).coerceAtLeast(0L)
+            }.toInt().coerceIn(0, 999)
+            prefs.setUnreadBadgeCount(totalUnreadCount)
+            if (totalUnreadCount == 0) {
+                NotificationHelper.updateLauncherBadgeCount(applicationContext, 0)
+            }
+
+            chatsList.forEach { chat ->
                 val unread = chat.unreadCounts[uid] ?: 0L
                 val tsMillis = chat.lastMessageAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
                 if (unread > 0L && chat.lastMessageSenderId != uid && tsMillis > 0L) {
@@ -64,7 +74,13 @@ class VybBackgroundNotificationWorker(
                         chat.lastMessageText.contains("Cuenta compartida", ignoreCase = true) ||
                         chat.lastMessageText.contains("₡")
                     val isBuzz = ChatViewModel.isBuzzPreviewText(chat.lastMessageText)
-                    val allowed = if (isBillSplit) sinpeAlertsEnabled else soundEnabled
+                    val allowed = NotificationHelper.shouldNotifyChatMessage(
+                        chatId = chat.id,
+                        mutedChatIds = mutedChatIds,
+                        soundEnabled = soundEnabled,
+                        isAppForeground = ActiveChatTracker.isAppForeground,
+                        activeVisibleChatId = ActiveChatTracker.activeChatId
+                    )
                     if (allowed) {
                         val eventKey = "msg_${chat.id}_$tsMillis"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
@@ -83,7 +99,8 @@ class VybBackgroundNotificationWorker(
                                 title = title,
                                 body = body,
                                 notificationId = eventKey.hashCode(),
-                                targetChatId = chat.id
+                                targetChatId = chat.id,
+                                unreadCount = totalUnreadCount.coerceAtLeast(1)
                             )
                         }
                     }
@@ -116,7 +133,7 @@ class VybBackgroundNotificationWorker(
                 }
             }
 
-            // 3. Check incoming ringing P2P calls
+            // 3. Check incoming ringing direct & group calls
             if (callAlertsEnabled) {
                 val callSnaps = db.collection("calls")
                     .whereArrayContains("participantUids", uid)
@@ -126,13 +143,19 @@ class VybBackgroundNotificationWorker(
                 callSnaps.documents.forEach { doc ->
                     val call = doc.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         ?: return@forEach
-                    if (call.calleeId == uid && call.status == "ringing") {
+                    if (NotificationHelper.isIncomingCallForUser(call, uid)) {
                         val eventKey = "call_${call.id}"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
+                            val callTitle = if (call.groupCall) {
+                                call.groupTitle?.takeIf { it.isNotBlank() }?.let { "Llamada grupal: $it" }
+                                    ?: "Llamada grupal de ${call.callerName}"
+                            } else {
+                                "Llamada entrante de ${call.callerName}"
+                            }
                             NotificationHelper.showNotification(
                                 context = applicationContext,
                                 channelType = "call",
-                                title = "Llamada entrante de ${call.callerName}",
+                                title = callTitle,
                                 body = if (call.callType == "video") "Videollamada VYB" else "Llamada de voz VYB",
                                 notificationId = call.id.hashCode(),
                                 openCallsTab = true

@@ -21,6 +21,7 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.CallSession
 
 data class NotificationNavTarget(
     val targetChatId: String? = null,
@@ -58,6 +59,32 @@ object NotificationHelper {
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun shouldNotifyChatMessage(
+        chatId: String?,
+        mutedChatIds: Set<String>,
+        soundEnabled: Boolean,
+        isAppForeground: Boolean,
+        activeVisibleChatId: String?
+    ): Boolean {
+        if (!soundEnabled) return false
+        if (!chatId.isNullOrBlank() && chatId in mutedChatIds) return false
+        if (isAppForeground && !chatId.isNullOrBlank() && activeVisibleChatId == chatId) return false
+        return true
+    }
+
+    fun isIncomingCallForUser(call: CallSession, currentUid: String): Boolean {
+        if (currentUid.isBlank()) return false
+        return if (call.groupCall) {
+            currentUid in call.participantUids &&
+                call.callerId != currentUid &&
+                currentUid !in call.declinedUids &&
+                currentUid !in call.activeParticipantUids &&
+                call.status in setOf("ringing", "active")
+        } else {
+            call.calleeId == currentUid && call.status == "ringing"
+        }
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -183,7 +210,8 @@ object NotificationHelper {
         notificationId: Int,
         targetChatId: String? = null,
         openRequestsTab: Boolean = false,
-        openCallsTab: Boolean = false
+        openCallsTab: Boolean = false,
+        unreadCount: Int = 1
     ) {
         if (!hasNotificationPermission(context)) return
 
@@ -246,6 +274,8 @@ object NotificationHelper {
             .setShowWhen(true)
             .setOnlyAlertOnce(false)
             .setAutoCancel(true)
+            .setNumber(unreadCount.coerceAtLeast(1))
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setContentIntent(pendingIntent)
 
         if (isIncomingCall) {
@@ -309,14 +339,84 @@ object NotificationHelper {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
 
+        val chatTag = targetChatId?.takeIf { it.isNotBlank() }?.let { "chat_$it" }
         runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            val nm = NotificationManagerCompat.from(context)
+            if (chatTag != null) {
+                nm.notify(chatTag, notificationId, builder.build())
+            } else {
+                nm.notify(notificationId, builder.build())
+            }
+        }
+        if (channelType != "call") {
+            updateLauncherBadgeCount(context, unreadCount.coerceAtLeast(1))
         }
     }
 
     fun cancelNotification(context: Context, notificationId: Int) {
         runCatching {
             NotificationManagerCompat.from(context).cancel(notificationId)
+        }
+    }
+
+    fun cancelNotificationsForChat(context: Context, chatId: String) {
+        if (chatId.isBlank()) return
+        val expectedTag = "chat_$chatId"
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            nm.activeNotifications
+                .filter { it.tag == expectedTag }
+                .forEach { nm.cancel(it.tag, it.id) }
+            nm.cancel(chatId.hashCode())
+        }
+    }
+
+    /**
+     * Synchronizes the numeric unread badge on the external launcher icon across
+     * standard Android 8+ NotificationManager badges and major OEM launchers
+     * (Samsung, Xiaomi, Sony, LG, HTC). Clears chat notifications when count == 0.
+     */
+    fun updateLauncherBadgeCount(context: Context, unreadCount: Int) {
+        val safeCount = unreadCount.coerceIn(0, 999)
+        val appContext = context.applicationContext
+        val packageName = appContext.packageName
+        val launcherClass = MainActivity::class.java.name
+
+        if (safeCount == 0) {
+            runCatching {
+                val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.activeNotifications
+                    ?.filter { statusBarNotif ->
+                        val ch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            statusBarNotif.notification.channelId
+                        } else {
+                            null
+                        }
+                        ch == CHANNEL_CHAT || ch == CHANNEL_BUZZ || ch == CHANNEL_SINPE || ch == CHANNEL_REQUEST
+                    }
+                    ?.forEach { nm.cancel(it.tag, it.id) }
+            }
+        }
+
+        // Standard OEM launcher badge broadcast (Samsung / LG / generic launchers)
+        runCatching {
+            val badgeIntent = Intent("android.intent.action.BADGE_COUNT_UPDATE").apply {
+                putExtra("badge_count", safeCount)
+                putExtra("badge_count_package_name", packageName)
+                putExtra("badge_count_class_name", launcherClass)
+            }
+            appContext.sendBroadcast(badgeIntent)
+        }
+        // Sony / Xperia / compatible launchers
+        runCatching {
+            val sonyIntent = Intent("com.sonyericsson.home.action.UPDATE_BADGE").apply {
+                putExtra("com.sonyericsson.home.intent.extra.badge.PACKAGE_NAME", packageName)
+                putExtra("com.sonyericsson.home.intent.extra.badge.ACTIVITY_NAME", launcherClass)
+                putExtra("com.sonyericsson.home.intent.extra.badge.MESSAGE", if (safeCount > 0) safeCount.toString() else "")
+                putExtra("com.sonyericsson.home.intent.extra.badge.SHOW_MESSAGE", safeCount > 0)
+            }
+            appContext.sendBroadcast(sonyIntent)
         }
     }
 

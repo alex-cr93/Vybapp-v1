@@ -10,25 +10,43 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AiRepository"
 private const val MAX_HISTORY_TURNS = 8
-private const val PRIMARY_FIRST_CHUNK_TIMEOUT_MS = 7_500L
-private const val STREAM_MAX_TIMEOUT_MS = 25_000L
-private const val TOOL_TIMEOUT_MS = 22_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val STRUCTURED_JSON_MAX_OUTPUT_TOKENS = 4096
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
 
 data class AssistantStreamChunk(
     val accumulatedText: String,
@@ -50,14 +68,40 @@ class AiRepository {
         }
     }
 
+    private fun thinkingLevelForModel(modelId: String): ThinkingLevel =
+        if (modelId.contains("flash-lite", ignoreCase = true)) {
+            ThinkingLevel.MINIMAL
+        } else {
+            // gemini-3.8-flash / gemini-4-hydrogen reject MINIMAL with HTTP 400; LOW minimizes latency safely.
+            ThinkingLevel.LOW
+        }
+
+    private fun isTransientAiFailure(e: Throwable): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
     private fun getOrCreateChatModel(modelId: String): GenerativeModel =
         chatModels.getOrPut(modelId) {
-            val isLite = modelId == AiModelChoice.LITE.modelId
+            val level = thinkingLevelForModel(modelId)
             Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     temperature = 0.65f
-                    maxOutputTokens = if (isLite) 520 else 850
+                    maxOutputTokens = 2048
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 },
                 systemInstruction = systemPromptContent
             )
@@ -92,54 +136,36 @@ class AiRepository {
 
         for ((index, modelId) in candidates.withIndex()) {
             val isFallback = index > 0
+            val attemptTimeout = if (isFallback) FALLBACK_TIMEOUT_MS else PRIMARY_TIMEOUT_MS
             val accumulated = StringBuilder()
             try {
                 val model = getOrCreateChatModel(modelId)
                 val chat = model.startChat(history = recentHistory)
 
-                withTimeout(STREAM_MAX_TIMEOUT_MS) {
-                    coroutineScope {
-                        val firstChunkWatchdog = if (!isFallback && candidates.size > 1) {
-                            launch {
-                                delay(PRIMARY_FIRST_CHUNK_TIMEOUT_MS)
-                                if (accumulated.isEmpty()) {
-                                    throw FirstChunkTimeoutException()
-                                }
-                            }
-                        } else {
-                            null
+                withTimeout(attemptTimeout) {
+                    chat.sendMessageStream(userContent).collect { chunk ->
+                        val piece = chunk.text.orEmpty()
+                        if (piece.isNotEmpty()) {
+                            accumulated.append(piece)
+                            emit(
+                                AssistantStreamChunk(
+                                    accumulatedText = accumulated.toString(),
+                                    usedFallback = isFallback
+                                )
+                            )
                         }
+                    }
 
-                        try {
-                            chat.sendMessageStream(userContent).collect { chunk ->
-                                val piece = chunk.text.orEmpty()
-                                if (piece.isNotEmpty()) {
-                                    firstChunkWatchdog?.cancel()
-                                    accumulated.append(piece)
-                                    emit(
-                                        AssistantStreamChunk(
-                                            accumulatedText = accumulated.toString(),
-                                            usedFallback = isFallback
-                                        )
-                                    )
-                                }
-                            }
-
-                            firstChunkWatchdog?.cancel()
-                            if (accumulated.isBlank()) {
-                                val fallbackUnary = chat.sendMessage(userContent).text.orEmpty()
-                                if (fallbackUnary.isNotBlank()) {
-                                    accumulated.append(fallbackUnary)
-                                    emit(
-                                        AssistantStreamChunk(
-                                            accumulatedText = accumulated.toString(),
-                                            usedFallback = isFallback
-                                        )
-                                    )
-                                }
-                            }
-                        } finally {
-                            firstChunkWatchdog?.cancel()
+                    if (accumulated.isBlank()) {
+                        val fallbackUnary = chat.sendMessage(userContent).text.orEmpty()
+                        if (fallbackUnary.isNotBlank()) {
+                            accumulated.append(fallbackUnary)
+                            emit(
+                                AssistantStreamChunk(
+                                    accumulatedText = accumulated.toString(),
+                                    usedFallback = isFallback
+                                )
+                            )
                         }
                     }
                 }
@@ -148,15 +174,17 @@ class AiRepository {
                     return@flow
                 }
                 lastError = IllegalStateException("El asistente no generó texto en este intento.")
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Assistant timed out on candidate index=$index after ${attemptTimeout}ms", e)
+                lastError = IllegalStateException("La respuesta tardó más de lo esperado.")
             } catch (e: CancellationException) {
-                if (e is FirstChunkTimeoutException || e is TimeoutCancellationException) {
-                    Log.w(TAG, "Assistant timed out on candidate index=$index")
-                    lastError = IllegalStateException("La respuesta tardó más de lo esperado.")
-                } else {
-                    throw e
-                }
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Assistant failed on candidate index=$index: ${e.message}", e)
+                if (!isTransientAiFailure(e)) {
+                    throw IllegalStateException(formatAiError(e), e)
+                }
                 lastError = e
             }
         }
@@ -190,21 +218,6 @@ class AiRepository {
         }
     }
 
-    private fun parseAiJsonObject(rawText: String): JSONObject {
-        val trimmed = rawText.trim()
-        val unwrapped = if (trimmed.startsWith("```")) {
-            trimmed
-                .removePrefix("```json")
-                .removePrefix("```JSON")
-                .removePrefix("```")
-                .removeSuffix("```")
-                .trim()
-        } else {
-            trimmed
-        }
-        return JSONObject(unwrapped)
-    }
-
     private suspend fun <T> withModelFallback(
         modelChoice: AiModelChoice,
         block: suspend (modelId: String) -> T
@@ -212,22 +225,36 @@ class AiRepository {
         val candidates = listOf(modelChoice.modelId, modelChoice.fallbackModelId).distinct()
         var lastError: Throwable? = null
         for ((index, modelId) in candidates.withIndex()) {
+            val attemptTimeout = if (index > 0) FALLBACK_TIMEOUT_MS else PRIMARY_TIMEOUT_MS
             try {
-                val res = withTimeout(TOOL_TIMEOUT_MS) { block(modelId) }
+                val res = withTimeout(attemptTimeout) { block(modelId) }
                 return Result.success(res)
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "AI tool timed out on candidate index=$index after ${attemptTimeout}ms", e)
+                lastError = IllegalStateException("La solicitud tardó más de lo esperado.")
             } catch (e: CancellationException) {
-                if (e is TimeoutCancellationException) {
-                    Log.w(TAG, "AI tool timed out on candidate index=$index")
-                    lastError = IllegalStateException("La solicitud tardó más de lo esperado.")
-                } else {
-                    throw e
-                }
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "AI tool failed on candidate index=$index: ${e.message}", e)
+                if (!isTransientAiFailure(e)) {
+                    return Result.failure(IllegalStateException(formatAiError(e), e))
+                }
                 lastError = e
             }
         }
         return Result.failure(IllegalStateException(formatAiError(lastError)))
+    }
+
+    private suspend fun streamStructuredJson(model: GenerativeModel, prompt: Content): String {
+        val buffer = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) {
+                buffer.append(delta)
+            }
+        }
+        return buffer.toString().trim()
     }
 
     suspend fun summarizeConversation(
@@ -249,20 +276,29 @@ class AiRepository {
             )
         )
         return withModelFallback(modelChoice) { modelId ->
+            val level = thinkingLevelForModel(modelId)
             val model = Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     temperature = 0.35f
-                    maxOutputTokens = 550
+                    maxOutputTokens = STRUCTURED_JSON_MAX_OUTPUT_TOKENS
                     responseMimeType = "application/json"
                     responseSchema = schema
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             )
-            val response = model.generateContent(
-                "Resume de forma breve y clara esta conversación en español neutral (tú), extrayendo el tema principal (máximo 6 palabras), lo principal, decisiones y pendientes:\n\n$transcript"
+            val raw = streamStructuredJson(
+                model = model,
+                prompt = content {
+                    text(
+                        "Resume de forma breve y clara esta conversación en español neutral (tú), extrayendo el tema principal (máximo 6 palabras), lo principal, decisiones y pendientes:\n\n$transcript"
+                    )
+                }
             )
-            val raw = response.text ?: throw IllegalStateException("No se recibió contenido para resumir.")
-            val json = parseAiJsonObject(raw)
+            if (raw.isBlank()) throw IllegalStateException("No se recibió contenido para resumir.")
+            val json = JSONObject(raw)
             val topic = json.optString("temaPrincipal", "").trim().take(80)
             val main = json.optString("loPrincipal", "Sin resumen disponible.")
             val decisionsArr = json.optJSONArray("decisionesTomadas")
@@ -295,20 +331,27 @@ class AiRepository {
             )
         )
         return withModelFallback(modelChoice) { modelId ->
+            val level = thinkingLevelForModel(modelId)
             val model = Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     temperature = 0.45f
-                    maxOutputTokens = 450
+                    maxOutputTokens = STRUCTURED_JSON_MAX_OUTPUT_TOKENS
                     responseMimeType = "application/json"
                     responseSchema = schema
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             )
-            val response = model.generateContent(
-                "Reescribe este mensaje en 3 variantes naturales en español neutral:\n\n\"$draft\""
+            val raw = streamStructuredJson(
+                model = model,
+                prompt = content {
+                    text("Reescribe este mensaje en 3 variantes naturales en español neutral:\n\n\"$draft\"")
+                }
             )
-            val raw = response.text ?: throw IllegalStateException("No se generaron opciones de tono.")
-            val json = parseAiJsonObject(raw)
+            if (raw.isBlank()) throw IllegalStateException("No se generaron opciones de tono.")
+            val json = JSONObject(raw)
             ToneVariants(
                 formal = json.getString("formal"),
                 casual = json.getString("casual"),
@@ -331,17 +374,22 @@ class AiRepository {
             )
         )
         return withModelFallback(modelChoice) { modelId ->
+            val level = thinkingLevelForModel(modelId)
             val model = Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     temperature = 0.25f
-                    maxOutputTokens = 320
+                    maxOutputTokens = STRUCTURED_JSON_MAX_OUTPUT_TOKENS
                     responseMimeType = "application/json"
                     responseSchema = schema
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             )
-            val response = model.generateContent(
-                content {
+            val raw = streamStructuredJson(
+                model = model,
+                prompt = content {
                     image(receiptImage)
                     text(
                         "Lee este recibo y extrae comercio, concepto breve y monto total entero en colones (₡). " +
@@ -349,8 +397,8 @@ class AiRepository {
                     )
                 }
             )
-            val raw = response.text ?: throw IllegalStateException("No se pudo interpretar la imagen del recibo.")
-            val json = parseAiJsonObject(raw)
+            if (raw.isBlank()) throw IllegalStateException("No se pudo interpretar la imagen del recibo.")
+            val json = JSONObject(raw)
             ScannedReceipt(
                 merchant = json.optString("comercio", "Factura").ifBlank { "Factura" },
                 concept = json.optString("concepto", "Cuenta compartida").ifBlank { "Cuenta compartida" },
@@ -359,6 +407,4 @@ class AiRepository {
             )
         }
     }
-
-    private class FirstChunkTimeoutException : CancellationException("First chunk timeout")
 }

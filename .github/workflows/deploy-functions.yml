@@ -1,0 +1,45 @@
+name: Deploy VYB FCM Cloud Functions
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy-functions:
+    name: Deploy Firebase Cloud Functions (FCM Push)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Functions dependencies
+        working-directory: functions
+        run: npm install --no-audit --no-fund
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Deploy Cloud Functions to Firebase
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          PROJECT_ID="${FIREBASE_PROJECT_ID:-}"
+          if [ -z "$PROJECT_ID" ] && [ -f app/google-services.json ]; then
+            PROJECT_ID=$(python3 -c 'import json; print(json.load(open("app/google-services.json"))["project_info"]["project_id"])')
+          fi
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::error::No se pudo detectar FIREBASE_PROJECT_ID."
+            exit 1
+          fi
+          if [ -z "$FIREBASE_TOKEN" ]; then
+            echo "::error::Configura el secreto FIREBASE_TOKEN (obtenido con 'firebase login:ci') en GitHub Secrets para desplegar Cloud Functions."
+            exit 1
+          fi
+          firebase deploy --only functions --project "$PROJECT_ID" --token "$FIREBASE_TOKEN" --non-interactive

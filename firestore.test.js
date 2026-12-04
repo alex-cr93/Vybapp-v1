@@ -86,6 +86,20 @@ test("Public & private user profiles enforce PII isolation and ownership", async
   await assertFails(bobDb.collection("users_public").get());
   await assertFails(bobDb.collection("users_private").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users_public").doc(ALICE_UID).update({ displayName: "Hack", updatedAt: pastDate() }));
+
+  // Owner can set/update coverPhotoUrl; non-owner cannot mutate coverPhotoUrl
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      coverPhotoUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users_public").doc(ALICE_UID).update({
+      coverPhotoUrl: "data:image/jpeg;base64,HACK",
+      updatedAt: pastDate(),
+    })
+  );
 });
 
 test("Directory lookup supports exact get but rejects list scraping", async () => {

@@ -258,8 +258,10 @@ class ProfileViewModel(
                 _actionMessage.value = "No se pudo procesar la foto de perfil."
                 return@launch
             }
-            val resolvedBank = ""
-            val resolvedVisibility = SinpeVisibility.HIDDEN.key
+            val resolvedBank = currentPublic.sinpeBank.orEmpty()
+            val resolvedVisibility = currentPrivate?.sinpeVisibility
+                ?.takeIf { it.isNotBlank() }
+                ?: SinpeVisibility.CONTACTS_ONLY.key
             val res = userRepository.saveFullProfile(
                 displayName = currentPublic.displayName,
                 rawUsername = currentPublic.username,
@@ -276,6 +278,25 @@ class ProfileViewModel(
             _isSaving.value = false
             if (res.isFailure) {
                 _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo subir la foto."
+            }
+        }
+    }
+
+    fun uploadCoverPhoto(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val dataUri = MediaUtils.compressCoverPhotoDataUri(context, uri)
+            if (dataUri == null) {
+                _isSaving.value = false
+                _actionMessage.value = "No se pudo procesar la foto de portada."
+                return@launch
+            }
+            val res = userRepository.updateCoverPhoto(dataUri)
+            _isSaving.value = false
+            if (res.isSuccess) {
+                _actionMessage.value = "Portada actualizada correctamente."
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo actualizar la portada."
             }
         }
     }

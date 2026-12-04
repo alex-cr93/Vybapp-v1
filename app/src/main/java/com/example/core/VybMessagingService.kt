@@ -118,17 +118,37 @@ class VybMessagingService : FirebaseMessagingService() {
                 ?: "fcm_${remoteMessage.messageId ?: "${channelType}_${targetChatId.orEmpty()}_${remoteMessage.sentTime}_${body.hashCode()}"}"
         }
 
-        val isViewingTargetChatInForeground =
-            channelType != "call" &&
-                ActiveChatTracker.isAppForeground &&
-                targetChatId != null &&
-                ActiveChatTracker.activeChatId == targetChatId
-
         runBlocking(Dispatchers.IO) {
             withTimeoutOrNull(8_000L) {
-                if (!isViewingTargetChatInForeground) {
-                    val shouldNotify = PreferencesStore(appContext).markEventNotifiedIfNew(eventKey)
+                val prefs = PreferencesStore(appContext)
+                val mutedChatIds = runCatching { prefs.getMutedChatIds() }.getOrDefault(emptySet())
+                val (soundEnabled, callAlertsEnabled) = runCatching { prefs.getAlertPreferences() }
+                    .getOrDefault(true to true)
+
+                val allowedByPrefs = when (channelType) {
+                    "call" -> callAlertsEnabled
+                    "request" -> soundEnabled
+                    else -> NotificationHelper.shouldNotifyChatMessage(
+                        chatId = targetChatId,
+                        mutedChatIds = mutedChatIds,
+                        soundEnabled = soundEnabled,
+                        isAppForeground = ActiveChatTracker.isAppForeground,
+                        activeVisibleChatId = ActiveChatTracker.activeChatId
+                    )
+                }
+
+                if (allowedByPrefs && NotificationHelper.hasNotificationPermission(appContext)) {
+                    val shouldNotify = prefs.markEventNotifiedIfNew(eventKey)
                     if (shouldNotify) {
+                        val serverUnread = data["unreadCount"]?.toIntOrNull()?.takeIf { it > 0 }
+                        val resolvedUnreadCount = if (channelType == "call") {
+                            1
+                        } else if (serverUnread != null) {
+                            prefs.setUnreadBadgeCount(serverUnread)
+                            serverUnread
+                        } else {
+                            prefs.incrementUnreadBadgeCount()
+                        }
                         NotificationHelper.showNotification(
                             context = appContext,
                             channelType = channelType,
@@ -137,7 +157,8 @@ class VybMessagingService : FirebaseMessagingService() {
                             notificationId = eventKey.hashCode(),
                             targetChatId = targetChatId,
                             openRequestsTab = openRequests,
-                            openCallsTab = openCalls
+                            openCallsTab = openCalls,
+                            unreadCount = resolvedUnreadCount
                         )
                     }
                 }

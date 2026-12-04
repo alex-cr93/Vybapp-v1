@@ -101,12 +101,15 @@ class CallViewModel(
         .map { state ->
             if (state is UiState.Success) {
                 state.data
-                    .filter { call ->
-                        call.groupCall &&
-                            !call.chatId.isNullOrBlank() &&
-                            call.status in listOf("ringing", "active")
+                    .mapNotNull { call ->
+                        val cid = call.chatId?.takeIf { it.isNotBlank() }
+                        if (call.groupCall && cid != null && call.status in listOf("ringing", "active")) {
+                            cid to call
+                        } else {
+                            null
+                        }
                     }
-                    .groupBy { it.chatId!! }
+                    .groupBy({ it.first }, { it.second })
                     .mapValues { (_, list) -> list.first() }
             } else {
                 emptyMap()

@@ -162,6 +162,7 @@ data class PublicUser(
     val displayName: String = "",
     val username: String = "",
     val avatarUrl: String? = null,
+    val coverPhotoUrl: String? = null,
     val quickStatus: String = "Disponible",
     val locationLabel: String? = null,
     val bio: String? = null,

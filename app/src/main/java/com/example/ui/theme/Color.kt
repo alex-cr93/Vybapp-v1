@@ -36,17 +36,17 @@ val SinpeEmeraldBright = VybSageGreen
 val SinpeEmeraldTintLight = VybSageTintLight
 val SinpeEmeraldTintDark = VybSageTintDark
 
-// Light Mode Clean Cool Surfaces & Hairlines
-val LightCanvas = Color(0xFFF4F6FB)
-val LightChatCanvas = Color(0xFFECEFF7)
+// Light Mode Independent Clean Cool Surfaces & High-Contrast Ink
+val LightCanvas = Color(0xFFF5F7FC)
+val LightChatCanvas = Color(0xFFEFF3FA)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSubtleSurface = Color(0xFFF7F8FC)
-val LightNestedSurface = Color(0xFFEEF1F9)
-val LightSurfaceVariant = Color(0xFFE5EAF5)
-val LightBorder = Color(0xFFD2D8E8)
-val LightIncomingBubbleBorder = Color(0xFFC7CFE2)
-val LightTextPrimary = Color(0xFF0F1320)
-val LightTextSecondary = Color(0xFF586075)
+val LightSubtleSurface = Color(0xFFF8FAFE)
+val LightNestedSurface = Color(0xFFEEF2FA)
+val LightSurfaceVariant = Color(0xFFE2E8F5)
+val LightBorder = Color(0xFFD5DDF0)
+val LightIncomingBubbleBorder = Color(0xFFC8D2E8)
+val LightTextPrimary = Color(0xFF0B1120)
+val LightTextSecondary = Color(0xFF475569)
 
 // True AMOLED Dark Mode with Material 3 Subtle Blue-Violet Tonal Elevation
 // #000000 Canvas -> #0B0E17 Lowest -> #111522 Surface -> #161B2C High -> #1D2338 Highest
@@ -62,9 +62,9 @@ val DarkTextPrimary = Color(0xFFF8FAFF)
 val DarkTextSecondary = Color(0xFF9AA4BC)
 
 // Status & Contrast-Safe Accent Tokens
-val VybErrorLight = Color(0xFFC94A4A)
+val VybErrorLight = Color(0xFFC81E1E)
 val VybErrorDark = VybSoftCoral
-val LightLinkAccent = VybElectricBlue
+val LightLinkAccent = VybElectricBlueDeep
 val DarkLinkAccent = Color(0xFF60A5FA)
 
 val VybGradientBrush = Brush.linearGradient(

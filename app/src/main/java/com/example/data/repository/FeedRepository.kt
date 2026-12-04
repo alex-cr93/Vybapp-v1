@@ -230,6 +230,25 @@ class FeedRepository(
         }
     }
 
+    suspend fun deleteChunkedMedia(mediaId: String) {
+        if (mediaId.isBlank()) return
+        try {
+            val metaRef = db.collection("vybmedia_files").document(mediaId)
+            val metaSnap = metaRef.get().await()
+            val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 200)
+            for (i in 0 until totalChunks) {
+                runCatching {
+                    metaRef.collection("chunks").document("chunk_$i").delete().await()
+                }
+            }
+            runCatching { metaRef.delete().await() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort cleanup (peer may not own the blob doc)
+        }
+    }
+
     suspend fun createStory(
         author: PublicUser,
         media: EncodedMediaPayload,

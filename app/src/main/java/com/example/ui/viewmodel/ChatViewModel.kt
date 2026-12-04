@@ -1083,7 +1083,17 @@ class ChatViewModel(
         }
     }
 
-    fun explodeBombMessage(chatId: String, message: ChatMessage, delayMs: Long = 0L) {
+    fun explodeBombMessage(
+        chatId: String,
+        message: ChatMessage,
+        delayMs: Long = 0L,
+        cacheDir: File? = null
+    ) {
+        com.example.core.BitmapMemoryCache.evictAllForMedia(
+            dataUri = message.mediaPreviewData,
+            mediaId = message.mediaId,
+            cacheDir = cacheDir
+        )
         markBombExplodedTombstone(chatId, message)
         if (!explodingBombIds.add(message.id)) return
         viewModelScope.launch {

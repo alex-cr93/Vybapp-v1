@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -39,6 +40,9 @@ class PreferencesStore(private val context: Context) {
         val MUTED_CHAT_IDS = stringSetPreferencesKey("muted_chat_ids")
         val LAST_LOGIN_IDENTIFIER = stringPreferencesKey("last_login_identifier")
         val HIDDEN_MESSAGE_IDS = stringSetPreferencesKey("hidden_message_ids")
+        val SOUND_ALERTS_ENABLED = booleanPreferencesKey("sound_alerts_enabled")
+        val CALL_ALERTS_ENABLED = booleanPreferencesKey("call_alerts_enabled")
+        val UNREAD_BADGE_COUNT = intPreferencesKey("unread_badge_count")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -283,11 +287,49 @@ class PreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun getMutedChatIds(): Set<String> {
+        return safeData.first()[Keys.MUTED_CHAT_IDS] ?: emptySet()
+    }
+
+    suspend fun setAlertPreferences(soundEnabled: Boolean, callAlertsEnabled: Boolean) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.SOUND_ALERTS_ENABLED] = soundEnabled
+            prefs[Keys.CALL_ALERTS_ENABLED] = callAlertsEnabled
+        }
+    }
+
+    suspend fun getAlertPreferences(): Pair<Boolean, Boolean> {
+        val prefs = safeData.first()
+        val sound = prefs[Keys.SOUND_ALERTS_ENABLED] ?: true
+        val calls = prefs[Keys.CALL_ALERTS_ENABLED] ?: true
+        return sound to calls
+    }
+
     suspend fun hideMessageForMe(messageId: String) {
         if (messageId.isBlank()) return
         context.vybDataStore.edit { prefs ->
             val current = prefs[Keys.HIDDEN_MESSAGE_IDS] ?: emptySet()
             prefs[Keys.HIDDEN_MESSAGE_IDS] = (current + messageId).toList().takeLast(500).toSet()
         }
+    }
+
+    suspend fun setUnreadBadgeCount(count: Int) {
+        val clamped = count.coerceIn(0, 999)
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.UNREAD_BADGE_COUNT] = clamped
+        }
+    }
+
+    suspend fun getUnreadBadgeCount(): Int {
+        return (safeData.first()[Keys.UNREAD_BADGE_COUNT] ?: 0).coerceIn(0, 999)
+    }
+
+    suspend fun incrementUnreadBadgeCount(): Int {
+        var next = 1
+        context.vybDataStore.edit { prefs ->
+            next = ((prefs[Keys.UNREAD_BADGE_COUNT] ?: 0) + 1).coerceIn(1, 999)
+            prefs[Keys.UNREAD_BADGE_COUNT] = next
+        }
+        return next
     }
 }

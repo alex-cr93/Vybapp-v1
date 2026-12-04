@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
@@ -974,19 +975,37 @@ fun ZoomableMediaLightbox(
     mediaId: String?,
     loadFullMediaFile: suspend (String) -> File?,
     bombRemainingSec: Long? = null,
+    onBombExpired: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var loadedFile by remember { mutableStateOf<File?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+    var loadedFile by remember(mediaId) { mutableStateOf<File?>(null) }
+    var isLoading by remember(mediaId) { mutableStateOf(false) }
+    var loadFailed by remember(mediaId) { mutableStateOf(false) }
 
-    LaunchedEffect(mediaId) {
+    val isBombExpired = bombRemainingSec != null && bombRemainingSec <= 0L
+
+    LaunchedEffect(isBombExpired) {
+        if (isBombExpired) {
+            BitmapMemoryCache.evictAllForMedia(previewDataUri, mediaId, context.cacheDir)
+            onBombExpired?.invoke()
+            onDismiss()
+        }
+    }
+
+    LaunchedEffect(mediaId, isBombExpired) {
+        if (isBombExpired) return@LaunchedEffect
         if (!mediaId.isNullOrBlank()) {
             isLoading = true
-            loadedFile = loadFullMediaFile(mediaId)
+            loadFailed = false
+            val file = loadFullMediaFile(mediaId)
+            loadedFile = file
+            loadFailed = file == null && previewDataUri.isNullOrBlank()
             isLoading = false
         }
     }
+
+    if (isBombExpired) return
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1049,6 +1068,12 @@ fun ZoomableMediaLightbox(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (loadFailed) {
+                    Text(
+                        text = "No se pudo cargar el video.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
                 } else {
                     CircularProgressIndicator(color = Color.White)
                 }
@@ -1057,16 +1082,24 @@ fun ZoomableMediaLightbox(
                 var offset by remember { mutableStateOf(Offset.Zero) }
 
                 val cachedPreview = remember(previewDataUri) {
-                    BitmapMemoryCache.getCached(previewDataUri, maxDim = 960)
+                    BitmapMemoryCache.getCached(previewDataUri, maxDim = 1080, highQuality = true)
                 }
                 val previewBmp by produceState(initialValue = cachedPreview, key1 = previewDataUri) {
-                    value = cachedPreview ?: BitmapMemoryCache.decodeDataUriCached(previewDataUri, maxDim = 960)
+                    value = cachedPreview ?: BitmapMemoryCache.decodeDataUriCached(
+                        previewDataUri,
+                        maxDim = 1080,
+                        highQuality = true
+                    )
                 }
                 val cachedFull = remember(loadedFile) {
-                    BitmapMemoryCache.getCachedFile(loadedFile, maxDim = 1920)
+                    BitmapMemoryCache.getCachedFile(loadedFile, maxDim = 1920, highQuality = true)
                 }
                 val fullBmp by produceState(initialValue = cachedFull, key1 = loadedFile) {
-                    value = cachedFull ?: BitmapMemoryCache.decodeFileCached(loadedFile, maxDim = 1920)
+                    value = cachedFull ?: BitmapMemoryCache.decodeFileCached(
+                        loadedFile,
+                        maxDim = 1920,
+                        highQuality = true
+                    )
                 }
 
                 val bmp = fullBmp ?: cachedFull ?: previewBmp ?: cachedPreview
@@ -1091,8 +1124,25 @@ fun ZoomableMediaLightbox(
                                 translationY = offset.y
                             )
                     )
-                } else if (isLoading) {
+                } else if (isLoading || (!previewDataUri.isNullOrBlank() && previewBmp == null)) {
                     CircularProgressIndicator(color = Color.White)
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BrokenImage,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = "Imagen no disponible",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.84f)
+                        )
+                    }
                 }
             }
 
@@ -1100,13 +1150,14 @@ fun ZoomableMediaLightbox(
                 val isUrgent = bombRemainingSec <= 5L
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (isUrgent) Color(0xFFEF4444).copy(alpha = 0.88f) else Color(0xFFEA580C).copy(alpha = 0.88f),
+                    color = if (isUrgent) Color(0xFFEF4444).copy(alpha = 0.92f) else Color(0xFFEA580C).copy(alpha = 0.90f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(16.dp)
+                        .testTag("lightbox_bomb_countdown")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -1117,7 +1168,7 @@ fun ZoomableMediaLightbox(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "💣 Se elimina en ${bombRemainingSec}s",
+                            text = "Se elimina en ${bombRemainingSec}s",
                             style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
                             color = Color.White,
                             fontWeight = FontWeight.Bold

@@ -150,4 +150,28 @@ object BitmapMemoryCache {
             decoded
         }
     }
+
+    /**
+     * Immediately removes any cached in-memory bitmaps and local temporary files associated with
+     * an exploded self-destructing message so the image cannot be viewed again.
+     */
+    fun evictAllForMedia(dataUri: String?, mediaId: String?, cacheDir: File? = null) {
+        val snapshot = cache.snapshot()
+        val uriHashSuffix = dataUri?.takeIf { it.isNotBlank() }?.let { "_${it.length}_${it.hashCode()}" }
+        val mediaToken = mediaId?.takeIf { it.isNotBlank() }
+        for (key in snapshot.keys) {
+            val matchesUri = uriHashSuffix != null && key.endsWith(uriHashSuffix)
+            val matchesMedia = mediaToken != null && key.contains(mediaToken)
+            if (matchesUri || matchesMedia) {
+                cache.remove(key)
+            }
+        }
+        if (mediaToken != null && cacheDir != null && cacheDir.exists()) {
+            cacheDir.listFiles()?.forEach { file ->
+                if (file.name.contains(mediaToken)) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
 }

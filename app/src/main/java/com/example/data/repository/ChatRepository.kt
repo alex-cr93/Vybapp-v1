@@ -1583,8 +1583,17 @@ class ChatRepository(
         auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         val chatRef = db.collection("chats").document(chatId)
         val msgRef = chatRef.collection("messages").document(message.id)
+        com.example.core.BitmapMemoryCache.evictAllForMedia(
+            dataUri = message.mediaPreviewData,
+            mediaId = message.mediaId,
+            cacheDir = null
+        )
         return try {
             msgRef.delete().await()
+            val mediaId = message.mediaId
+            if (!mediaId.isNullOrBlank()) {
+                runCatching { feedRepository.deleteChunkedMedia(mediaId) }
+            }
             try {
                 val chatSnap = chatRef.get().await()
                 val lastSender = chatSnap.getString("lastMessageSenderId")

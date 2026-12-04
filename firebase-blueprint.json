@@ -9,6 +9,7 @@
         "displayName": { "type": "string" },
         "username": { "type": "string" },
         "avatarUrl": { "type": "string" },
+        "coverPhotoUrl": { "type": "string" },
         "quickStatus": { "type": "string" },
         "locationLabel": { "type": "string" },
         "bio": { "type": "string" },
