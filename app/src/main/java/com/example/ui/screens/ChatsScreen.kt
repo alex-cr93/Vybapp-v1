@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +59,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,10 +67,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -141,16 +145,21 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
+import com.example.ui.components.ActiveComposeUnlockModeBar
 import com.example.ui.components.InvisibleInkTextContainer
+import com.example.ui.components.LockUnlockAnimatorView
 import com.example.ui.components.LockedMessageCapsuleContent
 import com.example.ui.components.LockedMessageConfigSheet
+import com.example.ui.components.SendLongPressFirstTimeTooltip
 import com.example.ui.components.SendLongPressQuickMenu
 import com.example.ui.components.TransformUnreadMessageSheet
 import com.example.ui.components.VybEmojiPickerPanel
+import com.example.ui.components.computeSpotlightVerticalPlacement
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -214,6 +223,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1911,8 +1921,13 @@ private fun ChatRoomScreen(
 
     // --- Tinta Invisible & Mensaje con Llave state & foreground verification ---
     val haptics = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val sendTooltipDismissed by roomPrefsStore.sendLongPressTooltipDismissed
+        .collectAsStateWithLifecycle(initialValue = true)
     var showSendQuickMenu by remember(chat.id) { mutableStateOf(false) }
     var showLockedConfigSheetForSend by remember(chat.id) { mutableStateOf(false) }
+    var armedComposeUnlockConfig by remember(chat.id) { mutableStateOf<MessageUnlockConfig?>(null) }
     var transformModeTarget by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     var transformLockTarget by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     val senderQuickPreviewIds = remember(chat.id) { mutableStateMapOf<String, Boolean>() }
@@ -1921,6 +1936,19 @@ private fun ChatRoomScreen(
     val isCheckingUnlockLocation by chatViewModel.isCheckingUnlockLocation.collectAsStateWithLifecycle()
     var unlockClockNowMs by remember(chat.id) { mutableLongStateOf(System.currentTimeMillis()) }
     var pendingUnlockTapMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
+
+    fun dismissSoftKeyboardImmediate() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(rootView.windowToken, 0)
+    }
+
+    fun dismissSendTooltipPermanently() {
+        if (!sendTooltipDismissed) {
+            scope.launch { roomPrefsStore.dismissSendLongPressTooltip() }
+        }
+    }
 
     val hasActiveTimeLock = remember(messages) {
         messages.any { it.unlockConfig?.isActiveLocked() == true && it.unlockConfig.requiresTime() }
@@ -1973,7 +2001,7 @@ private fun ChatRoomScreen(
             unlockingMessageIds[targetMsg.id] = true
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             scope.launch {
-                delay(360L)
+                delay(LockUnlockAnimatorView.UNLOCK_POP_DURATION_MS)
                 chatViewModel.unlockLockedMessage(chat.id, targetMsg) { success ->
                     if (!success) {
                         unlockingMessageIds.remove(targetMsg.id)
@@ -2084,6 +2112,10 @@ private fun ChatRoomScreen(
             return
         }
         if (rawInput.isBlank()) return
+        val effectiveUnlockConfig = unlockConfig ?: armedComposeUnlockConfig
+        if (effectiveUnlockConfig != null) {
+            dismissSendTooltipPermanently()
+        }
         val replyPrefix = replyToMessage?.let { target ->
             val cleanBase = parseQuotedReplyText(target.text)?.bodyText ?: target.text
             val snippet = MessageUnlockEvaluator.maskedReplySnippet(target, cleanBase)
@@ -2091,8 +2123,9 @@ private fun ChatRoomScreen(
         }.orEmpty()
         val txt = replyPrefix + rawInput
         replyToMessage = null
-        val bomb = if (unlockConfig != null) null else selectedBombSec
+        val bomb = if (effectiveUnlockConfig != null) null else selectedBombSec
         selectedBombSec = null
+        armedComposeUnlockConfig = null
         messageDraft = ""
         chatViewModel.sendMessageOrCommand(
             chat = chat,
@@ -2101,7 +2134,7 @@ private fun ChatRoomScreen(
             rawText = txt,
             bombDurationSec = bomb,
             senderBank = "",
-            unlockConfig = unlockConfig,
+            unlockConfig = effectiveUnlockConfig,
             onMentionAssistant = { prompt ->
                 assistantViewModel.clearTools()
                 inChatAiState = InChatAiLaunchState(
@@ -2810,6 +2843,7 @@ private fun ChatRoomScreen(
                             val isHiddenUnderSpotlight = spotlightTarget?.first?.id == msg.id
                             val openReactionSpotlight: () -> Unit = {
                                 bubbleBoundsInWindow?.let { rect ->
+                                    dismissSoftKeyboardImmediate()
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     spotlightAnchorBounds = rect
                                     spotlightTarget = msg to SpotlightMode.REACTION
@@ -2817,6 +2851,7 @@ private fun ChatRoomScreen(
                             }
                             val openMenuSpotlight: () -> Unit = {
                                 bubbleBoundsInWindow?.let { rect ->
+                                    dismissSoftKeyboardImmediate()
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     reactionBarController.dismiss()
                                     spotlightAnchorBounds = rect
@@ -3236,6 +3271,38 @@ private fun ChatRoomScreen(
             )
         }
 
+        // Active pre-typing mode banner (Tinta invisible or Mensaje con llave armed before typing)
+        AnimatedVisibility(
+            visible = armedComposeUnlockConfig != null && editingMessage == null && pendingMediaUri == null && voiceStage == VoiceDraftStage.IDLE,
+            enter = fadeIn(tween(160)) + slideInVertically { it / 3 } + expandVertically(
+                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+            ),
+            exit = fadeOut(tween(120)) + shrinkVertically()
+        ) {
+            armedComposeUnlockConfig?.let { armedCfg ->
+                ActiveComposeUnlockModeBar(
+                    config = armedCfg,
+                    onClear = { armedComposeUnlockConfig = null }
+                )
+            }
+        }
+
+        // First-time dismissible hint floating cleanly above Send
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            SendLongPressFirstTimeTooltip(
+                visible = !sendTooltipDismissed &&
+                    !showSendQuickMenu &&
+                    armedComposeUnlockConfig == null &&
+                    editingMessage == null &&
+                    pendingMediaUri == null &&
+                    voiceStage == VoiceDraftStage.IDLE,
+                onDismiss = { dismissSendTooltipPermanently() }
+            )
+        }
+
         HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
 
         // Input row or voice recorder bar with fluid AnimatedContent transition
@@ -3379,6 +3446,8 @@ private fun ChatRoomScreen(
                                 Text(
                                     text = when {
                                         editingMessage != null -> "Edita tu mensaje..."
+                                        armedComposeUnlockConfig?.isInvisibleInk() == true -> "Mensaje con tinta invisible..."
+                                        armedComposeUnlockConfig?.isKeyLocked() == true -> "Mensaje con llave..."
                                         selectedBombSec != null -> "Mensaje bomba (${selectedBombSec}s)..."
                                         else -> "Escribe un mensaje..."
                                     },
@@ -3393,37 +3462,52 @@ private fun ChatRoomScreen(
                             maxLines = 4
                         )
                         Spacer(Modifier.width(8.dp))
-                        AnimatedContent(
-                            targetState = messageDraft.isNotBlank() || editingMessage != null,
-                            transitionSpec = {
-                                fadeIn(tween(150)) togetherWith fadeOut(tween(120))
-                            },
-                            label = "send_or_mic"
-                        ) { hasText ->
-                            if (hasText) {
-                                val baseViewConfig = LocalViewConfiguration.current
-                                val sendLongPressConfig = remember(baseViewConfig) {
-                                    object : ViewConfiguration by baseViewConfig {
-                                        override val longPressTimeoutMillis: Long = 400L
+                        val baseViewConfig = LocalViewConfiguration.current
+                        val sendLongPressConfig = remember(baseViewConfig) {
+                            object : ViewConfiguration by baseViewConfig {
+                                override val longPressTimeoutMillis: Long = 400L
+                            }
+                        }
+                        val triggerSendLongPressMenu: () -> Unit = {
+                            if (editingMessage == null) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                dismissSendTooltipPermanently()
+                                showAttachmentSheet = false
+                                showBombTimerPicker = false
+                                showSendQuickMenu = true
+                            }
+                        }
+                        Box(contentAlignment = Alignment.Center) {
+                            SendLongPressQuickMenu(
+                                visible = showSendQuickMenu && editingMessage == null,
+                                onDismiss = { showSendQuickMenu = false },
+                                onSelectLockedMessage = {
+                                    dismissSendTooltipPermanently()
+                                    showLockedConfigSheetForSend = true
+                                },
+                                onSelectInvisibleInk = {
+                                    dismissSendTooltipPermanently()
+                                    val inkConfig = MessageUnlockConfig(
+                                        type = MessageUnlockType.INVISIBLE_INK,
+                                        isUnlocked = false
+                                    )
+                                    if (messageDraft.isNotBlank()) {
+                                        sendDraftWithOptionalUnlock(inkConfig)
+                                    } else {
+                                        selectedBombSec = null
+                                        armedComposeUnlockConfig = inkConfig
                                     }
                                 }
-                                Box(contentAlignment = Alignment.Center) {
-                                    SendLongPressQuickMenu(
-                                        visible = showSendQuickMenu && editingMessage == null,
-                                        onDismiss = { showSendQuickMenu = false },
-                                        onSelectLockedMessage = {
-                                            showLockedConfigSheetForSend = true
-                                        },
-                                        onSelectInvisibleInk = {
-                                            sendDraftWithOptionalUnlock(
-                                                MessageUnlockConfig(
-                                                    type = MessageUnlockType.INVISIBLE_INK,
-                                                    isUnlocked = false
-                                                )
-                                            )
-                                        }
-                                    )
-                                    CompositionLocalProvider(LocalViewConfiguration provides sendLongPressConfig) {
+                            )
+                            CompositionLocalProvider(LocalViewConfiguration provides sendLongPressConfig) {
+                                AnimatedContent(
+                                    targetState = messageDraft.isNotBlank() || editingMessage != null,
+                                    transitionSpec = {
+                                        fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                                    },
+                                    label = "send_or_mic"
+                                ) { hasText ->
+                                    if (hasText) {
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -3433,14 +3517,7 @@ private fun ChatRoomScreen(
                                                 .combinedClickable(
                                                     enabled = messageDraft.isNotBlank(),
                                                     onClick = { sendDraftWithOptionalUnlock(null) },
-                                                    onLongClick = {
-                                                        if (editingMessage == null && messageDraft.isNotBlank()) {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            showAttachmentSheet = false
-                                                            showBombTimerPicker = false
-                                                            showSendQuickMenu = true
-                                                        }
-                                                    }
+                                                    onLongClick = triggerSendLongPressMenu
                                                 )
                                                 .testTag("chat_send_button")
                                         ) {
@@ -3450,33 +3527,37 @@ private fun ChatRoomScreen(
                                                 tint = Color.White
                                             )
                                         }
-                                    }
-                                }
-                            } else {
-                                IconButton(
-                                    onClick = {
-                                        showAttachmentSheet = false
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted) {
-                                            startRecordingSession()
-                                        } else {
-                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(VybGradientBrush)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        showAttachmentSheet = false
+                                                        val granted = ContextCompat.checkSelfPermission(
+                                                            context,
+                                                            Manifest.permission.RECORD_AUDIO
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                        if (granted) {
+                                                            startRecordingSession()
+                                                        } else {
+                                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                        }
+                                                    },
+                                                    onLongClick = triggerSendLongPressMenu
+                                                )
+                                                .testTag("chat_mic_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Mic,
+                                                contentDescription = "Grabar nota de voz (mantén presionado para funciones de envío)",
+                                                tint = Color.White
+                                            )
                                         }
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(VybGradientBrush)
-                                        .testTag("chat_mic_button")
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Mic,
-                                        contentDescription = "Grabar nota de voz",
-                                        tint = Color.White
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -3752,22 +3833,62 @@ private fun ChatRoomScreen(
                 )
                 .testTag("chat_spotlight_overlay")
         ) {
-            val topReservePx = with(density) { (if (showReactionsBar) 148.dp else 36.dp).roundToPx() }
-            val bottomReservePx = with(density) { (if (showMenuCard) 260.dp else 88.dp).roundToPx() }
+            val statusTopPx = WindowInsets.statusBars.getTop(density)
+            val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+            val safeTopPx = statusTopPx + with(density) { (if (showReactionsBar) 132.dp else 16.dp).roundToPx() }
             val containerHeightPx = with(density) { maxHeight.roundToPx() }
+            val safeBottomPx = (containerHeightPx - navBottomPx - with(density) { 16.dp.roundToPx() })
+                .coerceAtLeast(safeTopPx + 1)
+            val gapPx = with(density) { 10.dp.roundToPx() }
             val rawRelTopPx = (rawBounds.top - roomRootTopInWindow).roundToInt()
-            val bubbleHeightPx = rawBounds.height().coerceAtLeast(with(density) { 48.dp.roundToPx() })
-            val maxTopPx = (containerHeightPx - bubbleHeightPx - bottomReservePx).coerceAtLeast(topReservePx)
-            val clampedTopPx = rawRelTopPx.coerceIn(topReservePx, maxTopPx)
+            val initialBubbleHeightPx = rawBounds.height().coerceAtLeast(with(density) { 48.dp.roundToPx() })
 
-            LaunchedEffect(targetMsg.id, mode, clampedTopPx) {
+            val canTransformUnread = MessageUnlockEvaluator.canTransformMessage(
+                message = targetMsg,
+                currentUid = currentUser.userId,
+                chat = chat
+            )
+            val canDeleteForEveryone = targetMsg.senderId == currentUser.userId && targetMsg.deletedForEveryone != true
+            val isLockedOrHiddenForReceiver = targetMsg.senderId != currentUser.userId && (
+                targetMsg.unlockConfig?.isActiveLocked() == true ||
+                    targetMsg.unlockConfig?.isInvisibleInk() == true
+                )
+            val canCopyText = targetMsg.text.isNotBlank() &&
+                targetMsg.deletedForEveryone != true &&
+                !isLockedOrHiddenForReceiver
+
+            val estimatedMenuDp = 24 + 52 +
+                (if (canCopyText) 52 else 0) +
+                (if (canTransformUnread) 68 else 0) +
+                68 +
+                (if (canDeleteForEveryone) 68 else 0)
+            val estimatedMenuPx = with(density) { estimatedMenuDp.dp.roundToPx() }
+
+            var measuredBubbleHeightPx by remember(targetMsg.id, mode) {
+                mutableIntStateOf(initialBubbleHeightPx)
+            }
+            var measuredMenuHeightPx by remember(targetMsg.id, mode) {
+                mutableIntStateOf(estimatedMenuPx)
+            }
+
+            val placement = computeSpotlightVerticalPlacement(
+                anchorTopPx = rawRelTopPx,
+                bubbleHeightPx = measuredBubbleHeightPx,
+                menuHeightPx = measuredMenuHeightPx,
+                gapPx = gapPx,
+                safeTopPx = safeTopPx,
+                safeBottomPx = safeBottomPx,
+                showMenu = showMenuCard
+            )
+
+            LaunchedEffect(targetMsg.id, mode, placement.bubbleTopPx, measuredBubbleHeightPx) {
                 if (showReactionsBar) {
-                    val liftedTopInWindow = roomRootTopInWindow.roundToInt() + clampedTopPx
+                    val liftedTopInWindow = roomRootTopInWindow.roundToInt() + placement.bubbleTopPx
                     val liftedBounds = Rect(
                         rawBounds.left,
                         liftedTopInWindow,
                         rawBounds.right,
-                        liftedTopInWindow + bubbleHeightPx
+                        liftedTopInWindow + measuredBubbleHeightPx
                     )
                     val cornerInsetPx = with(density) { 22.dp.roundToPx() }
                     val badgeDropPx = with(density) { 8.dp.roundToPx() }
@@ -3809,26 +3930,25 @@ private fun ChatRoomScreen(
                 }
             }
 
-            Column(
-                horizontalAlignment = if (isMineTarget) Alignment.End else Alignment.Start,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, clampedTopPx) }
-                    .padding(horizontal = 14.dp)
-            ) {
-                val spotlightRemSecFloat = targetMsg.bombDurationSec?.let { dur ->
-                    resolveBombUiRemainingSeconds(
-                        isTriggered = targetMsg.bombTriggeredAt != null,
-                        triggeredAtSec = targetMsg.bombTriggeredAt?.seconds,
-                        durationSec = dur
-                    )
-                } ?: 0f
-                val spotlightBombStage = resolveBombVisualStage(
+            val spotlightRemSecFloat = targetMsg.bombDurationSec?.let { dur ->
+                resolveBombUiRemainingSeconds(
                     isTriggered = targetMsg.bombTriggeredAt != null,
-                    remainingSec = spotlightRemSecFloat
+                    triggeredAtSec = targetMsg.bombTriggeredAt?.seconds,
+                    durationSec = dur
                 )
+            } ?: 0f
+            val spotlightBombStage = resolveBombVisualStage(
+                isTriggered = targetMsg.bombTriggeredAt != null,
+                remainingSec = spotlightRemSecFloat
+            )
+
+            @Composable
+            fun SpotlightBubblePreview() {
                 Box(
                     modifier = Modifier
+                        .onSizeChanged { size ->
+                            if (size.height > 0) measuredBubbleHeightPx = size.height
+                        }
                         .graphicsLayer {
                             scaleX = spotlightBubbleScale
                             scaleY = spotlightBubbleScale
@@ -3892,30 +4012,25 @@ private fun ChatRoomScreen(
                         )
                     }
                 }
+            }
 
-                if (showMenuCard) {
-                    Spacer(Modifier.height(10.dp))
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.92f),
-                        exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.92f)
+            @Composable
+            fun SpotlightMenuBlock() {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.92f),
+                    exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.92f)
+                ) {
+                    Box(
+                        modifier = Modifier.onSizeChanged { size ->
+                            if (size.height > 0) measuredMenuHeightPx = size.height
+                        }
                     ) {
-                        val canTransformUnread = MessageUnlockEvaluator.canTransformMessage(
-                            message = targetMsg,
-                            currentUid = currentUser.userId,
-                            chat = chat
-                        )
-                        val isLockedOrHiddenForReceiver = targetMsg.senderId != currentUser.userId && (
-                            targetMsg.unlockConfig?.isActiveLocked() == true ||
-                                targetMsg.unlockConfig?.isInvisibleInk() == true
-                            )
                         SpotlightQuickActionsCard(
                             message = targetMsg,
-                            canDeleteForEveryone = targetMsg.senderId == currentUser.userId && targetMsg.deletedForEveryone != true,
+                            canDeleteForEveryone = canDeleteForEveryone,
                             canTransformUnread = canTransformUnread,
-                            canCopyText = targetMsg.text.isNotBlank() &&
-                                targetMsg.deletedForEveryone != true &&
-                                !isLockedOrHiddenForReceiver,
+                            canCopyText = canCopyText,
                             onReply = {
                                 editingMessage = null
                                 replyToMessage = targetMsg
@@ -3944,6 +4059,38 @@ private fun ChatRoomScreen(
                                 spotlightTarget = null
                             }
                         )
+                    }
+                }
+            }
+
+            val groupColumnModifier = if (placement.requiresScroll) {
+                val safeHeightDp = with(density) { (safeBottomPx - safeTopPx).toDp() }
+                Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, safeTopPx) }
+                    .heightIn(max = safeHeightDp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, placement.groupTopPx) }
+                    .padding(horizontal = 14.dp)
+            }
+
+            Column(
+                horizontalAlignment = if (isMineTarget) Alignment.End else Alignment.Start,
+                modifier = groupColumnModifier
+            ) {
+                if (showMenuCard && placement.placeMenuAboveBubble) {
+                    SpotlightMenuBlock()
+                    Spacer(Modifier.height(10.dp))
+                    SpotlightBubblePreview()
+                } else {
+                    SpotlightBubblePreview()
+                    if (showMenuCard) {
+                        Spacer(Modifier.height(10.dp))
+                        SpotlightMenuBlock()
                     }
                 }
             }
@@ -4004,7 +4151,13 @@ private fun ChatRoomScreen(
                 onDismiss = { showLockedConfigSheetForSend = false },
                 onConfirm = { unlockConfig ->
                     showLockedConfigSheetForSend = false
-                    sendDraftWithOptionalUnlock(unlockConfig)
+                    dismissSendTooltipPermanently()
+                    if (messageDraft.isNotBlank()) {
+                        sendDraftWithOptionalUnlock(unlockConfig)
+                    } else {
+                        selectedBombSec = null
+                        armedComposeUnlockConfig = unlockConfig
+                    }
                 }
             )
         }
@@ -5402,6 +5555,13 @@ private fun ChatMessageBubbleBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (msg.unlockConfig?.isKeyLocked() == true && msg.unlockConfig.isUnlocked) {
+                        Text(
+                            text = "🔓",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            modifier = if (isSpotlightPreview) Modifier else Modifier.testTag("msg_unlocked_badge_${msg.id}")
+                        )
+                    }
                     if (msg.editedAt != null) {
                         Text(
                             text = "Editado ·",

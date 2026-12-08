@@ -43,6 +43,7 @@ class PreferencesStore(private val context: Context) {
         val SOUND_ALERTS_ENABLED = booleanPreferencesKey("sound_alerts_enabled")
         val CALL_ALERTS_ENABLED = booleanPreferencesKey("call_alerts_enabled")
         val UNREAD_BADGE_COUNT = intPreferencesKey("unread_badge_count")
+        val SEND_LONG_PRESS_TOOLTIP_DISMISSED = booleanPreferencesKey("send_long_press_tooltip_dismissed")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -93,6 +94,10 @@ class PreferencesStore(private val context: Context) {
 
     val hiddenMessageIds: Flow<Set<String>> = safeData.map { prefs ->
         prefs[Keys.HIDDEN_MESSAGE_IDS] ?: emptySet()
+    }
+
+    val sendLongPressTooltipDismissed: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.SEND_LONG_PRESS_TOOLTIP_DISMISSED] ?: false
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -331,5 +336,11 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.UNREAD_BADGE_COUNT] = next
         }
         return next
+    }
+
+    suspend fun dismissSendLongPressTooltip() {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.SEND_LONG_PRESS_TOOLTIP_DISMISSED] = true
+        }
     }
 }

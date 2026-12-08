@@ -2,8 +2,6 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -49,10 +47,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -60,13 +55,13 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -108,7 +103,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.core.AuthCredentialHelper
-import com.example.core.BuildDiagnosticsHelper
 import com.example.core.NotificationHelper
 import com.example.core.vybAutofill
 import com.example.data.model.AiModelChoice
@@ -158,6 +152,8 @@ fun ProfileSettingsNavigator(
     onCancelPhoneLink: () -> Unit = {},
     onUnlinkProvider: (String) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    isCheckingForUpdates: Boolean = false,
+    updateCheckStatusLabel: String? = null,
     themeMode: ThemeMode,
     onSelectThemeMode: (ThemeMode) -> Unit,
     privateLocationEnabled: Boolean,
@@ -361,24 +357,33 @@ fun ProfileSettingsNavigator(
                                     )
                                     OutlinedButton(
                                         onClick = onCheckForUpdates,
+                                        enabled = !isCheckingForUpdates,
                                         shape = RoundedCornerShape(14.dp),
                                         border = BorderStroke(1.dp, vybColors.hairlineBorder),
                                         modifier = Modifier
                                             .height(48.dp)
                                             .testTag("settings_check_updates_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.SystemUpdate,
-                                            contentDescription = null,
-                                            tint = vybColors.steelBlue,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        if (isCheckingForUpdates) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = vybColors.steelBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.SystemUpdate,
+                                                contentDescription = null,
+                                                tint = vybColors.steelBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Buscar actualizaciones")
+                                        Text(
+                                            text = updateCheckStatusLabel?.takeIf { isCheckingForUpdates }
+                                                ?: if (isCheckingForUpdates) "Buscando actualizaciones..." else "Buscar actualizaciones"
+                                        )
                                     }
-
-                                    Spacer(Modifier.height(4.dp))
-                                    BuildSigningDiagnosticsCard()
                                 }
                             }
                         }
@@ -1643,172 +1648,3 @@ private fun SettingSwitchRow(
         )
     }
 }
-
-@Composable
-private fun BuildSigningDiagnosticsCard() {
-    val context = LocalContext.current
-    val vybColors = LocalVybColors.current
-    val health = remember(context) { BuildDiagnosticsHelper.getHealthSummary(context) }
-    var expanded by remember { mutableStateOf(false) }
-
-    fun copyToClipboard(label: String, value: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, "$label copiado", Toast.LENGTH_SHORT).show()
-    }
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_signing_diagnostics_card")
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("settings_signing_diagnostics_toggle"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.VerifiedUser,
-                    contentDescription = null,
-                    tint = if (health.buildType == "Release") vybColors.sageGreen else vybColors.steelBlue,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Firma y compilación (${health.buildType})",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Verifica SHA-1 y SHA-256 para actualizar sin desinstalar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = vybColors.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Contraer detalles de firma" else "Expandir detalles de firma",
-                    tint = vybColors.secondaryText
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Paquete: ${health.packageName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = vybColors.secondaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (health.buildType == "Release") vybColors.sageContainer else vybColors.nestedSurface
-                        ) {
-                            Text(
-                                text = "${health.buildType} · #${health.versionCode}",
-                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (health.buildType == "Release") vybColors.sageGreen else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    SigningFingerprintRow(
-                        label = "SHA-1 instalado",
-                        value = health.signingSha1,
-                        copyTestTag = "settings_copy_sha1_button",
-                        onCopy = { copyToClipboard("SHA-1", health.signingSha1) }
-                    )
-
-                    if (health.signingSha256.isNotBlank()) {
-                        SigningFingerprintRow(
-                            label = "SHA-256 (Firebase / Play Integrity)",
-                            value = health.signingSha256,
-                            copyTestTag = "settings_copy_sha256_button",
-                            onCopy = { copyToClipboard("SHA-256", health.signingSha256) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SigningFingerprintRow(
-    label: String,
-    value: String,
-    copyTestTag: String,
-    onCopy: () -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = vybColors.nestedSurface,
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = vybColors.secondaryText
-                )
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            IconButton(
-                onClick = onCopy,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag(copyTestTag)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ContentCopy,
-                    contentDescription = "Copiar $label",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
-}
-
-

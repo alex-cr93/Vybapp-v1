@@ -50,10 +50,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Visibility
@@ -86,7 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -197,6 +197,121 @@ fun SendLongPressQuickMenu(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Dismissible first-time tooltip shown above the Send/action button until dismissed or used.
+ */
+@Composable
+fun SendLongPressFirstTimeTooltip(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val vybColors = LocalVybColors.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.94f),
+        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f),
+        modifier = modifier
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.inverseSurface,
+            border = BorderStroke(0.75.dp, vybColors.hairlineBorder.copy(alpha = 0.35f)),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .testTag("send_long_press_tooltip")
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Mantén presionado Enviar para ver las funciones",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("send_long_press_tooltip_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cerrar aviso",
+                        tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact active-mode bar displayed above the composer when the user arms
+ * Tinta Invisible or Mensaje con Llave before typing their message.
+ */
+@Composable
+fun ActiveComposeUnlockModeBar(
+    config: MessageUnlockConfig,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val vybColors = LocalVybColors.current
+    val emoji = if (config.isInvisibleInk()) "🌫️" else "🔑"
+    val label = if (config.isInvisibleInk()) {
+        "Tinta invisible activa"
+    } else {
+        MessageUnlockEvaluator.formatCompactClosedLine(config)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (vybColors.isDark) 0.34f else 0.72f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("composer_active_unlock_mode_bar")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(text = emoji, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("composer_clear_unlock_mode")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Quitar modo especial",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -966,30 +1081,7 @@ fun LockedMessageCapsuleContent(
         )
     }
 
-    val scope = rememberCoroutineScope()
-    val shakeOffsetX = remember(messageId) { Animatable(0f) }
-
-    val pulseTransition = rememberInfiniteTransition(label = "lock_ready_pulse")
-    val readyScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isReadyForReceiver && !isUnlockingAnimation) 1.08f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ready_scale"
-    )
-
-    val unlockRotation by animateFloatAsState(
-        targetValue = if (isUnlockingAnimation) -18f else 0f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "unlock_rot"
-    )
-    val unlockScale by animateFloatAsState(
-        targetValue = if (isUnlockingAnimation) 1.18f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
-        label = "unlock_scale"
-    )
+    var shakeNonce by remember(messageId) { mutableIntStateOf(0) }
 
     val lockBadgeBg by animateColorAsState(
         targetValue = when {
@@ -1021,11 +1113,7 @@ fun LockedMessageCapsuleContent(
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(enabled = !isUnlockingAnimation) {
                     if (!isMine && !evaluation.canUnlockNow) {
-                        scope.launch {
-                            for (dx in listOf(-8f, 8f, -5f, 5f, 0f)) {
-                                shakeOffsetX.animateTo(dx, tween(38))
-                            }
-                        }
+                        shakeNonce += 1
                     }
                     onTapCapsule()
                 }
@@ -1035,14 +1123,7 @@ fun LockedMessageCapsuleContent(
         ) {
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(shakeOffsetX.value.roundToInt(), 0) }
                     .size(40.dp)
-                    .graphicsLayer {
-                        val s = if (isUnlockingAnimation) unlockScale else readyScale
-                        scaleX = s
-                        scaleY = s
-                        rotationZ = unlockRotation
-                    }
                     .clip(CircleShape)
                     .background(lockBadgeBg),
                 contentAlignment = Alignment.Center
@@ -1054,21 +1135,31 @@ fun LockedMessageCapsuleContent(
                         modifier = Modifier.size(18.dp)
                     )
                 } else {
-                    AnimatedContent(
-                        targetState = isUnlockingAnimation || isReadyForReceiver,
-                        transitionSpec = {
-                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.72f)) togetherWith
-                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f))
+                    val tintArgb = lockIconTint.toArgb()
+                    val bgArgb = lockBadgeBg.toArgb()
+                    AndroidView(
+                        factory = { ctx ->
+                            LockUnlockAnimatorView(ctx).apply {
+                                configure(
+                                    isUnlocking = isUnlockingAnimation,
+                                    isReadyForReceiver = isReadyForReceiver,
+                                    tintColor = tintArgb,
+                                    badgeBgColor = bgArgb,
+                                    shakeNonce = shakeNonce
+                                )
+                            }
                         },
-                        label = "lock_icon_morph"
-                    ) { showOpenIcon ->
-                        Icon(
-                            imageVector = if (showOpenIcon) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                            contentDescription = if (showOpenIcon) "Abrir mensaje con llave" else "Mensaje cerrado con llave",
-                            tint = lockIconTint,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                        update = { view ->
+                            view.configure(
+                                isUnlocking = isUnlockingAnimation,
+                                isReadyForReceiver = isReadyForReceiver,
+                                tintColor = tintArgb,
+                                badgeBgColor = bgArgb,
+                                shakeNonce = shakeNonce
+                            )
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
 

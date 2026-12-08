@@ -130,12 +130,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.ActiveChatTracker
+import com.example.core.AppDistributionCheckState
 import com.example.core.AppUpdateDialog
 import com.example.core.AppUpdateManager
 import com.example.core.AppUpdateUiState
 import com.example.core.CallSoundManager
 import com.example.core.ConnectivityObserver
 import com.example.core.CrashDiagnosticReport
+import com.example.core.FirebaseAppDistributionUpdater
 import com.example.core.FirebaseInitStatus
 import com.example.core.NotificationHelper
 import com.example.core.NotificationNavTarget
@@ -938,6 +940,8 @@ private fun VybMainScaffold(
         AppUpdateManager(context, preferencesStore)
     }
     val updateUiState by appUpdateManager.state.collectAsStateWithLifecycle()
+    val appDistributionUpdater = remember { FirebaseAppDistributionUpdater() }
+    val appDistributionState by appDistributionUpdater.state.collectAsStateWithLifecycle()
     var manualUpdateCheckRequested by remember { mutableStateOf(false) }
 
     var chatsHydrated by remember(publicUser.userId) { mutableStateOf(false) }
@@ -1065,6 +1069,16 @@ private fun VybMainScaffold(
         PushNotificationRegistrar.scheduleBackgroundSync(context)
         PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
         appUpdateManager.checkForUpdatesSilentlyIfDue()
+    }
+
+    LaunchedEffect(appDistributionState) {
+        val feedback = appDistributionState as? AppDistributionCheckState.Feedback ?: return@LaunchedEffect
+        Toast.makeText(
+            context,
+            feedback.message,
+            if (feedback.isError) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        ).show()
+        appDistributionUpdater.consumeFeedback()
     }
 
     LaunchedEffect(updateUiState, manualUpdateCheckRequested) {
@@ -1743,8 +1757,15 @@ private fun VybMainScaffold(
                                 fcmToken = privateUser?.fcmToken ?: cachedFcmToken,
                                 widthSizeClass = widthSizeClass,
                                 onCheckForUpdates = {
-                                    manualUpdateCheckRequested = true
-                                    scope.launch { appUpdateManager.checkForUpdates(silent = false) }
+                                    appDistributionUpdater.checkForUpdates()
+                                },
+                                isCheckingForUpdates = appDistributionState is AppDistributionCheckState.Checking ||
+                                    appDistributionState is AppDistributionCheckState.Downloading,
+                                updateCheckStatusLabel = when (val st = appDistributionState) {
+                                    is AppDistributionCheckState.Downloading ->
+                                        if (st.progressPercent > 0) "Descargando ${st.progressPercent}%..." else "Descargando actualización..."
+                                    is AppDistributionCheckState.Checking -> "Buscando actualizaciones..."
+                                    else -> null
                                 },
                                 onSignOut = onSignOut
                             )

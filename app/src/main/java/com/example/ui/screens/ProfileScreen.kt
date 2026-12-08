@@ -163,6 +163,8 @@ fun ProfileScreen(
     fcmToken: String? = null,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
     onCheckForUpdates: () -> Unit = {},
+    isCheckingForUpdates: Boolean = false,
+    updateCheckStatusLabel: String? = null,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -259,6 +261,8 @@ fun ProfileScreen(
                 onCancelPhoneLink = { profileViewModel.cancelPhoneLinkFlow() },
                 onUnlinkProvider = { providerId -> profileViewModel.unlinkProvider(providerId) },
                 onCheckForUpdates = onCheckForUpdates,
+                isCheckingForUpdates = isCheckingForUpdates,
+                updateCheckStatusLabel = updateCheckStatusLabel,
                 themeMode = themeMode,
                 onSelectThemeMode = { profileViewModel.setThemeMode(it) },
                 privateLocationEnabled = privateLocationEnabled,

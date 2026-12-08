@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -17,10 +18,7 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
-import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -30,13 +28,14 @@ import kotlin.random.Random
 
 /**
  * Native Android Custom View that renders a frosted-glass + soft particle overlay
- * for VYB "Tinta invisible" messages.
+ * for VYB "Tinta invisible" messages (zero WebView).
  *
- * - ACTION_DOWN / ACTION_MOVE: carves a soft circular reveal window (PorterDuff.Mode.CLEAR +
- *   RadialGradient feathering) at exact finger coordinates while claiming touch events from
- *   scrollable ancestors.
- * - ACTION_UP / ACTION_CANCEL: smoothly restores the frosted layer over 250 ms via ValueAnimator.
- * - First appearance: plays a subtle diagonal shimmer sweep once to indicate touchability.
+ * - ACTION_DOWN / ACTION_MOVE: carves a crisp circular reveal spotlight (~44 dp) with
+ *   PorterDuff.Mode.CLEAR + RadialGradient feathering right at finger coordinates while
+ *   claiming touch events from scrollable ancestors.
+ * - ACTION_UP / ACTION_CANCEL: smoothly restores the frosted veil over 250 ms via ValueAnimator.
+ * - While covered: plays a periodic soft diagonal sheen sweep (~3.8 s cycle) and renders
+ *   a discreet animated sparkle accent in the top-right corner.
  */
 class InvisibleInkOverlayView @JvmOverloads constructor(
     context: Context,
@@ -61,20 +60,22 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density
     private val cornerRadiusPx = 12f * density
-    private val baseRevealRadiusPx = 42f * density
+    private val baseRevealRadiusPx = 44f * density
     private val boundsRect = RectF()
+    private val sparklePath = Path()
 
     private var messageKey: String = ""
     private var isMineBubble: Boolean = false
     private var isDarkTheme: Boolean = true
     private var quickPreviewRevealed: Boolean = false
+    private var ambientSheenEnabled: Boolean = true
 
     private var isTouching: Boolean = false
     private var touchX: Float = -1f
     private var touchY: Float = -1f
     private var revealStrength: Float = 0f
     private var quickPreviewCoverAlpha: Float = 1f
-    private var shimmerProgress: Float = -1f
+    private var sheenCyclePhase: Float = 0f
     private var driftPhase: Float = 0f
 
     private val trailSpots = ArrayList<TrailSpot>(MAX_TRAIL_POINTS)
@@ -96,6 +97,9 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
     private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    private val sparklePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
     private val clearCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     }
@@ -104,7 +108,7 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
     }
 
     private var restoreAnimator: ValueAnimator? = null
-    private var shimmerAnimator: ValueAnimator? = null
+    private var sheenAnimator: ValueAnimator? = null
     private var quickPreviewAnimator: ValueAnimator? = null
     private var driftAnimator: ValueAnimator? = null
 
@@ -132,6 +136,7 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
         messageKey = messageId
         isMineBubble = isMine
         isDarkTheme = darkTheme
+        ambientSheenEnabled = allowInitialShimmer
 
         if (keyChanged) {
             regenerateParticles(messageId.hashCode())
@@ -150,8 +155,11 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
             quickPreviewCoverAlpha = if (previewRevealed) 0f else 1f
         }
 
-        if (allowInitialShimmer && messageId.isNotBlank() && !previewRevealed && SHIMMER_SHOWN_IDS.add(messageId)) {
-            post { playInitialShimmer() }
+        if (ambientSheenEnabled && !previewRevealed) {
+            startPeriodicSheen()
+        } else {
+            sheenAnimator?.cancel()
+            sheenCyclePhase = 0f
         }
         invalidate()
     }
@@ -159,6 +167,8 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
     fun getCurrentRevealStrengthForTest(): Float = revealStrength
 
     fun isCurrentlyTouchingForTest(): Boolean = isTouching
+
+    fun isAmbientSheenEnabledForTest(): Boolean = ambientSheenEnabled
 
     private fun regenerateParticles(seed: Int) {
         val rng = Random(seed)
@@ -179,22 +189,25 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
     private fun updateThemePaints() {
         when {
             isMineBubble -> {
-                // Outgoing blue-violet gradient bubble (both AMOLED dark & light)
+                // Outgoing blue-violet frosted veil (AMOLED Dark & Light)
                 veilBasePaint.color = Color.argb(244, 34, 62, 138)
-                frostBorderPaint.color = Color.argb(66, 219, 234, 254)
+                frostBorderPaint.color = Color.argb(72, 219, 234, 254)
                 particlePaint.color = Color.rgb(224, 242, 254)
+                sparklePaint.color = Color.rgb(239, 246, 255)
             }
             isDarkTheme -> {
-                // Incoming bubble on AMOLED Dark
+                // Incoming frosted veil on AMOLED Dark
                 veilBasePaint.color = Color.argb(246, 24, 32, 48)
-                frostBorderPaint.color = Color.argb(56, 148, 163, 184)
+                frostBorderPaint.color = Color.argb(58, 148, 163, 184)
                 particlePaint.color = Color.rgb(203, 213, 225)
+                sparklePaint.color = Color.rgb(191, 219, 254)
             }
             else -> {
-                // Incoming bubble on Light Mode
+                // Incoming frosted veil on Light Mode
                 veilBasePaint.color = Color.argb(246, 226, 234, 247)
-                frostBorderPaint.color = Color.argb(95, 148, 163, 184)
+                frostBorderPaint.color = Color.argb(98, 148, 163, 184)
                 particlePaint.color = Color.rgb(71, 85, 105)
+                sparklePaint.color = Color.rgb(59, 130, 246)
             }
         }
     }
@@ -206,19 +219,19 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
         }
         val colors = when {
             isMineBubble -> intArrayOf(
-                Color.argb(72, 191, 219, 254),
-                Color.argb(26, 147, 197, 253),
-                Color.argb(54, 196, 181, 253)
+                Color.argb(76, 191, 219, 254),
+                Color.argb(28, 147, 197, 253),
+                Color.argb(58, 196, 181, 253)
             )
             isDarkTheme -> intArrayOf(
-                Color.argb(46, 148, 163, 184),
-                Color.argb(18, 96, 165, 250),
-                Color.argb(38, 129, 140, 248)
+                Color.argb(48, 148, 163, 184),
+                Color.argb(20, 96, 165, 250),
+                Color.argb(40, 129, 140, 248)
             )
             else -> intArrayOf(
-                Color.argb(110, 255, 255, 255),
-                Color.argb(42, 191, 219, 254),
-                Color.argb(85, 255, 255, 255)
+                Color.argb(115, 255, 255, 255),
+                Color.argb(45, 191, 219, 254),
+                Color.argb(90, 255, 255, 255)
             )
         }
         frostGradientShader = LinearGradient(
@@ -233,23 +246,20 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
         frostHighlightPaint.shader = frostGradientShader
     }
 
-    private fun playInitialShimmer() {
-        if (!isAttachedToWindow) return
-        shimmerAnimator?.cancel()
-        shimmerAnimator = ValueAnimator.ofFloat(-0.35f, 1.35f).apply {
-            duration = SHIMMER_DURATION_MS
-            startDelay = 180L
-            interpolator = DecelerateInterpolator()
+    private fun startPeriodicSheen() {
+        if (!isAttachedToWindow || !ambientSheenEnabled || quickPreviewRevealed) return
+        if (sheenAnimator?.isRunning == true) return
+        sheenAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PERIODIC_SHEEN_CYCLE_MS
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            interpolator = LinearInterpolator()
             addUpdateListener { anim ->
-                shimmerProgress = anim.animatedValue as Float
-                invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    shimmerProgress = -1f
+                if (quickPreviewCoverAlpha > 0.02f && !isTouching) {
+                    sheenCyclePhase = anim.animatedValue as Float
                     invalidate()
                 }
-            })
+            }
             start()
         }
     }
@@ -297,11 +307,14 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         startGentleDrift()
+        if (ambientSheenEnabled && !quickPreviewRevealed) {
+            startPeriodicSheen()
+        }
     }
 
     override fun onDetachedFromWindow() {
         restoreAnimator?.cancel()
-        shimmerAnimator?.cancel()
+        sheenAnimator?.cancel()
         quickPreviewAnimator?.cancel()
         driftAnimator?.cancel()
         super.onDetachedFromWindow()
@@ -342,7 +355,6 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
                 if (trailSpots.isEmpty() ||
                     hypot(newX - trailSpots.last().x, newY - trailSpots.last().y) >= 8f * density
                 ) {
-                    // Decay existing trail points softly so recent strokes stay legible briefly
                     for (i in trailSpots.indices) {
                         val spot = trailSpots[i]
                         trailSpots[i] = spot.copy(strength = (spot.strength * 0.84f).coerceAtLeast(0.18f))
@@ -428,20 +440,22 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
             canvas.drawCircle(cx, cy, p.radiusDp * density, particlePaint)
         }
 
-        // 3. Subtle one-shot diagonal shimmer sweep on first appearance
-        if (shimmerProgress in -0.35f..1.35f) {
+        // 3. Periodic soft diagonal sheen sweep (active during first 34% of each 3.8s cycle)
+        if (ambientSheenEnabled && revealStrength < 0.15f && sheenCyclePhase in 0f..SHEEN_ACTIVE_FRACTION) {
+            val sweepT = (sheenCyclePhase / SHEEN_ACTIVE_FRACTION).coerceIn(0f, 1f)
+            val progress = -0.35f + sweepT * 1.70f
             val bandWidth = max(w * 0.34f, 44f * density)
-            val cx = shimmerProgress * (w + bandWidth) - bandWidth * 0.5f
+            val cx = progress * (w + bandWidth) - bandWidth * 0.5f
             val shimmerColor = if (isDarkTheme || isMineBubble) {
-                Color.argb(68, 255, 255, 255)
+                Color.argb(64, 255, 255, 255)
             } else {
-                Color.argb(128, 255, 255, 255)
+                Color.argb(122, 255, 255, 255)
             }
             shimmerPaint.shader = LinearGradient(
                 cx - bandWidth * 0.5f,
                 0f,
                 cx + bandWidth * 0.5f,
-                h * 0.6f,
+                h * 0.65f,
                 intArrayOf(Color.TRANSPARENT, shimmerColor, Color.TRANSPARENT),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
@@ -449,15 +463,29 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
             canvas.drawRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, shimmerPaint)
         }
 
-        // 4. Delicate glass rim
+        // 4. Discreet animated top-right sparkle indicator while covered
+        val sparkleVisibility = (1f - revealStrength * 1.5f).coerceIn(0f, 1f)
+        if (ambientSheenEnabled && sparkleVisibility > 0.05f && w >= 42f * density && h >= 18f * density) {
+            val breathe = 0.76f + 0.24f * sin(driftPhase * 1.2f)
+            val sx = w - 9f * density
+            val sy = min(9f * density, h * 0.36f)
+            val outerR = 4.2f * density * (0.88f + 0.16f * breathe)
+            val innerR = outerR * 0.30f
+            sparklePaint.alpha = (168f * breathe * sparkleVisibility).toInt().coerceIn(0, 210)
+            drawFourPointSparkle(canvas, sx, sy, outerR, innerR)
+            // Companion micro-sparkle dot
+            sparklePaint.alpha = (115f * breathe * sparkleVisibility).toInt().coerceIn(0, 150)
+            canvas.drawCircle(sx - 5.2f * density, sy + 3.2f * density, 1.15f * density, sparklePaint)
+        }
+
+        // 5. Delicate glass rim
         canvas.drawRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, frostBorderPaint)
 
-        // 5. Real-time circular reveal mask (PorterDuff.Mode.CLEAR core + soft RadialGradient feather)
+        // 6. Real-time circular reveal mask (PorterDuff.Mode.CLEAR core + soft RadialGradient feather)
         if (revealStrength > 0.01f && touchX >= 0f && touchY >= 0f) {
             val dynamicRadius = min(max(baseRevealRadiusPx, min(w, h) * 0.58f), 68f * density)
             val activeRadius = dynamicRadius * (0.45f + 0.55f * revealStrength)
 
-            // Draw trailing reveal strokes first with softer radius
             for (spot in trailSpots) {
                 val spotStrength = (spot.strength * revealStrength).coerceIn(0f, 1f)
                 if (spotStrength <= 0.04f) continue
@@ -465,14 +493,31 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
                 drawFeatheredRevealCircle(canvas, spot.x, spot.y, spotRadius, spotStrength)
             }
 
-            // Draw primary finger lens with crisp CLEAR center when touching + feathered ring
             if (revealStrength > 0.72f) {
-                canvas.drawCircle(touchX, touchY, activeRadius * 0.34f, clearCorePaint)
+                canvas.drawCircle(touchX, touchY, activeRadius * 0.36f, clearCorePaint)
             }
             drawFeatheredRevealCircle(canvas, touchX, touchY, activeRadius, revealStrength)
         }
 
         canvas.restoreToCount(saveCount)
+    }
+
+    private fun drawFourPointSparkle(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        outerR: Float,
+        innerR: Float
+    ) {
+        sparklePath.reset()
+        sparklePath.moveTo(cx, cy - outerR)
+        sparklePath.quadTo(cx, cy, cx + outerR, cy)
+        sparklePath.quadTo(cx, cy, cx, cy + outerR)
+        sparklePath.quadTo(cx, cy, cx - outerR, cy)
+        sparklePath.quadTo(cx, cy, cx, cy - outerR)
+        sparklePath.close()
+        canvas.drawPath(sparklePath, sparklePaint)
+        canvas.drawCircle(cx, cy, innerR * 0.65f, sparklePaint)
     }
 
     private fun drawFeatheredRevealCircle(
@@ -502,10 +547,9 @@ class InvisibleInkOverlayView @JvmOverloads constructor(
 
     companion object {
         const val RESTORE_FADE_DURATION_MS = 250L
-        private const val SHIMMER_DURATION_MS = 950L
+        const val PERIODIC_SHEEN_CYCLE_MS = 3800L
+        private const val SHEEN_ACTIVE_FRACTION = 0.34f
         private const val PARTICLE_COUNT = 44
         private const val MAX_TRAIL_POINTS = 10
-        private val SHIMMER_SHOWN_IDS: MutableSet<String> =
-            Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     }
 }
