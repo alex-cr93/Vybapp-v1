@@ -367,7 +367,8 @@ jobs:
           PY
 
       - name: Run unit and Robolectric tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: gradle :app:testDebugUnitTest --no-daemon --offline
+
 
       - name: Build and sign VYB APK
         env:
