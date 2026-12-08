@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.core.EncodedDocumentPayload
 import com.example.core.EncodedMediaPayload
+import com.example.core.MessageUnlockEvaluator
 import com.example.core.OperationType
 import com.example.core.formatVoiceDuration
 import com.example.core.handleFirestoreError
@@ -12,6 +13,8 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRequest
 import com.example.data.model.DirectoryEntry
 import com.example.data.model.LiveLocationShare
+import com.example.data.model.MessageUnlockConfig
+import com.example.data.model.MessageUnlockType
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
 import com.example.data.model.SinpeProfile
@@ -1085,13 +1088,15 @@ class ChatRepository(
         chat: Chat,
         sender: PublicUser,
         text: String,
-        bombDurationSec: Int? = null
+        bombDurationSec: Int? = null,
+        unlockConfig: MessageUnlockConfig? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         return try {
             val clean = text.trim().take(4000)
             require(clean.isNotBlank()) { "El mensaje no puede estar vacío." }
             val safeBomb = bombDurationSec?.takeIf { it > 0 }?.coerceIn(1, 3600)
+            val effectiveUnlock = unlockConfig?.takeIf { it.type != MessageUnlockType.NONE }?.copy(isUnlocked = false)
             val msgData = buildMap<String, Any?> {
                 put("chatId", chat.id)
                 put("participantUids", chat.participantUids)
@@ -1100,10 +1105,16 @@ class ChatRepository(
                 put("messageType", "text")
                 put("text", clean)
                 if (safeBomb != null) put("bombDurationSec", safeBomb.toLong())
+                if (effectiveUnlock != null) put("unlockConfig", effectiveUnlock.toFirestoreMap())
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            val preview = if (safeBomb != null) "💣 Mensaje temporal (${safeBomb}s)" else clean.take(300)
+            val maskedPreview = MessageUnlockEvaluator.maskedChatPreview(effectiveUnlock)
+            val preview = when {
+                maskedPreview != null -> maskedPreview
+                safeBomb != null -> "💣 Mensaje temporal (${safeBomb}s)"
+                else -> clean.take(300)
+            }
             commitMessageAndUpdateChat(chat.id, uid, preview, msgData)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1464,15 +1475,97 @@ class ChatRepository(
                         kotlin.math.abs(lastTs.seconds - message.createdAt.seconds) <= 2L
                     )
                 if (isLikelyLast) {
+                    val maskedPreview = MessageUnlockEvaluator.maskedChatPreview(
+                        message.unlockConfig?.takeIf { !it.isUnlocked }
+                    )
                     chatRef.update(
                         mapOf(
-                            "lastMessageText" to clean.take(300),
+                            "lastMessageText" to (maskedPreview ?: clean.take(300)),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
             } catch (_: Exception) {
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/${message.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transformUnreadMessageUnlockConfig(
+        chatId: String,
+        message: ChatMessage,
+        unlockConfig: MessageUnlockConfig
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            require(message.senderId == uid) { "Solo puedes transformar tus propios mensajes." }
+            require(message.messageType == "text") { "Solo los mensajes de texto pueden transformarse." }
+            require(message.deletedForEveryone != true) { "Este mensaje fue eliminado." }
+            require(message.bombDurationSec == null) { "No se puede transformar un mensaje temporal." }
+            require(message.readBy.none { it != uid }) { "Este mensaje ya fue leído por el destinatario." }
+            val normalized = unlockConfig.copy(isUnlocked = false)
+            require(normalized.type != MessageUnlockType.NONE) { "Selecciona un modo de transformación válido." }
+
+            val chatRef = db.collection("chats").document(chatId)
+            val msgRef = chatRef.collection("messages").document(message.id)
+            msgRef.update(
+                mapOf(
+                    "unlockConfig" to normalized.toFirestoreMap(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            try {
+                val chatSnap = chatRef.get().await()
+                val lastSender = chatSnap.getString("lastMessageSenderId")
+                val lastTs = chatSnap.getTimestamp("lastMessageAt")
+                val isLikelyLast = lastSender == uid && (
+                    lastTs == null || message.createdAt == null ||
+                        kotlin.math.abs(lastTs.seconds - message.createdAt.seconds) <= 2L
+                    )
+                val masked = MessageUnlockEvaluator.maskedChatPreview(normalized)
+                if (isLikelyLast && masked != null) {
+                    chatRef.update(
+                        mapOf(
+                            "lastMessageText" to masked,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } catch (_: Exception) {
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/${message.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unlockLockedMessage(
+        chatId: String,
+        message: ChatMessage
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val currentCfg = message.unlockConfig
+                ?: return Result.failure(IllegalStateException("Este mensaje no tiene llave activa."))
+            if (currentCfg.isUnlocked) return Result.success(Unit)
+            require(message.senderId != uid) { "Solo el receptor puede abrir definitivamente este mensaje." }
+            val unlockedMap = currentCfg.copy(isUnlocked = true).toFirestoreMap()
+            val msgRef = db.collection("chats").document(chatId).collection("messages").document(message.id)
+            msgRef.update(
+                mapOf(
+                    "unlockConfig" to unlockedMap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1516,6 +1609,7 @@ class ChatRepository(
                     "aiSummaryTasks" to FieldValue.delete(),
                     "bombDurationSec" to FieldValue.delete(),
                     "bombTriggeredAt" to FieldValue.delete(),
+                    "unlockConfig" to FieldValue.delete(),
                     "editedAt" to FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

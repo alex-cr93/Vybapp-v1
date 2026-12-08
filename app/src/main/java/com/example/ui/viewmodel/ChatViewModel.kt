@@ -11,11 +11,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
+import com.example.core.MessageUnlockEvaluator
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRequest
 import com.example.data.model.DirectoryEntry
 import com.example.data.model.LiveLocationShare
+import com.example.data.model.MessageUnlockConfig
+import com.example.data.model.MessageUnlockType
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
@@ -81,6 +84,12 @@ class ChatViewModel(
 
     private val _lookupResult = MutableStateFlow<UiState<DirectoryEntry?>?>(null)
     val lookupResult: StateFlow<UiState<DirectoryEntry?>?> = _lookupResult.asStateFlow()
+
+    private val _unlockCheckLocation = MutableStateFlow<Pair<Double, Double>?>(null)
+    val unlockCheckLocation: StateFlow<Pair<Double, Double>?> = _unlockCheckLocation.asStateFlow()
+
+    private val _isCheckingUnlockLocation = MutableStateFlow(false)
+    val isCheckingUnlockLocation: StateFlow<Boolean> = _isCheckingUnlockLocation.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -797,39 +806,50 @@ class ChatViewModel(
         rawText: String,
         bombDurationSec: Int? = null,
         senderBank: String? = null,
+        unlockConfig: MessageUnlockConfig? = null,
         onMentionAssistant: (String) -> Unit
     ) {
         val trimmed = rawText.trim()
         if (trimmed.isBlank()) return
 
-        if (trimmed.startsWith("@asistente", ignoreCase = true) ||
-            trimmed.startsWith("@vyb", ignoreCase = true)
+        if (unlockConfig == null && (
+                trimmed.startsWith("@asistente", ignoreCase = true) ||
+                    trimmed.startsWith("@vyb", ignoreCase = true)
+                )
         ) {
             val prompt = trimmed.substringAfter(" ", "").ifBlank { "Resume este chat por favor." }
             onMentionAssistant(prompt)
             return
         }
 
-        val splitRegex = Regex("^/(?:dividir|cobrar)\\s+(\\d+)(?:\\s+por\\s+(.+))?$", RegexOption.IGNORE_CASE)
-        val match = splitRegex.matchEntire(trimmed)
-        if (match != null) {
-            val amount = match.groupValues[1].toLongOrNull() ?: 0L
-            val reason = match.groupValues.getOrNull(2)?.ifBlank { "Cuenta compartida" } ?: "Cuenta compartida"
-            if (amount > 0L) {
-                sendBillSplit(
-                    chat = chat,
-                    sender = sender,
-                    title = reason,
-                    subtotalColones = amount,
-                    includeServiceTenPercent = false,
-                    splitCount = chat.participantUids.size.coerceAtLeast(2)
-                )
-                return
+        if (unlockConfig == null) {
+            val splitRegex = Regex("^/(?:dividir|cobrar)\\s+(\\d+)(?:\\s+por\\s+(.+))?$", RegexOption.IGNORE_CASE)
+            val match = splitRegex.matchEntire(trimmed)
+            if (match != null) {
+                val amount = match.groupValues[1].toLongOrNull() ?: 0L
+                val reason = match.groupValues.getOrNull(2)?.ifBlank { "Cuenta compartida" } ?: "Cuenta compartida"
+                if (amount > 0L) {
+                    sendBillSplit(
+                        chat = chat,
+                        sender = sender,
+                        title = reason,
+                        subtotalColones = amount,
+                        includeServiceTenPercent = false,
+                        splitCount = chat.participantUids.size.coerceAtLeast(2)
+                    )
+                    return
+                }
             }
         }
 
         viewModelScope.launch {
-            val res = chatRepository.sendTextMessage(chat, sender, trimmed, bombDurationSec)
+            val res = chatRepository.sendTextMessage(
+                chat = chat,
+                sender = sender,
+                text = trimmed,
+                bombDurationSec = if (unlockConfig != null) null else bombDurationSec,
+                unlockConfig = unlockConfig
+            )
             if (res.isFailure) {
                 _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Error al enviar mensaje."
             }
@@ -1047,6 +1067,72 @@ class ChatViewModel(
                 _actionMessage.value = "Mensaje eliminado para ambos."
             } else {
                 _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo eliminar el mensaje."
+            }
+        }
+    }
+
+    fun transformMessageUnlockConfig(
+        chatId: String,
+        message: ChatMessage,
+        unlockConfig: MessageUnlockConfig,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = chatRepository.transformUnreadMessageUnlockConfig(chatId, message, unlockConfig)
+            if (res.isSuccess) {
+                _actionMessage.value = when (unlockConfig.type) {
+                    MessageUnlockType.INVISIBLE_INK -> "Mensaje transformado a tinta invisible."
+                    else -> "Llave aplicada al mensaje."
+                }
+                onDone()
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo transformar el mensaje (puede que ya haya sido leído)."
+            }
+        }
+    }
+
+    fun unlockLockedMessage(
+        chatId: String,
+        message: ChatMessage,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = chatRepository.unlockLockedMessage(chatId, message)
+            if (res.isSuccess) {
+                onResult(true)
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "Todavía no se cumplen las condiciones para abrir este mensaje."
+                onResult(false)
+            }
+        }
+    }
+
+    fun refreshForegroundLocationForUnlock(
+        context: Context,
+        silent: Boolean = false,
+        onResolved: (Pair<Double, Double>?) -> Unit = {}
+    ) {
+        if (_isCheckingUnlockLocation.value) return
+        viewModelScope.launch {
+            _isCheckingUnlockLocation.value = true
+            try {
+                val res = LocationHelper(context).fetchPrivateLocation()
+                if (res.isSuccess) {
+                    val info = res.getOrThrow()
+                    val coords = info.latitude to info.longitude
+                    _unlockCheckLocation.value = coords
+                    onResolved(coords)
+                } else {
+                    if (!silent) {
+                        _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                            ?: "Activa el GPS para comprobar tu ubicación."
+                    }
+                    onResolved(null)
+                }
+            } finally {
+                _isCheckingUnlockLocation.value = false
             }
         }
     }

@@ -634,10 +634,34 @@ service cloud.firestore {
              (!('deletedForEveryone' in data) || data.deletedForEveryone is bool) &&
              (!('bombDurationSec' in data) || (data.bombDurationSec is int && data.bombDurationSec >= 1 && data.bombDurationSec <= 3600)) &&
              (!('bombTriggeredAt' in data) || isValidTimestamp(data.bombTriggeredAt)) &&
+             (!('unlockConfig' in data) || isValidUnlockConfig(data.unlockConfig)) &&
              (!('deliveredTo' in data) || isBoundedStringList(data.deliveredTo, 50)) &&
              (!('readBy' in data) || isBoundedStringList(data.readBy, 50)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUnlockConfig(cfg) {
+      return cfg is map &&
+             cfg.keys().hasAll(['type', 'isUnlocked']) &&
+             cfg.keys().hasOnly(['type', 'unlockTimestamp', 'targetLat', 'targetLng', 'radiusMeters', 'targetLabel', 'isUnlocked']) &&
+             cfg.type in ['NONE', 'INVISIBLE_INK', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
+             cfg.isUnlocked is bool &&
+             ((cfg.type in ['TIME', 'TIME_AND_LOCATION'])
+               ? (('unlockTimestamp' in cfg) && cfg.unlockTimestamp is int && cfg.unlockTimestamp > 0)
+               : !('unlockTimestamp' in cfg)) &&
+             ((cfg.type in ['LOCATION', 'TIME_AND_LOCATION'])
+               ? (('targetLat' in cfg) && cfg.targetLat is number && cfg.targetLat >= -90 && cfg.targetLat <= 90 &&
+                  ('targetLng' in cfg) && cfg.targetLng is number && cfg.targetLng >= -180 && cfg.targetLng <= 180 &&
+                  ('radiusMeters' in cfg) && cfg.radiusMeters is int && cfg.radiusMeters >= 25 && cfg.radiusMeters <= 5000)
+               : (!('targetLat' in cfg) && !('targetLng' in cfg) && !('radiusMeters' in cfg))) &&
+             (!('targetLabel' in cfg) || (cfg.targetLabel is string && cfg.targetLabel.size() <= 80));
+    }
+
+    function isMessageUnreadByOthers(data) {
+      return !('readBy' in data) ||
+             data.readBy.size() == 0 ||
+             (data.readBy.size() == 1 && data.senderId in data.readBy);
     }
 
     function isValidSelfReceiptListUpdate(oldList, newList, uid) {
@@ -646,6 +670,97 @@ service cloud.firestore {
              newList.size() <= 50 &&
              newList.hasAll(oldList) &&
              newList.toSet().difference(oldList.toSet()).hasOnly([uid]);
+    }
+
+    function canUpdateChatMessage(old, cur, changed) {
+      let notDeleted = old.get('deletedForEveryone', false) == false;
+      return (changed.hasOnly(['unlockConfig', 'updatedAt']) &&
+              notDeleted &&
+              ('unlockConfig' in cur) &&
+              isValidUnlockConfig(cur.unlockConfig) && (
+                (old.senderId == request.auth.uid &&
+                 old.messageType == 'text' &&
+                 !('bombDurationSec' in old) &&
+                 isMessageUnreadByOthers(old) &&
+                 (!('unlockConfig' in old) || old.unlockConfig.isUnlocked == false) &&
+                 cur.unlockConfig.type in ['INVISIBLE_INK', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
+                 cur.unlockConfig.isUnlocked == false) ||
+                (request.auth.uid != old.senderId &&
+                 ('unlockConfig' in old) &&
+                 old.unlockConfig is map &&
+                 old.unlockConfig.type in ['TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
+                 old.unlockConfig.isUnlocked == false &&
+                 cur.unlockConfig.isUnlocked == true &&
+                 cur.unlockConfig.type == old.unlockConfig.type &&
+                 cur.unlockConfig.get('unlockTimestamp', 0) == old.unlockConfig.get('unlockTimestamp', 0) &&
+                 cur.unlockConfig.get('targetLat', 0) == old.unlockConfig.get('targetLat', 0) &&
+                 cur.unlockConfig.get('targetLng', 0) == old.unlockConfig.get('targetLng', 0) &&
+                 cur.unlockConfig.get('radiusMeters', 0) == old.unlockConfig.get('radiusMeters', 0) &&
+                 cur.unlockConfig.get('targetLabel', '') == old.unlockConfig.get('targetLabel', '') &&
+                 (!(old.unlockConfig.type in ['TIME', 'TIME_AND_LOCATION']) ||
+                  request.time.toMillis() + 5000 >= old.unlockConfig.unlockTimestamp))
+              )) ||
+             (changed.hasOnly(['deliveredTo', 'readBy', 'updatedAt']) &&
+              notDeleted &&
+              request.auth.uid != old.senderId &&
+              (('deliveredTo' in changed) || ('readBy' in changed)) &&
+              isValidSelfReceiptListUpdate(old.get('deliveredTo', []), cur.get('deliveredTo', []), request.auth.uid) &&
+              isValidSelfReceiptListUpdate(old.get('readBy', []), cur.get('readBy', []), request.auth.uid)) ||
+             (changed.hasOnly(['reactions', 'updatedAt']) &&
+              notDeleted &&
+              cur.reactions is map &&
+              cur.reactions.keys().hasOnly(['pura_vida', 'buena_vibra', 'que_rajado', 'que_chiva', 'de_una', 'que_aguevado', 'que_chicha']) && (
+                (!('reactions' in old) &&
+                 cur.reactions.size() == 1 &&
+                 cur.reactions.values().hasOnly([[request.auth.uid]])) ||
+                (('reactions' in old) &&
+                 old.reactions is map &&
+                 isValidReactionsUpdate(old.reactions, cur.reactions, request.auth.uid))
+              )) ||
+             (changed.hasOnly(['text', 'editedAt', 'updatedAt']) &&
+              old.senderId == request.auth.uid &&
+              old.messageType == 'text' &&
+              notDeleted &&
+              !('bombDurationSec' in old) &&
+              isValidTimestamp(old.createdAt) &&
+              request.time <= old.createdAt + duration.value(1, 'h') &&
+              cur.text is string &&
+              cur.text.size() >= 1 &&
+              cur.text.size() <= 4000 &&
+              isValidTimestamp(cur.editedAt)) ||
+             (changed.hasOnly(['bombTriggeredAt', 'updatedAt']) &&
+              request.auth.uid != old.senderId &&
+              ('bombDurationSec' in old) &&
+              old.bombDurationSec is int &&
+              !('bombTriggeredAt' in old) &&
+              notDeleted &&
+              isValidTimestamp(cur.bombTriggeredAt)) ||
+             (changed.hasOnly(['pollVotes', 'updatedAt']) &&
+              notDeleted &&
+              old.messageType == 'poll' &&
+              cur.pollVotes is map &&
+              cur.pollVotes.keys().hasOnly(['0', '1', '2', '3', '4', '5']) &&
+              cur.pollVotes.diff(old.get('pollVotes', {})).affectedKeys().size() >= 1 &&
+              cur.pollVotes.diff(old.get('pollVotes', {})).affectedKeys().size() <= 2) ||
+             (changed.hasOnly(['sinpeStatus', 'sinpePaidByUids', 'updatedAt']) &&
+              old.messageType == 'sinpe' &&
+              old.get('sinpeStatus', '') != 'completed' &&
+              (!('sinpeStatus' in cur) || cur.sinpeStatus in ['pending', 'completed']) &&
+              (!('sinpePaidByUids' in cur) || isBoundedStringList(cur.sinpePaidByUids, 50))) ||
+             (changed.hasOnly(['billSplitStatus', 'billSplitSettledUids', 'updatedAt']) &&
+              old.messageType == 'bill_split' &&
+              (!('billSplitStatus' in cur) || cur.billSplitStatus in ['pending', 'completed']) &&
+              (!('billSplitSettledUids' in cur) || isBoundedStringList(cur.billSplitSettledUids, 50))) ||
+             (('deletedForEveryone' in changed) &&
+              old.senderId == request.auth.uid &&
+              cur.deletedForEveryone == true &&
+              cur.text == '' &&
+              !('mediaId' in cur) &&
+              !('mediaPreviewData' in cur) &&
+              !('aiSummaryTopic' in cur) &&
+              !('aiSummaryMain' in cur) &&
+              !('pollQuestion' in cur) &&
+              changed.hasOnly(['deletedForEveryone', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'bombTriggeredAt', 'unlockConfig', 'editedAt', 'updatedAt']));
     }
 
     match /chats/{chatId}/messages/{messageId} {
@@ -657,7 +772,8 @@ service cloud.firestore {
                        incoming().chatId == chatId &&
                        request.auth.uid in incoming().participantUids &&
                        incoming().keys().hasAll(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'reactions', 'deliveredTo', 'readBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'unlockConfig', 'reactions', 'deliveredTo', 'readBy', 'createdAt', 'updatedAt']) &&
+                       (!('unlockConfig' in incoming()) || incoming().unlockConfig.isUnlocked == false) &&
                        (!('reactions' in incoming()) || isValidReactionsMap(incoming().reactions)) &&
                        (!('deliveredTo' in incoming()) || incoming().deliveredTo.hasOnly([request.auth.uid])) &&
                        (!('readBy' in incoming()) || incoming().readBy.hasOnly([request.auth.uid])) &&
@@ -665,75 +781,12 @@ service cloud.firestore {
                        exists(/databases/$(database)/documents/chats/$(chatId)) &&
                        request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
       allow update: if isSignedIn() &&
-                       isValidId(messageId) &&
-                       request.auth.uid in existing().participantUids &&
-                       incoming().senderId == existing().senderId &&
-                       incoming().chatId == existing().chatId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidTimestamp(incoming().updatedAt) && (
-                         (existing().messageType == 'sinpe' &&
-                          existing().sinpeStatus != 'completed' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['sinpeStatus', 'sinpePaidByUids', 'updatedAt']) &&
-                          (!('sinpeStatus' in incoming()) || incoming().sinpeStatus in ['pending', 'completed']) &&
-                          (!('sinpePaidByUids' in incoming()) || isBoundedStringList(incoming().sinpePaidByUids, 50))) ||
-                         (existing().messageType == 'bill_split' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['billSplitStatus', 'billSplitSettledUids', 'updatedAt']) &&
-                          (!('billSplitStatus' in incoming()) || incoming().billSplitStatus in ['pending', 'completed']) &&
-                          (!('billSplitSettledUids' in incoming()) || isBoundedStringList(incoming().billSplitSettledUids, 50))) ||
-                         (existing().senderId == request.auth.uid &&
-                          existing().messageType == 'text' &&
-                          (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
-                          !('bombDurationSec' in existing()) &&
-                          isValidTimestamp(existing().createdAt) &&
-                          request.time <= existing().createdAt + duration.value(1, 'h') &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'updatedAt']) &&
-                          incoming().text is string &&
-                          incoming().text.size() >= 1 &&
-                          incoming().text.size() <= 4000 &&
-                          isValidTimestamp(incoming().editedAt)) ||
-                         (existing().senderId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['deletedForEveryone', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'bombTriggeredAt', 'editedAt', 'updatedAt']) &&
-                          incoming().deletedForEveryone == true &&
-                          incoming().text == '' &&
-                          !('mediaId' in incoming()) &&
-                          !('mediaPreviewData' in incoming()) &&
-                          !('aiSummaryTopic' in incoming()) &&
-                          !('aiSummaryMain' in incoming()) &&
-                          !('pollQuestion' in incoming())) ||
-                         (request.auth.uid != existing().senderId &&
-                          ('bombDurationSec' in existing()) &&
-                          existing().bombDurationSec is int &&
-                          !('bombTriggeredAt' in existing()) &&
-                          (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['bombTriggeredAt', 'updatedAt']) &&
-                          isValidTimestamp(incoming().bombTriggeredAt)) ||
-                         ((!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
-                          existing().messageType == 'poll' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes', 'updatedAt']) &&
-                          incoming().pollVotes is map &&
-                          incoming().pollVotes.keys().hasOnly(['0', '1', '2', '3', '4', '5']) &&
-                          incoming().pollVotes.diff(existing().get('pollVotes', {})).affectedKeys().size() >= 1 &&
-                          incoming().pollVotes.diff(existing().get('pollVotes', {})).affectedKeys().size() <= 2) ||
-                         ((!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
-                          incoming().reactions is map &&
-                          incoming().reactions.keys().hasOnly(['pura_vida', 'buena_vibra', 'que_rajado', 'que_chiva', 'de_una', 'que_aguevado', 'que_chicha']) && (
-                            (!('reactions' in existing()) &&
-                             incoming().reactions.size() == 1 &&
-                             incoming().reactions.values().hasOnly([[request.auth.uid]])) ||
-                            (('reactions' in existing()) &&
-                             existing().reactions is map &&
-                             isValidReactionsUpdate(existing().reactions, incoming().reactions, request.auth.uid))
-                          )) ||
-                         ((!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false) &&
-                          request.auth.uid != existing().senderId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['deliveredTo', 'readBy', 'updatedAt']) && (
-                            ('deliveredTo' in incoming().diff(existing()).affectedKeys()) ||
-                            ('readBy' in incoming().diff(existing()).affectedKeys())
-                          ) &&
-                          isValidSelfReceiptListUpdate(existing().get('deliveredTo', []), incoming().get('deliveredTo', []), request.auth.uid) &&
-                          isValidSelfReceiptListUpdate(existing().get('readBy', []), incoming().get('readBy', []), request.auth.uid))
-                       );
+                       request.auth.uid in resource.data.participantUids &&
+                       request.resource.data.senderId == resource.data.senderId &&
+                       request.resource.data.chatId == resource.data.chatId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       isValidTimestamp(request.resource.data.updatedAt) &&
+                       canUpdateChatMessage(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys());
       allow delete: if isSignedIn() && isValidId(messageId) && (
         existing().senderId == request.auth.uid ||
         (request.auth.uid in existing().participantUids &&

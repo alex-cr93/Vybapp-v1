@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class ThemeMode(val label: String) {
@@ -421,12 +422,67 @@ data class ChatMessage(
     val deletedForEveryone: Boolean? = null,
     val bombDurationSec: Long? = null,
     val bombTriggeredAt: Timestamp? = null,
+    val unlockConfig: MessageUnlockConfig? = null,
     val reactions: Map<String, List<String>> = emptyMap(),
     val deliveredTo: List<String> = emptyList(),
     val readBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+object MessageUnlockType {
+    const val NONE = "NONE"
+    const val INVISIBLE_INK = "INVISIBLE_INK"
+    const val TIME = "TIME"
+    const val LOCATION = "LOCATION"
+    const val TIME_AND_LOCATION = "TIME_AND_LOCATION"
+}
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class MessageUnlockConfig(
+    val type: String = MessageUnlockType.NONE,
+    val unlockTimestamp: Long? = null,
+    val targetLat: Double? = null,
+    val targetLng: Double? = null,
+    val radiusMeters: Int? = null,
+    val targetLabel: String? = null,
+    @field:PropertyName("isUnlocked")
+    @get:PropertyName("isUnlocked")
+    val isUnlocked: Boolean = false
+) {
+    fun isInvisibleInk(): Boolean = type == MessageUnlockType.INVISIBLE_INK
+
+    fun isKeyLocked(): Boolean =
+        type == MessageUnlockType.TIME ||
+            type == MessageUnlockType.LOCATION ||
+            type == MessageUnlockType.TIME_AND_LOCATION
+
+    fun isActiveLocked(): Boolean = isKeyLocked() && !isUnlocked
+
+    fun requiresTime(): Boolean =
+        type == MessageUnlockType.TIME || type == MessageUnlockType.TIME_AND_LOCATION
+
+    fun requiresLocation(): Boolean =
+        type == MessageUnlockType.LOCATION || type == MessageUnlockType.TIME_AND_LOCATION
+
+    fun toFirestoreMap(): Map<String, Any> = buildMap {
+        put("type", type)
+        put("isUnlocked", isUnlocked)
+        if (requiresTime() && unlockTimestamp != null) {
+            put("unlockTimestamp", unlockTimestamp)
+        }
+        if (requiresLocation() && targetLat != null && targetLng != null) {
+            put("targetLat", targetLat)
+            put("targetLng", targetLng)
+            put("radiusMeters", (radiusMeters ?: 100).coerceIn(25, 5000))
+            targetLabel?.trim()?.takeIf { it.isNotBlank() }?.let {
+                put("targetLabel", it.take(80))
+            }
+        }
+    }
+}
 
 @Keep
 @Immutable

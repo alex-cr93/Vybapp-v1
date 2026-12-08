@@ -258,6 +258,19 @@
         "deletedForEveryone": { "type": "boolean" },
         "bombDurationSec": { "type": "integer" },
         "bombTriggeredAt": { "type": "string", "format": "date-time" },
+        "unlockConfig": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["NONE", "INVISIBLE_INK", "TIME", "LOCATION", "TIME_AND_LOCATION"] },
+            "unlockTimestamp": { "type": "integer" },
+            "targetLat": { "type": "number" },
+            "targetLng": { "type": "number" },
+            "radiusMeters": { "type": "integer" },
+            "targetLabel": { "type": "string" },
+            "isUnlocked": { "type": "boolean" }
+          },
+          "required": ["type", "isUnlocked"]
+        },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

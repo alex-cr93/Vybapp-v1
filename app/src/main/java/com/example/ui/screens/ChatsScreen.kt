@@ -95,6 +95,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrokenImage
@@ -138,7 +139,17 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.ui.components.InvisibleInkTextContainer
+import com.example.ui.components.LockedMessageCapsuleContent
+import com.example.ui.components.LockedMessageConfigSheet
+import com.example.ui.components.SendLongPressQuickMenu
+import com.example.ui.components.TransformUnreadMessageSheet
 import com.example.ui.components.VybEmojiPickerPanel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -229,6 +240,7 @@ import coil.compose.AsyncImage
 import com.example.core.BitmapMemoryCache
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
+import com.example.core.MessageUnlockEvaluator
 import com.example.core.PermissionDenialBottomSheet
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
@@ -245,6 +257,8 @@ import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRequest
+import com.example.data.model.MessageUnlockConfig
+import com.example.data.model.MessageUnlockType
 import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
@@ -1895,6 +1909,209 @@ private fun ChatRoomScreen(
         }
     }
 
+    // --- Tinta Invisible & Mensaje con Llave state & foreground verification ---
+    val haptics = LocalHapticFeedback.current
+    var showSendQuickMenu by remember(chat.id) { mutableStateOf(false) }
+    var showLockedConfigSheetForSend by remember(chat.id) { mutableStateOf(false) }
+    var transformModeTarget by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
+    var transformLockTarget by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
+    val senderQuickPreviewIds = remember(chat.id) { mutableStateMapOf<String, Boolean>() }
+    val unlockingMessageIds = remember(chat.id) { mutableStateMapOf<String, Boolean>() }
+    val unlockCheckLocation by chatViewModel.unlockCheckLocation.collectAsStateWithLifecycle()
+    val isCheckingUnlockLocation by chatViewModel.isCheckingUnlockLocation.collectAsStateWithLifecycle()
+    var unlockClockNowMs by remember(chat.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    var pendingUnlockTapMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
+
+    val hasActiveTimeLock = remember(messages) {
+        messages.any { it.unlockConfig?.isActiveLocked() == true && it.unlockConfig.requiresTime() }
+    }
+    val hasActiveLocationLockForReceiver = remember(messages, currentUser.userId) {
+        messages.any {
+            it.senderId != currentUser.userId &&
+                it.unlockConfig?.isActiveLocked() == true &&
+                it.unlockConfig.requiresLocation()
+        }
+    }
+
+    LaunchedEffect(chat.id, hasActiveTimeLock) {
+        if (!hasActiveTimeLock) return@LaunchedEffect
+        while (hasActiveTimeLock) {
+            unlockClockNowMs = System.currentTimeMillis()
+            delay(15_000L)
+        }
+    }
+
+    // Silently verify foreground GPS on chat open if permission is already granted
+    LaunchedEffect(chat.id, hasActiveLocationLockForReceiver) {
+        if (!hasActiveLocationLockForReceiver) return@LaunchedEffect
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            chatViewModel.refreshForegroundLocationForUnlock(context, silent = true)
+        }
+    }
+
+    fun executeUnlockAttempt(targetMsg: ChatMessage, coords: Pair<Double, Double>?) {
+        val cfg = targetMsg.unlockConfig ?: return
+        if (!cfg.isActiveLocked()) return
+        val nowMs = System.currentTimeMillis()
+        unlockClockNowMs = nowMs
+        val eval = MessageUnlockEvaluator.evaluate(
+            config = cfg,
+            nowMs = nowMs,
+            currentLat = coords?.first,
+            currentLng = coords?.second
+        )
+        if (eval.canUnlockNow) {
+            if (unlockingMessageIds[targetMsg.id] == true) return
+            unlockingMessageIds[targetMsg.id] = true
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            scope.launch {
+                delay(360L)
+                chatViewModel.unlockLockedMessage(chat.id, targetMsg) { success ->
+                    if (!success) {
+                        unlockingMessageIds.remove(targetMsg.id)
+                    } else {
+                        scope.launch {
+                            delay(250L)
+                            unlockingMessageIds.remove(targetMsg.id)
+                        }
+                    }
+                }
+            }
+        } else {
+            Toast.makeText(
+                context,
+                MessageUnlockEvaluator.formatBlockedFeedback(cfg, eval),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val unlockLocationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            PermissionHelper.hasAnyLocationPermission(context)
+        val pendingMsg = pendingUnlockTapMessage
+        pendingUnlockTapMessage = null
+        if (granted) {
+            scope.launch {
+                PermissionHelper.recordGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                PermissionHelper.recordGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            chatViewModel.refreshForegroundLocationForUnlock(context, silent = false) { coords ->
+                if (pendingMsg != null) {
+                    executeUnlockAttempt(pendingMsg, coords)
+                }
+            }
+        } else {
+            Toast.makeText(
+                context,
+                "Activa el permiso de ubicación para comprobar si estás en el lugar.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun handleTapLockedCapsule(targetMsg: ChatMessage) {
+        val cfg = targetMsg.unlockConfig ?: return
+        if (!cfg.isActiveLocked()) return
+        if (targetMsg.senderId == currentUser.userId) {
+            val current = senderQuickPreviewIds[targetMsg.id] == true
+            senderQuickPreviewIds[targetMsg.id] = !current
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        unlockClockNowMs = nowMs
+        if (cfg.requiresLocation()) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPerm) {
+                pendingUnlockTapMessage = targetMsg
+                unlockLocationPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+                return
+            }
+            val currentEval = MessageUnlockEvaluator.evaluate(
+                config = cfg,
+                nowMs = nowMs,
+                currentLat = unlockCheckLocation?.first,
+                currentLng = unlockCheckLocation?.second
+            )
+            if (currentEval.canUnlockNow) {
+                executeUnlockAttempt(targetMsg, unlockCheckLocation)
+            } else {
+                chatViewModel.refreshForegroundLocationForUnlock(context, silent = false) { freshCoords ->
+                    executeUnlockAttempt(targetMsg, freshCoords ?: unlockCheckLocation)
+                }
+            }
+        } else {
+            executeUnlockAttempt(targetMsg, unlockCheckLocation)
+        }
+    }
+
+    fun sendDraftWithOptionalUnlock(unlockConfig: MessageUnlockConfig?) {
+        showAttachmentSheet = false
+        showBombTimerPicker = false
+        showSendQuickMenu = false
+        val rawInput = messageDraft
+        val editTarget = editingMessage
+        if (editTarget != null && unlockConfig == null) {
+            if (rawInput.isNotBlank()) {
+                chatViewModel.editMessage(chat.id, editTarget, rawInput) {
+                    editingMessage = null
+                    messageDraft = ""
+                }
+            }
+            return
+        }
+        if (rawInput.isBlank()) return
+        val replyPrefix = replyToMessage?.let { target ->
+            val cleanBase = parseQuotedReplyText(target.text)?.bodyText ?: target.text
+            val snippet = MessageUnlockEvaluator.maskedReplySnippet(target, cleanBase)
+            "↩ ${target.senderName.ifBlank { "Contacto" }}: \"$snippet\"\n"
+        }.orEmpty()
+        val txt = replyPrefix + rawInput
+        replyToMessage = null
+        val bomb = if (unlockConfig != null) null else selectedBombSec
+        selectedBombSec = null
+        messageDraft = ""
+        chatViewModel.sendMessageOrCommand(
+            chat = chat,
+            sender = currentUser,
+            senderPhone = privateUser?.phone,
+            rawText = txt,
+            bombDurationSec = bomb,
+            senderBank = "",
+            unlockConfig = unlockConfig,
+            onMentionAssistant = { prompt ->
+                assistantViewModel.clearTools()
+                inChatAiState = InChatAiLaunchState(
+                    mode = InChatAiMode.QUICK_CHAT,
+                    prompt = prompt
+                )
+            }
+        )
+    }
+
     val listState = rememberLazyListState()
 
     suspend fun playBuzzShake() = coroutineScope {
@@ -2778,7 +2995,17 @@ private fun ChatRoomScreen(
                                             },
                                             onVotePoll = { optionIdx ->
                                                 chatViewModel.votePollOption(chat.id, msg.id, optionIdx)
-                                            }
+                                            },
+                                            unlockNowMs = unlockClockNowMs,
+                                            unlockUserCoords = unlockCheckLocation,
+                                            isCheckingUnlockLocation = isCheckingUnlockLocation,
+                                            isUnlockingAnimation = unlockingMessageIds[msg.id] == true,
+                                            isSenderQuickPreviewVisible = senderQuickPreviewIds[msg.id] == true,
+                                            onToggleSenderQuickPreview = {
+                                                val curr = senderQuickPreviewIds[msg.id] == true
+                                                senderQuickPreviewIds[msg.id] = !curr
+                                            },
+                                            onTapLockedCapsule = { handleTapLockedCapsule(msg) }
                                         )
                                     }
                                 }
@@ -2909,7 +3136,10 @@ private fun ChatRoomScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = target.text.ifBlank { "Contenido multimedia" },
+                                    text = MessageUnlockEvaluator.maskedReplySnippet(
+                                        target,
+                                        target.text.ifBlank { "Contenido multimedia" }
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = vybColors.secondaryText,
                                     maxLines = 1,
@@ -3171,59 +3401,56 @@ private fun ChatRoomScreen(
                             label = "send_or_mic"
                         ) { hasText ->
                             if (hasText) {
-                                IconButton(
-                                    onClick = {
-                                        showAttachmentSheet = false
-                                        showBombTimerPicker = false
-                                        val rawInput = messageDraft
-                                        val editTarget = editingMessage
-                                        if (editTarget != null) {
-                                            if (rawInput.isNotBlank()) {
-                                                chatViewModel.editMessage(chat.id, editTarget, rawInput) {
-                                                    editingMessage = null
-                                                    messageDraft = ""
-                                                }
-                                            }
-                                        } else {
-                                            val replyPrefix = replyToMessage?.let { target ->
-                                                val cleanBase = parseQuotedReplyText(target.text)?.bodyText ?: target.text
-                                                val snippet = cleanBase.replace('\n', ' ').trim().ifBlank { "Archivo" }.take(64)
-                                                "↩ ${target.senderName.ifBlank { "Contacto" }}: \"$snippet\"\n"
-                                            }.orEmpty()
-                                            val txt = replyPrefix + rawInput
-                                            replyToMessage = null
-                                            val bomb = selectedBombSec
-                                            selectedBombSec = null
-                                            messageDraft = ""
-                                            chatViewModel.sendMessageOrCommand(
-                                                chat = chat,
-                                                sender = currentUser,
-                                                senderPhone = privateUser?.phone,
-                                                rawText = txt,
-                                                bombDurationSec = bomb,
-                                                senderBank = "",
-                                                onMentionAssistant = { prompt ->
-                                                    assistantViewModel.clearTools()
-                                                    inChatAiState = InChatAiLaunchState(
-                                                        mode = InChatAiMode.QUICK_CHAT,
-                                                        prompt = prompt
-                                                    )
-                                                }
+                                val baseViewConfig = LocalViewConfiguration.current
+                                val sendLongPressConfig = remember(baseViewConfig) {
+                                    object : ViewConfiguration by baseViewConfig {
+                                        override val longPressTimeoutMillis: Long = 400L
+                                    }
+                                }
+                                Box(contentAlignment = Alignment.Center) {
+                                    SendLongPressQuickMenu(
+                                        visible = showSendQuickMenu && editingMessage == null,
+                                        onDismiss = { showSendQuickMenu = false },
+                                        onSelectLockedMessage = {
+                                            showLockedConfigSheetForSend = true
+                                        },
+                                        onSelectInvisibleInk = {
+                                            sendDraftWithOptionalUnlock(
+                                                MessageUnlockConfig(
+                                                    type = MessageUnlockType.INVISIBLE_INK,
+                                                    isUnlocked = false
+                                                )
                                             )
                                         }
-                                    },
-                                    enabled = messageDraft.isNotBlank(),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(VybGradientBrush)
-                                        .testTag("chat_send_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (editingMessage != null) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = if (editingMessage != null) "Guardar edición" else "Enviar mensaje",
-                                        tint = Color.White
                                     )
+                                    CompositionLocalProvider(LocalViewConfiguration provides sendLongPressConfig) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(VybGradientBrush)
+                                                .combinedClickable(
+                                                    enabled = messageDraft.isNotBlank(),
+                                                    onClick = { sendDraftWithOptionalUnlock(null) },
+                                                    onLongClick = {
+                                                        if (editingMessage == null && messageDraft.isNotBlank()) {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            showAttachmentSheet = false
+                                                            showBombTimerPicker = false
+                                                            showSendQuickMenu = true
+                                                        }
+                                                    }
+                                                )
+                                                .testTag("chat_send_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (editingMessage != null) Icons.Filled.Check else Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = if (editingMessage != null) "Guardar edición" else "Enviar mensaje (mantén presionado para opciones)",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
                                 }
                             } else {
                                 IconButton(
@@ -3654,7 +3881,14 @@ private fun ChatRoomScreen(
                             onOpenDocument = {},
                             onOpenLocation = { _, _, _ -> },
                             onOpenSharedContactChat = { _, _, _ -> },
-                            onVotePoll = {}
+                            onVotePoll = {},
+                            unlockNowMs = unlockClockNowMs,
+                            unlockUserCoords = unlockCheckLocation,
+                            isCheckingUnlockLocation = false,
+                            isUnlockingAnimation = false,
+                            isSenderQuickPreviewVisible = senderQuickPreviewIds[targetMsg.id] == true,
+                            onToggleSenderQuickPreview = {},
+                            onTapLockedCapsule = {}
                         )
                     }
                 }
@@ -3666,9 +3900,22 @@ private fun ChatRoomScreen(
                         enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.92f),
                         exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.92f)
                     ) {
+                        val canTransformUnread = MessageUnlockEvaluator.canTransformMessage(
+                            message = targetMsg,
+                            currentUid = currentUser.userId,
+                            chat = chat
+                        )
+                        val isLockedOrHiddenForReceiver = targetMsg.senderId != currentUser.userId && (
+                            targetMsg.unlockConfig?.isActiveLocked() == true ||
+                                targetMsg.unlockConfig?.isInvisibleInk() == true
+                            )
                         SpotlightQuickActionsCard(
                             message = targetMsg,
                             canDeleteForEveryone = targetMsg.senderId == currentUser.userId && targetMsg.deletedForEveryone != true,
+                            canTransformUnread = canTransformUnread,
+                            canCopyText = targetMsg.text.isNotBlank() &&
+                                targetMsg.deletedForEveryone != true &&
+                                !isLockedOrHiddenForReceiver,
                             onReply = {
                                 editingMessage = null
                                 replyToMessage = targetMsg
@@ -3678,6 +3925,10 @@ private fun ChatRoomScreen(
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("Mensaje VYB", targetMsg.text))
                                 Toast.makeText(context, "Mensaje copiado", Toast.LENGTH_SHORT).show()
+                                spotlightTarget = null
+                            },
+                            onTransformMessage = {
+                                transformModeTarget = targetMsg
                                 spotlightTarget = null
                             },
                             onDeleteForMe = {
@@ -3744,6 +3995,53 @@ private fun ChatRoomScreen(
                     requestLocationPermissionAndExecute(null)
                 },
                 onDismiss = { showLiveLocationMapSheet = false }
+            )
+        }
+
+        if (showLockedConfigSheetForSend) {
+            LockedMessageConfigSheet(
+                isTransformMode = false,
+                onDismiss = { showLockedConfigSheetForSend = false },
+                onConfirm = { unlockConfig ->
+                    showLockedConfigSheetForSend = false
+                    sendDraftWithOptionalUnlock(unlockConfig)
+                }
+            )
+        }
+
+        transformModeTarget?.let { targetMsg ->
+            TransformUnreadMessageSheet(
+                onDismiss = { transformModeTarget = null },
+                onSelectInvisibleInk = {
+                    transformModeTarget = null
+                    chatViewModel.transformMessageUnlockConfig(
+                        chatId = chat.id,
+                        message = targetMsg,
+                        unlockConfig = MessageUnlockConfig(
+                            type = MessageUnlockType.INVISIBLE_INK,
+                            isUnlocked = false
+                        )
+                    )
+                },
+                onSelectLockedMessage = {
+                    transformModeTarget = null
+                    transformLockTarget = targetMsg
+                }
+            )
+        }
+
+        transformLockTarget?.let { targetMsg ->
+            LockedMessageConfigSheet(
+                isTransformMode = true,
+                onDismiss = { transformLockTarget = null },
+                onConfirm = { unlockConfig ->
+                    transformLockTarget = null
+                    chatViewModel.transformMessageUnlockConfig(
+                        chatId = chat.id,
+                        message = targetMsg,
+                        unlockConfig = unlockConfig
+                    )
+                }
             )
         }
     }
@@ -4991,7 +5289,14 @@ private fun ChatMessageBubbleBody(
     onOpenDocument: (ChatMessage) -> Unit,
     onOpenLocation: (Double, Double, String) -> Unit,
     onOpenSharedContactChat: (String, String, String?) -> Unit,
-    onVotePoll: (Int) -> Unit
+    onVotePoll: (Int) -> Unit,
+    unlockNowMs: Long = System.currentTimeMillis(),
+    unlockUserCoords: Pair<Double, Double>? = null,
+    isCheckingUnlockLocation: Boolean = false,
+    isUnlockingAnimation: Boolean = false,
+    isSenderQuickPreviewVisible: Boolean = false,
+    onToggleSenderQuickPreview: () -> Unit = {},
+    onTapLockedCapsule: () -> Unit = {}
 ) {
     val vybColors = LocalVybColors.current
     when (msg.messageType) {
@@ -5497,10 +5802,67 @@ private fun ChatMessageBubbleBody(
                                 msg.text
                             }
                             if (displayBodyText.isNotBlank()) {
-                                QuotedOrPlainMessageText(
-                                    rawText = displayBodyText,
-                                    useDarkGlassForeground = useDarkGlassForeground
-                                )
+                                val unlockCfg = msg.unlockConfig
+                                when {
+                                    !isMediaAttachment && unlockCfg != null && unlockCfg.isKeyLocked() -> {
+                                        AnimatedContent(
+                                            targetState = unlockCfg.isActiveLocked(),
+                                            transitionSpec = {
+                                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.94f)) togetherWith
+                                                    (fadeOut(tween(180)) + scaleOut(targetScale = 0.94f))
+                                            },
+                                            label = "locked_to_normal_morph"
+                                        ) { isLocked ->
+                                            if (isLocked) {
+                                                LockedMessageCapsuleContent(
+                                                    messageId = msg.id,
+                                                    config = unlockCfg,
+                                                    isMine = isMine,
+                                                    useDarkGlassForeground = useDarkGlassForeground,
+                                                    nowMs = unlockNowMs,
+                                                    currentUserCoords = unlockUserCoords,
+                                                    isCheckingLocation = isCheckingUnlockLocation,
+                                                    isUnlockingAnimation = isUnlockingAnimation,
+                                                    isSenderPreviewExpanded = isSenderQuickPreviewVisible,
+                                                    onToggleSenderPreview = onToggleSenderQuickPreview,
+                                                    onTapCapsule = {
+                                                        if (!isSpotlightPreview) onTapLockedCapsule()
+                                                    },
+                                                    senderPreviewTextContent = {
+                                                        QuotedOrPlainMessageText(
+                                                            rawText = displayBodyText,
+                                                            useDarkGlassForeground = useDarkGlassForeground
+                                                        )
+                                                    }
+                                                )
+                                            } else {
+                                                QuotedOrPlainMessageText(
+                                                    rawText = displayBodyText,
+                                                    useDarkGlassForeground = useDarkGlassForeground
+                                                )
+                                            }
+                                        }
+                                    }
+                                    !isMediaAttachment && unlockCfg != null && unlockCfg.isInvisibleInk() -> {
+                                        InvisibleInkTextContainer(
+                                            messageId = msg.id,
+                                            isMine = isMine,
+                                            isSpotlightPreview = isSpotlightPreview,
+                                            isSenderQuickPreviewVisible = isMine && isSenderQuickPreviewVisible
+                                        ) {
+                                            QuotedOrPlainMessageText(
+                                                rawText = displayBodyText,
+                                                useDarkGlassForeground = useDarkGlassForeground
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        QuotedOrPlainMessageText(
+                                            rawText = displayBodyText,
+                                            useDarkGlassForeground = useDarkGlassForeground
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -5517,6 +5879,31 @@ private fun ChatMessageBubbleBody(
                                 remainingSecFloat = remainingBombSecFloat,
                                 stage = bombStage
                             )
+                        }
+                        if (isMine && !isSpotlightPreview && msg.unlockConfig?.isInvisibleInk() == true) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onToggleSenderQuickPreview)
+                                    .testTag("ink_sender_preview_${msg.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSenderQuickPreviewVisible) {
+                                        Icons.Outlined.VisibilityOff
+                                    } else {
+                                        Icons.Outlined.Visibility
+                                    },
+                                    contentDescription = if (isSenderQuickPreviewVisible) {
+                                        "Ocultar vista previa"
+                                    } else {
+                                        "Vista previa rápida"
+                                    },
+                                    tint = Color.White.copy(alpha = 0.82f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                         MetaTimestampAndChecks(overPhoto = false)
                     }
@@ -6007,8 +6394,11 @@ private fun PollBubbleContent(
 private fun SpotlightQuickActionsCard(
     message: ChatMessage,
     canDeleteForEveryone: Boolean,
+    canTransformUnread: Boolean,
+    canCopyText: Boolean,
     onReply: () -> Unit,
     onCopy: () -> Unit,
+    onTransformMessage: () -> Unit,
     onDeleteForMe: () -> Unit,
     onRequestDeleteForEveryone: () -> Unit
 ) {
@@ -6031,7 +6421,7 @@ private fun SpotlightQuickActionsCard(
                 testTag = "menu_action_reply",
                 onClick = onReply
             )
-            if (message.text.isNotBlank() && message.deletedForEveryone != true) {
+            if (canCopyText) {
                 FloatingMenuActionRow(
                     icon = Icons.Filled.ContentCopy,
                     title = "Copiar texto",
@@ -6039,6 +6429,16 @@ private fun SpotlightQuickActionsCard(
                     tint = MaterialTheme.colorScheme.onSurface,
                     testTag = "menu_action_copy",
                     onClick = onCopy
+                )
+            }
+            if (canTransformUnread) {
+                FloatingMenuActionRow(
+                    icon = Icons.Filled.AutoFixHigh,
+                    title = "Transformar mensaje",
+                    subtitle = "Tinta invisible o mensaje con llave",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    testTag = "menu_action_transform",
+                    onClick = onTransformMessage
                 )
             }
             HorizontalDivider(

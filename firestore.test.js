@@ -2416,6 +2416,224 @@ test("Posts allow custom VYB reactions per user and reject spoofing or unknown r
   );
 });
 
+test("UnlockConfig: invisible ink, key-locked messages, unread transform, and receiver permanent unlock", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alicia", [BOB_UID]: "Bob" },
+      chatType: "direct",
+      lastMessageText: "🔑 Mensaje con llave",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 1 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 1. Alice sends an invisible ink message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_ink").set({
+      chatId: "chat_unlock",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Secreto con tinta invisible",
+      unlockConfig: { type: "INVISIBLE_INK", isUnlocked: false },
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Reject creating a message already marked isUnlocked=true
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_bad_open").set({
+      chatId: "chat_unlock",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Forjado",
+      unlockConfig: { type: "TIME", unlockTimestamp: Date.now() - 10000, isUnlocked: true },
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Alice sends normal unread message, then transforms it into TIME_AND_LOCATION lock
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").set({
+      chatId: "chat_unlock",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Sorpresa en Cartago",
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot transform Alice's message
+  await assertFails(
+    bobDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
+      unlockConfig: { type: "INVISIBLE_INK", isUnlocked: false },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Alice CAN transform her own unread message (readBy only has ALICE_UID)
+  const pastUnlockMs = Date.now() - 60000;
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
+      unlockConfig: {
+        type: "TIME_AND_LOCATION",
+        unlockTimestamp: pastUnlockMs,
+        targetLat: 9.8644,
+        targetLng: -83.9194,
+        radiusMeters: 150,
+        targetLabel: "Cartago",
+        isUnlocked: false,
+      },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // 4. Once Bob marks a message read, Alice CANNOT transform it anymore
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_read").set({
+      chatId: "chat_unlock",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Ya lo leiste",
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_read").update({
+      readBy: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_read").update({
+      unlockConfig: { type: "INVISIBLE_INK", isUnlocked: false },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // 5. Time-locked message in the future CANNOT be unlocked early by Bob
+  const futureUnlockMs = Date.now() + 3600000;
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_future").set({
+      chatId: "chat_unlock",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Abre en 1 hora",
+      unlockConfig: { type: "TIME", unlockTimestamp: futureUnlockMs, isUnlocked: false },
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_future").update({
+      unlockConfig: { type: "TIME", unlockTimestamp: futureUnlockMs, isUnlocked: true },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // 6. Sender cannot self-unlock her own locked message; outsider cannot unlock; tampering targetLat fails
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
+      unlockConfig: {
+        type: "TIME_AND_LOCATION",
+        unlockTimestamp: pastUnlockMs,
+        targetLat: 9.8644,
+        targetLng: -83.9194,
+        radiusMeters: 150,
+        targetLabel: "Cartago",
+        isUnlocked: true,
+      },
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
+      unlockConfig: {
+        type: "TIME_AND_LOCATION",
+        unlockTimestamp: pastUnlockMs,
+        targetLat: 10.0,
+        targetLng: -83.9194,
+        radiusMeters: 150,
+        targetLabel: "Cartago",
+        isUnlocked: true,
+      },
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
+      unlockConfig: {
+        type: "TIME_AND_LOCATION",
+        unlockTimestamp: pastUnlockMs,
+        targetLat: 9.8644,
+        targetLng: -83.9194,
+        radiusMeters: 150,
+        targetLabel: "Cartago",
+        isUnlocked: true,
+      },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // 7. Bob CAN permanently unlock msg_transform when timestamp has passed and immutable fields match
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
+      unlockConfig: {
+        type: "TIME_AND_LOCATION",
+        unlockTimestamp: pastUnlockMs,
+        targetLat: 9.8644,
+        targetLng: -83.9194,
+        radiusMeters: 150,
+        targetLabel: "Cartago",
+        isUnlocked: true,
+      },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // 8. Deleting a locked message for everyone succeeds
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_future").update({
+      deletedForEveryone: true,
+      text: "",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+
 
 
 
