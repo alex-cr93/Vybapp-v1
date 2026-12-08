@@ -74,9 +74,14 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          set -euo pipefail
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Using GOOGLE_SERVICES_JSON_BASE64 from GitHub Secrets..."
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            CLEAN_GS_B64=$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | sed 's/^GOOGLE_SERVICES_JSON_BASE64:[[:space:]]*//' | tr -d '[:space:]')
+            if ! printf '%s' "$CLEAN_GS_B64" | base64 -d > app/google-services.json 2>/dev/null; then
+              echo "::error::GOOGLE_SERVICES_JSON_BASE64 no es un Base64 válido. Verifica que copiaste el texto completo sin caracteres extra."
+              exit 1
+            fi
             echo "FIREBASE_JSON_SOURCE=GitHub Secret (GOOGLE_SERVICES_JSON_BASE64)" >> "$GITHUB_ENV"
           elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "Using GOOGLE_SERVICES_JSON from GitHub Secrets..."
@@ -133,17 +138,59 @@ jobs:
               exit 1
             fi
 
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            # Strip any accidental label prefix or whitespace/newlines copied on mobile
+            CLEAN_KS_B64=$(printf '%s' "$KEYSTORE_BASE64" | sed 's/^[[:space:]]*KEYSTORE_BASE64:[[:space:]]*//' | tr -d '[:space:]')
+            if ! printf '%s' "$CLEAN_KS_B64" | base64 -d > my-upload-key.jks 2>/dev/null; then
+              echo "::error::El secreto KEYSTORE_BASE64 contiene caracteres Base64 inválidos. Copia el contenido completo del archivo KEYSTORE_BASE64.txt sin textos adicionales."
+              exit 1
+            fi
             if [ ! -s my-upload-key.jks ]; then
               echo "::error::El secreto KEYSTORE_BASE64 está vacío o corrupto al decodificar my-upload-key.jks."
               exit 1
             fi
 
-            if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
-              echo "::error::No se encontró el alias 'upload' o la contraseña STORE_PASSWORD no coincide en my-upload-key.jks. El keystore Release de VYB debe usar alias 'upload'."
+            # Auto-heal accidental leading/trailing spaces or label prefixes in STORE_PASSWORD / KEY_PASSWORD
+            TRIMMED_STORE_PASS=$(printf '%s' "$STORE_PASSWORD" | sed 's/^[[:space:]]*STORE_PASSWORD:[[:space:]]*//' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            TRIMMED_KEY_PASS=$(printf '%s' "$KEY_PASSWORD" | sed 's/^[[:space:]]*KEY_PASSWORD:[[:space:]]*//' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -n "$TRIMMED_STORE_PASS" ] && echo "::add-mask::$TRIMMED_STORE_PASS"
+            [ -n "$TRIMMED_KEY_PASS" ] && echo "::add-mask::$TRIMMED_KEY_PASS"
+
+            EFFECTIVE_STORE_PASS=""
+            KEYTOOL_ERR=""
+            if KEYTOOL_LIST_OUT=$(keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" 2>&1); then
+              EFFECTIVE_STORE_PASS="$STORE_PASSWORD"
+            elif [ -n "$TRIMMED_STORE_PASS" ] && KEYTOOL_LIST_OUT=$(keytool -list -keystore my-upload-key.jks -storepass "$TRIMMED_STORE_PASS" 2>&1); then
+              EFFECTIVE_STORE_PASS="$TRIMMED_STORE_PASS"
+              echo "Nota: se limpiaron espacios sobrantes en STORE_PASSWORD automáticamente."
+            else
+              KEYTOOL_ERR="$KEYTOOL_LIST_OUT"
+              KS_BYTES=$(wc -c < my-upload-key.jks | tr -d '[:space:]')
+              echo "::error::No se pudo abrir my-upload-key.jks (${KS_BYTES} bytes) con STORE_PASSWORD. Detalle de keytool: ${KEYTOOL_ERR}. Verifica que KEYSTORE_BASE64 y STORE_PASSWORD pertenezcan al MISMO archivo .jks (sin espacios ni saltos extra)."
               exit 1
             fi
 
+            EFFECTIVE_KEY_PASS="${TRIMMED_KEY_PASS:-$EFFECTIVE_STORE_PASS}"
+
+            # Check if alias 'upload' exists; if the keystore uses another single alias, re-alias the temp CI file to 'upload' (keeps identical SHA-1/SHA-256!)
+            if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$EFFECTIVE_STORE_PASS" >/dev/null 2>&1; then
+              DETECTED_ALIAS=$(echo "$KEYTOOL_LIST_OUT" | grep -i "PrivateKeyEntry" | head -n 1 | awk -F',' '{print $1}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)
+              if [ -n "$DETECTED_ALIAS" ]; then
+                echo "Alias detectado en keystore: '${DETECTED_ALIAS}'. Ajustando alias temporal a 'upload' sin alterar la clave ni el SHA-1..."
+                if ! keytool -changealias -keystore my-upload-key.jks -alias "$DETECTED_ALIAS" -destalias upload -storepass "$EFFECTIVE_STORE_PASS" -keypass "$EFFECTIVE_KEY_PASS" >/dev/null 2>&1; then
+                  if ! keytool -changealias -keystore my-upload-key.jks -alias "$DETECTED_ALIAS" -destalias upload -storepass "$EFFECTIVE_STORE_PASS" -keypass "$EFFECTIVE_STORE_PASS" >/dev/null 2>&1; then
+                    echo "::error::El keystore se abrió correctamente (alias encontrado: '${DETECTED_ALIAS}'), pero KEY_PASSWORD no coincide con la clave privada. Verifica el secreto KEY_PASSWORD en GitHub."
+                    exit 1
+                  fi
+                  EFFECTIVE_KEY_PASS="$EFFECTIVE_STORE_PASS"
+                fi
+              else
+                echo "::error::El keystore se abrió correctamente pero no contiene ninguna clave privada (PrivateKeyEntry) ni el alias 'upload'. Genera el keystore con el workflow 'Generate Permanent VYB Release Keystore'."
+                exit 1
+              fi
+            fi
+
+            echo "RESOLVED_STORE_PASSWORD=$EFFECTIVE_STORE_PASS" >> "$GITHUB_ENV"
+            echo "RESOLVED_KEY_PASSWORD=$EFFECTIVE_KEY_PASS" >> "$GITHUB_ENV"
             echo "BUILD_VARIANT=release" >> "$GITHUB_ENV"
             echo "ACTIVE_KEYSTORE_PATH=$PWD/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "SIGNING_SOURCE=GitHub Secret (KEYSTORE_BASE64 Release Permanente)" >> "$GITHUB_ENV"
@@ -155,7 +202,7 @@ jobs:
 
       - name: Verify Firebase package & strict SHA-1 lock (Fail-Fast)
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          STORE_PASSWORD: ${{ env.RESOLVED_STORE_PASSWORD }}
           PINNED_DEBUG_SHA1: "7F:B0:D9:83:7B:9B:23:1B:EF:DA:31:F0:59:7B:0F:13:99:24:49:A6"
           EXPECTED_SHA1_OVERRIDE: ${{ secrets.EXPECTED_SHA1 }}
         run: |
@@ -180,7 +227,7 @@ jobs:
               echo "::error::BLOQUEO DE SHA-1 REQUERIDO EN RELEASE: agrega el secreto EXPECTED_SHA1 en GitHub Secrets con exactamente este valor: $SHA1_COLON (y registra también SHA-256: $SHA256_COLON en Firebase Console). Esto garantiza que la firma nunca cambie accidentalmente."
               exit 1
             fi
-            EXPECTED_SHA1="$EXPECTED_SHA1_OVERRIDE"
+            EXPECTED_SHA1=$(printf '%s' "$EXPECTED_SHA1_OVERRIDE" | grep -oE '([0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}' | head -n 1 || printf '%s' "$EXPECTED_SHA1_OVERRIDE")
           else
             EXPECTED_SHA1="$PINNED_DEBUG_SHA1"
           fi
@@ -244,8 +291,8 @@ jobs:
 
       - name: Build and sign VYB APK
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ env.RESOLVED_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ env.RESOLVED_KEY_PASSWORD }}
           VYB_VERSION_CODE: ${{ env.VYB_VERSION_CODE }}
           VYB_VERSION_NAME: ${{ env.VYB_VERSION_NAME }}
         run: |
