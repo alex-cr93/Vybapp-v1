@@ -1,0 +1,118 @@
+package com.example
+
+import android.content.Intent
+import com.example.core.NotificationHelper
+import com.example.ui.components.computeWaveformSeekFraction
+import com.example.ui.components.generateVoiceWaveformAmplitudes
+import com.example.ui.components.resolveFeedCapsuleReaction
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class VybUiAndPushFixesTest {
+
+    @Test
+    fun feedCapsuleReaction_prefersUserOwnReactionOverHigherVotedReaction() {
+        val reactions = mapOf(
+            "que_chiva" to listOf("u2", "u3", "u4"),
+            "buena_vibra" to listOf("u1")
+        )
+        val state = resolveFeedCapsuleReaction(
+            reactions = reactions,
+            likedBy = listOf("u2"),
+            currentUserId = "u1"
+        )
+        assertEquals("buena_vibra", state.myReaction?.key)
+        assertEquals("buena_vibra", state.displayReaction?.key)
+        assertEquals(4, state.totalCount)
+    }
+
+    @Test
+    fun feedCapsuleReaction_fallsBackToTopReactionWhenUserHasNotReacted() {
+        val reactions = mapOf(
+            "pura_vida" to listOf("u2"),
+            "que_rajado" to listOf("u3", "u4", "u5")
+        )
+        val state = resolveFeedCapsuleReaction(
+            reactions = reactions,
+            likedBy = listOf("u6"),
+            currentUserId = "u1"
+        )
+        assertNull(state.myReaction)
+        assertEquals("que_rajado", state.displayReaction?.key)
+        assertEquals(5, state.totalCount)
+    }
+
+    @Test
+    fun feedCapsuleReaction_returnsNullDisplayReactionWhenEmpty() {
+        val state = resolveFeedCapsuleReaction(
+            reactions = emptyMap(),
+            likedBy = emptyList(),
+            currentUserId = "u1"
+        )
+        assertNull(state.myReaction)
+        assertNull(state.displayReaction)
+        assertEquals(0, state.totalCount)
+    }
+
+    @Test
+    fun voiceWaveformAmplitudes_areDeterministicOrganicAndBounded() {
+        val barsA1 = generateVoiceWaveformAmplitudes("msg_voice_001", barCount = 32)
+        val barsA2 = generateVoiceWaveformAmplitudes("msg_voice_001", barCount = 32)
+        val barsB = generateVoiceWaveformAmplitudes("msg_voice_999", barCount = 32)
+
+        assertEquals(32, barsA1.size)
+        assertEquals(barsA1, barsA2)
+        assertNotEquals(barsA1, barsB)
+        assertTrue(barsA1.all { it in 0.18f..1.0f })
+        assertTrue(barsA1.distinct().size > 10)
+    }
+
+    @Test
+    fun voiceWaveformSeekFraction_clampsBoundsAndHandlesZeroWidth() {
+        assertEquals(0f, computeWaveformSeekFraction(50f, 0f), 0.0001f)
+        assertEquals(0f, computeWaveformSeekFraction(-12f, 200f), 0.0001f)
+        assertEquals(0.5f, computeWaveformSeekFraction(100f, 200f), 0.0001f)
+        assertEquals(1f, computeWaveformSeekFraction(250f, 200f), 0.0001f)
+    }
+
+    @Test
+    fun extractNavTarget_parsesRawFcmSystemTrayChatExtras() {
+        val intent = Intent().apply {
+            putExtra("chatId", "chat_abc_123")
+            putExtra("channelType", "chat")
+        }
+        val target = NotificationHelper.extractNavTarget(intent)
+        assertNotNull(target)
+        assertEquals("chat_abc_123", target?.targetChatId)
+        assertFalse(target?.openRequestsTab == true)
+        assertFalse(target?.openCallsTab == true)
+    }
+
+    @Test
+    fun extractNavTarget_parsesRawFcmSystemTrayCallAndRequestExtras() {
+        val callIntent = Intent().apply {
+            putExtra("openCalls", "true")
+            putExtra("channelType", "call")
+        }
+        val callTarget = NotificationHelper.extractNavTarget(callIntent)
+        assertNotNull(callTarget)
+        assertTrue(callTarget?.openCallsTab == true)
+
+        val reqIntent = Intent().apply {
+            putExtra("type", "request")
+        }
+        val reqTarget = NotificationHelper.extractNavTarget(reqIntent)
+        assertNotNull(reqTarget)
+        assertTrue(reqTarget?.openRequestsTab == true)
+    }
+}

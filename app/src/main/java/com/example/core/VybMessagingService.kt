@@ -65,6 +65,7 @@ class VybMessagingService : FirebaseMessagingService() {
         // Silent cancellation push when caller hangs up while callee's app is closed
         if (rawType == "call_cancel" && callId != null) {
             NotificationHelper.cancelNotification(appContext, "call_$callId".hashCode())
+            NotificationHelper.cancelNotificationsByTag(appContext, "call_$callId")
             return
         }
 
@@ -119,53 +120,61 @@ class VybMessagingService : FirebaseMessagingService() {
         }
 
         runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(8_000L) {
-                val prefs = PreferencesStore(appContext)
-                val mutedChatIds = runCatching { prefs.getMutedChatIds() }.getOrDefault(emptySet())
-                val (soundEnabled, callAlertsEnabled) = runCatching { prefs.getAlertPreferences() }
-                    .getOrDefault(true to true)
+            val prefs = PreferencesStore(appContext)
+            val mutedChatIds = runCatching {
+                withTimeoutOrNull(2_000L) { prefs.getMutedChatIds() }
+            }.getOrNull().orEmpty()
+            val (soundEnabled, callAlertsEnabled) = runCatching {
+                withTimeoutOrNull(2_000L) { prefs.getAlertPreferences() }
+            }.getOrNull() ?: (true to true)
 
-                val allowedByPrefs = when (channelType) {
-                    "call" -> callAlertsEnabled
-                    "request" -> soundEnabled
-                    else -> NotificationHelper.shouldNotifyChatMessage(
-                        chatId = targetChatId,
-                        mutedChatIds = mutedChatIds,
-                        soundEnabled = soundEnabled,
-                        isAppForeground = ActiveChatTracker.isAppForeground,
-                        activeVisibleChatId = ActiveChatTracker.activeChatId
+            val allowedByPrefs = when (channelType) {
+                "call" -> callAlertsEnabled
+                "request" -> soundEnabled
+                else -> NotificationHelper.shouldNotifyChatMessage(
+                    chatId = targetChatId,
+                    mutedChatIds = mutedChatIds,
+                    soundEnabled = soundEnabled,
+                    isAppForeground = ActiveChatTracker.isAppForeground,
+                    activeVisibleChatId = ActiveChatTracker.activeChatId
+                )
+            }
+
+            if (allowedByPrefs && NotificationHelper.hasNotificationPermission(appContext)) {
+                val shouldNotify = runCatching {
+                    withTimeoutOrNull(1_500L) { prefs.markEventNotifiedIfNew(eventKey) }
+                }.getOrNull() ?: true
+
+                if (shouldNotify) {
+                    val serverUnread = data["unreadCount"]?.toIntOrNull()?.takeIf { it > 0 }
+                    val resolvedUnreadCount = if (channelType == "call") {
+                        1
+                    } else if (serverUnread != null) {
+                        runCatching { withTimeoutOrNull(1_000L) { prefs.setUnreadBadgeCount(serverUnread) } }
+                        serverUnread
+                    } else {
+                        runCatching { withTimeoutOrNull(1_000L) { prefs.incrementUnreadBadgeCount() } }
+                            .getOrNull() ?: 1
+                    }
+                    NotificationHelper.showNotification(
+                        context = appContext,
+                        channelType = channelType,
+                        title = title,
+                        body = body,
+                        notificationId = eventKey.hashCode(),
+                        targetChatId = targetChatId,
+                        openRequestsTab = openRequests,
+                        openCallsTab = openCalls,
+                        unreadCount = resolvedUnreadCount
                     )
                 }
+            }
 
-                if (allowedByPrefs && NotificationHelper.hasNotificationPermission(appContext)) {
-                    val shouldNotify = prefs.markEventNotifiedIfNew(eventKey)
-                    if (shouldNotify) {
-                        val serverUnread = data["unreadCount"]?.toIntOrNull()?.takeIf { it > 0 }
-                        val resolvedUnreadCount = if (channelType == "call") {
-                            1
-                        } else if (serverUnread != null) {
-                            prefs.setUnreadBadgeCount(serverUnread)
-                            serverUnread
-                        } else {
-                            prefs.incrementUnreadBadgeCount()
-                        }
-                        NotificationHelper.showNotification(
-                            context = appContext,
-                            channelType = channelType,
-                            title = title,
-                            body = body,
-                            notificationId = eventKey.hashCode(),
-                            targetChatId = targetChatId,
-                            openRequestsTab = openRequests,
-                            openCallsTab = openCalls,
-                            unreadCount = resolvedUnreadCount
-                        )
-                    }
-                }
-                if (targetChatId != null &&
-                    channelType in setOf("chat", "sinpe", "buzz") &&
-                    currentUid != null
-                ) {
+            if (targetChatId != null &&
+                channelType in setOf("chat", "sinpe", "buzz") &&
+                currentUid != null
+            ) {
+                withTimeoutOrNull(4_000L) {
                     runCatching {
                         ChatRepository(appContext).acknowledgeChatDelivered(
                             chatId = targetChatId,

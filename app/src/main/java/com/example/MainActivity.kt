@@ -992,6 +992,9 @@ private fun VybMainScaffold(
                 Lifecycle.Event.ON_START -> {
                     isAppInForeground = true
                     ActiveChatTracker.isAppForeground = true
+                    scope.launch {
+                        PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
@@ -1095,10 +1098,13 @@ private fun VybMainScaffold(
         }
     }
 
-    LaunchedEffect(privateUser?.userId, cachedFcmToken) {
+    LaunchedEffect(privateUser?.userId, privateUser?.fcmToken, cachedFcmToken) {
+        val currentPrivate = privateUser ?: return@LaunchedEffect
         val token = cachedFcmToken
-        if (privateUser != null && !token.isNullOrBlank() && privateUser.fcmToken != token) {
+        if (!token.isNullOrBlank() && currentPrivate.fcmToken != token) {
             userRepo.saveFcmToken(token)
+        } else if (currentPrivate.fcmToken.isNullOrBlank()) {
+            PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
         }
     }
 

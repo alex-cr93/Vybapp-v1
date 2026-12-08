@@ -1511,13 +1511,13 @@ private fun LoginMethodRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .background(
                     if (isLinked) vybColors.sageContainer else vybColors.nestedSurface
@@ -1528,56 +1528,77 @@ private fun LoginMethodRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (isLinked) vybColors.sageGreen else vybColors.secondaryText,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isLinked) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = vybColors.sageContainer,
-                        border = BorderStroke(0.75.dp, vybColors.sageGreen.copy(alpha = 0.5f)),
-                        modifier = Modifier.testTag("${testTagPrefix}_linked_badge")
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = vybColors.secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isLinked) {
+                Spacer(Modifier.height(2.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = vybColors.sageContainer,
+                    border = BorderStroke(0.75.dp, vybColors.sageGreen.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("${testTagPrefix}_linked_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(vybColors.sageGreen)
+                        )
                         Text(
                             text = "Vinculado",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = vybColors.sageGreen,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = vybColors.secondaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
         if (isLinked) {
             if (canUnlink) {
                 TextButton(
                     onClick = onUnlink,
                     enabled = !isBusy,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("${testTagPrefix}_unlink_button")
                 ) {
-                    Text("Desvincular", color = vybColors.missedAccent)
+                    Text(
+                        text = "Desvincular",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = vybColors.missedAccent,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         } else {
@@ -1585,12 +1606,18 @@ private fun LoginMethodRow(
                 onClick = onLink,
                 enabled = !isBusy,
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("${testTagPrefix}_link_button")
             ) {
-                Text("Vincular", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "Vincular",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

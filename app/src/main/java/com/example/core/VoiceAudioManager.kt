@@ -107,6 +107,7 @@ class VoicePlaybackManager {
     fun play(
         key: String,
         file: File,
+        initialSeekFraction: Float = 0f,
         onPreparedDurationMs: (Int) -> Unit = {},
         onCompleted: () -> Unit = {},
         onError: (String) -> Unit = {}
@@ -131,7 +132,12 @@ class VoicePlaybackManager {
                     true
                 }
                 prepare()
-                onPreparedDurationMs(duration.coerceAtLeast(1000))
+                val safeDuration = duration.coerceAtLeast(1000)
+                onPreparedDurationMs(safeDuration)
+                val clampedFraction = initialSeekFraction.coerceIn(0f, 0.98f)
+                if (clampedFraction > 0.01f) {
+                    seekTo((safeDuration * clampedFraction).toInt().coerceIn(0, safeDuration))
+                }
                 start()
             }
             player = mp
@@ -140,6 +146,19 @@ class VoicePlaybackManager {
             Log.e(TAG, "Failed to play audio", e)
             stop()
             onError("No se pudo reproducir el audio.")
+        }
+    }
+
+    fun seekToFraction(fraction: Float): Int {
+        val mp = player ?: return 0
+        return try {
+            val total = mp.duration.coerceAtLeast(1)
+            val targetMs = (total * fraction.coerceIn(0f, 1f)).toInt().coerceIn(0, total)
+            mp.seekTo(targetMs)
+            targetMs
+        } catch (e: Exception) {
+            Log.w(TAG, "Seek failed: ${e.message}")
+            currentPositionMs()
         }
     }
 

@@ -6,6 +6,41 @@ admin.initializeApp();
 
 const DATABASE_ID = "ai-studio-android-vyb-b1f7dbb7-9d46-4609-8c96-2ec46e3c990e";
 
+function resolveAndroidChannelId(channelType) {
+  switch (channelType) {
+    case "call":
+      return "vyb_calls_channel";
+    case "sinpe":
+      return "vyb_sinpe_channel";
+    case "request":
+      return "vyb_requests_channel";
+    case "buzz":
+      return "vyb_buzz_channel";
+    default:
+      return "vyb_messages_channel";
+  }
+}
+
+function resolveUnlockPreviewBody(msg) {
+  const cfg = msg && msg.unlockConfig;
+  if (!cfg || typeof cfg !== "object" || cfg.isUnlocked === true) {
+    return null;
+  }
+  const uType = String(cfg.type || "").trim().toLowerCase();
+  switch (uType) {
+    case "invisible_ink":
+      return "🌫️ Tinta invisible";
+    case "time_lock":
+      return "🔒 Mensaje con llave de tiempo";
+    case "location_lock":
+      return "🔒 Mensaje con llave de lugar";
+    case "time_and_location_lock":
+      return "🔒 Mensaje con llave de tiempo y lugar";
+    default:
+      return null;
+  }
+}
+
 async function computeTotalUnreadForUser(db, uid, mutedChats) {
   try {
     const snap = await db
@@ -30,7 +65,7 @@ async function computeTotalUnreadForUser(db, uid, mutedChats) {
   }
 }
 
-async function dispatchHighPriorityDataPush(
+async function dispatchHighPriorityPush(
   db,
   recipientUids,
   senderId,
@@ -57,11 +92,13 @@ async function dispatchHighPriorityDataPush(
     if (senderId && blocked.includes(senderId)) continue;
 
     const mutedChats = Array.isArray(priv.mutedChatIds) ? priv.mutedChatIds : [];
-    if (chatIdForMuteCheck && channelType !== "call" && channelType !== "call_cancel") {
+    const isCallChannel = channelType === "call" || channelType === "call_cancel";
+    if (chatIdForMuteCheck && !isCallChannel) {
       if (mutedChats.includes(chatIdForMuteCheck)) continue;
     }
 
-    if ((channelType === "call" || channelType === "call_cancel") && priv.callAlertsEnabled === false) continue;
+    if (isCallChannel && priv.callAlertsEnabled === false) continue;
+    if (!isCallChannel && priv.soundEnabled === false) continue;
 
     if (typeof priv.fcmToken === "string" && priv.fcmToken.trim()) {
       const cleanToken = priv.fcmToken.trim();
@@ -85,28 +122,65 @@ async function dispatchHighPriorityDataPush(
     }
   }
 
-  const ttlMs = channelType === "call" || channelType === "call_cancel" ? 45 * 1000 : 3600 * 1000;
+  const isSilentCancel = channelType === "call_cancel";
+  const ttlMs = channelType === "call" || isSilentCancel ? 45 * 1000 : 24 * 3600 * 1000;
+  const androidChannelId = resolveAndroidChannelId(channelType);
+
   const messages = await Promise.all(
     deliveries.map(async (item) => {
       const perUserData = { ...baseStringData };
+      let unreadTotal = null;
       if (includeUnreadBadge) {
-        const unreadTotal = await computeTotalUnreadForUser(db, item.uid, item.mutedChats);
+        unreadTotal = await computeTotalUnreadForUser(db, item.uid, item.mutedChats);
         perUserData.unreadCount = String(unreadTotal);
       }
-      return {
+
+      const androidConfig = {
+        priority: "high",
+        ttl: ttlMs,
+        directBootOk: true,
+      };
+
+      const message = {
         token: item.token,
         data: perUserData,
-        android: {
-          priority: "high",
-          ttl: ttlMs,
-          directBootOk: true,
-        },
+        android: androidConfig,
       };
+
+      // Hybrid notification + data payload guarantees immediate OS-level delivery via
+      // Google Play Services even when the app is completely closed, swiped away, or in Doze mode,
+      // while still invoking VybMessagingService.onMessageReceived() when in foreground.
+      if (!isSilentCancel) {
+        const notifTitle = perUserData.title || "VYB";
+        const notifBody = perUserData.body || "Tienes una notificación nueva en VYB";
+        const tag =
+          channelType === "call" && perUserData.callId
+            ? `call_${perUserData.callId}`
+            : perUserData.chatId
+              ? `chat_${perUserData.chatId}`
+              : perUserData.eventId || undefined;
+
+        message.notification = {
+          title: notifTitle,
+          body: notifBody,
+        };
+        androidConfig.notification = {
+          channelId: androidChannelId,
+          icon: "ic_vyb_notification",
+          color: "#2563EB",
+          priority: channelType === "call" ? "max" : "high",
+          visibility: channelType === "call" ? "public" : "private",
+          defaultSound: true,
+          defaultVibrateTimings: true,
+          ...(tag ? { tag } : {}),
+          ...(unreadTotal ? { notificationCount: unreadTotal } : {}),
+        };
+      }
+
+      return message;
     })
   );
 
-  // Data-only payload with high Android priority guarantees VybMessagingService.onMessageReceived()
-  // executes reliably even when the app is in background or killed state.
   const response = await admin.messaging().sendEach(messages);
 
   if (response.failureCount > 0) {
@@ -168,9 +242,12 @@ exports.sendChatMessagePush = onDocumentCreated(
 
     const msgType = msg.messageType || "text";
     let channelType = "chat";
-    let body = (msg.text || "Tienes un mensaje nuevo").slice(0, 200);
+    const unlockPreview = resolveUnlockPreviewBody(msg);
+    let body = unlockPreview || (msg.text || "Tienes un mensaje nuevo").slice(0, 200);
 
-    if (msgType === "buzz") {
+    if (unlockPreview) {
+      channelType = "chat";
+    } else if (msgType === "buzz") {
       channelType = "buzz";
       body = `${senderName} te envió un bip`;
     } else if (msgType === "sinpe" || msgType === "bill_split") {
@@ -194,7 +271,7 @@ exports.sendChatMessagePush = onDocumentCreated(
       body = (msg.aiSummaryTopic ? `Resumen: ${msg.aiSummaryTopic}` : "Resumen del chat").slice(0, 200);
     }
 
-    await dispatchHighPriorityDataPush(
+    await dispatchHighPriorityPush(
       db,
       recipientUids,
       senderId,
@@ -243,7 +320,7 @@ exports.sendLiveLocationPush = onDocumentCreated(
       ? `${senderName} · ${chatData.title}`
       : senderName;
 
-    await dispatchHighPriorityDataPush(
+    await dispatchHighPriorityPush(
       db,
       participants,
       senderId,
@@ -285,7 +362,7 @@ exports.sendIncomingCallPush = onDocumentCreated(
       : (call.calleeId ? [call.calleeId] : []);
 
     const db = getFirestore(admin.app(), DATABASE_ID);
-    await dispatchHighPriorityDataPush(db, participants, callerId, "call", {
+    await dispatchHighPriorityPush(db, participants, callerId, "call", {
       eventId: `call_${callId}`,
       callId,
       channelType: "call",
@@ -319,7 +396,7 @@ exports.sendCallEndedCancelPush = onDocumentUpdated(
       : (after.calleeId ? [after.calleeId] : []);
 
     const db = getFirestore(admin.app(), DATABASE_ID);
-    await dispatchHighPriorityDataPush(db, participants, callerId, "call_cancel", {
+    await dispatchHighPriorityPush(db, participants, callerId, "call_cancel", {
       eventId: `call_cancel_${callId}`,
       callId,
       channelType: "call_cancel",
@@ -349,7 +426,7 @@ exports.sendChatRequestPush = onDocumentCreated(
 
     const fromName = (req.fromName || "Usuario VYB").slice(0, 60);
     const db = getFirestore(admin.app(), DATABASE_ID);
-    await dispatchHighPriorityDataPush(db, [toUid], fromUid, "request", {
+    await dispatchHighPriorityPush(db, [toUid], fromUid, "request", {
       eventId: `req_${requestId}`,
       channelType: "request",
       type: "request",

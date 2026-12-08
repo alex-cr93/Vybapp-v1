@@ -281,6 +281,7 @@ import com.example.ui.components.ChatWallpaperPattern
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.UserStatusBadge
+import com.example.ui.components.VoiceNoteWaveform
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
 import com.example.ui.components.VybBombMessageContainer
@@ -1633,18 +1634,23 @@ private fun ChatRoomScreen(
         }
     }
 
-    fun toggleAudioPlayback(key: String, file: File) {
+    fun toggleAudioPlayback(key: String, file: File, initialSeekFraction: Float = 0f) {
         if (activePlaybackKey == key) {
             playbackManager.stop()
             activePlaybackKey = null
             playbackProgress = 0f
             playbackPositionSec = 0
         } else {
-            playbackProgress = 0f
+            val clampedStart = initialSeekFraction.coerceIn(0f, 0.98f)
+            playbackProgress = clampedStart
             playbackPositionSec = 0
             playbackManager.play(
                 key = key,
                 file = file,
+                initialSeekFraction = clampedStart,
+                onPreparedDurationMs = { durationMs ->
+                    playbackPositionSec = ((durationMs * clampedStart) / 1000f).toInt().coerceAtLeast(0)
+                },
                 onCompleted = {
                     activePlaybackKey = null
                     playbackProgress = 0f
@@ -1660,6 +1666,17 @@ private fun ChatRoomScreen(
             if (playbackManager.activeKey == key) {
                 activePlaybackKey = key
             }
+        }
+    }
+
+    fun seekAudioPlayback(key: String, file: File, fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (activePlaybackKey == key) {
+            val targetMs = playbackManager.seekToFraction(clamped)
+            playbackProgress = clamped
+            playbackPositionSec = (targetMs / 1000).coerceAtLeast(0)
+        } else {
+            toggleAudioPlayback(key = key, file = file, initialSeekFraction = clamped)
         }
     }
 
@@ -2473,30 +2490,6 @@ private fun ChatRoomScreen(
                             text = {
                                 Column {
                                     Text(
-                                        text = "Ubicación en tiempo real",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Filled.LocationOn,
-                                    tint = vybColors.sageGreen
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            onClick = {
-                                showChatOptionsMenu = false
-                                showLiveLocationMapSheet = true
-                            },
-                            modifier = Modifier.testTag("chat_menu_live_location")
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
                                         text = "Bip rápido",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
@@ -2986,6 +2979,28 @@ private fun ChatRoomScreen(
                                                                 toggleAudioPlayback(audioMsg.id, downloaded)
                                                             } else {
                                                                 Toast.makeText(context, "No se pudo descargar la nota de voz.", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onSeekAudio = { audioMsg, fraction ->
+                                                val mediaId = audioMsg.mediaId
+                                                if (activePlaybackKey == audioMsg.id) {
+                                                    val targetMs = playbackManager.seekToFraction(fraction)
+                                                    playbackProgress = fraction.coerceIn(0f, 1f)
+                                                    playbackPositionSec = (targetMs / 1000).coerceAtLeast(0)
+                                                } else if (!mediaId.isNullOrBlank()) {
+                                                    val cachedFile = File(context.cacheDir, "vyb_media_${mediaId}.m4a")
+                                                    if (cachedFile.exists() && cachedFile.length() > 0L) {
+                                                        seekAudioPlayback(audioMsg.id, cachedFile, fraction)
+                                                    } else {
+                                                        scope.launch {
+                                                            downloadingAudioIds = downloadingAudioIds + mediaId
+                                                            val downloaded = loadFullMediaFile(mediaId)
+                                                            downloadingAudioIds = downloadingAudioIds - mediaId
+                                                            if (downloaded != null) {
+                                                                seekAudioPlayback(audioMsg.id, downloaded, fraction)
                                                             }
                                                         }
                                                     }
@@ -3708,13 +3723,26 @@ private fun ChatRoomScreen(
                                         color = vybColors.secondaryText
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                LinearProgressIndicator(
-                                    progress = { if (isPreviewPlaying) playbackProgress else 0f },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(CircleShape)
+                                VoiceNoteWaveform(
+                                    seedKey = previewFile?.name ?: "voice_preview_$previewDurationSec",
+                                    progress = if (isPreviewPlaying) playbackProgress else 0f,
+                                    isPlaying = isPreviewPlaying,
+                                    activeBarColor = VybElectricBlue,
+                                    inactiveBarColor = if (vybColors.isDark) {
+                                        Color.White.copy(alpha = 0.24f)
+                                    } else {
+                                        VybElectricBlue.copy(alpha = 0.24f)
+                                    },
+                                    onSeek = { fraction ->
+                                        if (previewFile != null) {
+                                            seekAudioPlayback("__preview__", previewFile, fraction)
+                                        }
+                                    },
+                                    barCount = 28,
+                                    touchHeight = 48.dp,
+                                    visualHeight = 22.dp,
+                                    enabled = previewFile != null && !isSendingAudio,
+                                    modifier = Modifier.testTag("voice_preview_waveform")
                                 )
                             }
                             IconButton(
@@ -4204,7 +4232,6 @@ private fun ChatRoomScreen(
         AttachmentOptionsSheet(
             recentMessages = messages,
             isBusy = isSendingAttachmentAction,
-            remainingBuzzes = remainingBuzzes,
             onDismiss = { showAttachmentSheet = false },
             onPickPhotos = {
                 mediaPicker.launch(
@@ -4248,14 +4275,6 @@ private fun ChatRoomScreen(
             onCreatePoll = {
                 showAttachmentSheet = false
                 showPollCreateDialog = true
-            },
-            onSplitBill = {
-                showAttachmentSheet = false
-                showBillSplitterSheet = true
-            },
-            onSendBuzz = {
-                showAttachmentSheet = false
-                requestSendBuzz()
             },
             onSelectRecentMedia = { recentMsg ->
                 showAttachmentSheet = false
@@ -5434,6 +5453,7 @@ private fun ChatMessageBubbleBody(
     isSpotlightPreview: Boolean,
     loadFullMediaFile: suspend (String) -> File? = { null },
     onToggleAudioPlay: (ChatMessage) -> Unit,
+    onSeekAudio: (ChatMessage, Float) -> Unit = { _, _ -> },
     onOpenMediaLightbox: (ChatMessage) -> Unit,
     onDoubleTapBubble: () -> Unit,
     onLongPressBubble: () -> Unit,
@@ -5839,6 +5859,7 @@ private fun ChatMessageBubbleBody(
                             val isLoadingAudio = msg.mediaId in downloadingAudioIds
                             val totalSecs = (msg.audioDurationSec ?: 1L).toInt().coerceAtLeast(1)
                             AudioMessageContent(
+                                seedKey = msg.id,
                                 isMine = useDarkGlassForeground,
                                 isPlaying = isThisPlaying,
                                 isLoading = isLoadingAudio,
@@ -5848,7 +5869,8 @@ private fun ChatMessageBubbleBody(
                                 } else {
                                     formatVoiceDuration(totalSecs)
                                 },
-                                onTogglePlay = { if (!isSpotlightPreview) onToggleAudioPlay(msg) }
+                                onTogglePlay = { if (!isSpotlightPreview) onToggleAudioPlay(msg) },
+                                onSeek = { fraction -> if (!isSpotlightPreview) onSeekAudio(msg, fraction) }
                             )
                         }
                         else -> {
@@ -6676,7 +6698,6 @@ private fun FloatingMenuActionRow(
 private fun AttachmentOptionsSheet(
     recentMessages: List<ChatMessage>,
     isBusy: Boolean,
-    remainingBuzzes: Int,
     onDismiss: () -> Unit,
     onPickPhotos: () -> Unit,
     onPickVideos: () -> Unit,
@@ -6686,8 +6707,6 @@ private fun AttachmentOptionsSheet(
     onShareLocation: () -> Unit,
     onPickContact: () -> Unit,
     onCreatePoll: () -> Unit,
-    onSplitBill: () -> Unit,
-    onSendBuzz: () -> Unit,
     onSelectRecentMedia: (ChatMessage) -> Unit
 ) {
     val vybColors = LocalVybColors.current
@@ -6826,23 +6845,8 @@ private fun AttachmentOptionsSheet(
                             onClick = onCreatePoll,
                             modifier = Modifier.weight(1f)
                         )
-                        AttachmentTileButton(
-                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                            label = "Dividir",
-                            tint = vybColors.sageGreen,
-                            testTag = "attach_bill_split",
-                            onClick = onSplitBill,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.Bolt,
-                            label = "Bip ($remainingBuzzes/2)",
-                            tint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            enabled = remainingBuzzes > 0,
-                            testTag = "attach_buzz",
-                            onClick = onSendBuzz,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.weight(1f))
                     }
                 }
 
@@ -7209,21 +7213,30 @@ private fun PollCreateDialog(
 
 @Composable
 private fun AudioMessageContent(
+    seedKey: String,
     isMine: Boolean,
     isPlaying: Boolean,
     isLoading: Boolean,
     progress: Float,
     durationLabel: String,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    onSeek: (Float) -> Unit
 ) {
     val vybColors = LocalVybColors.current
     val contentTint = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
-    val subTint = if (isMine) Color.White.copy(alpha = 0.8f) else vybColors.secondaryText
+    val subTint = if (isMine) Color.White.copy(alpha = 0.82f) else vybColors.secondaryText
     val pillColor = if (isMine) Color.White.copy(alpha = 0.22f) else vybColors.linkAccent.copy(alpha = 0.14f)
     val iconTint = if (isMine) Color.White else vybColors.linkAccent
+    val inactiveWaveColor = if (isMine) {
+        Color.White.copy(alpha = 0.34f)
+    } else if (vybColors.isDark) {
+        Color.White.copy(alpha = 0.24f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
 
     Row(
-        modifier = Modifier.widthIn(min = 190.dp, max = 250.dp),
+        modifier = Modifier.widthIn(min = 212.dp, max = 264.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -7233,6 +7246,7 @@ private fun AudioMessageContent(
                 .size(48.dp)
                 .clip(CircleShape)
                 .background(pillColor)
+                .testTag("voice_play_button_$seedKey")
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
@@ -7250,39 +7264,47 @@ private fun AudioMessageContent(
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
+            VoiceNoteWaveform(
+                seedKey = seedKey,
+                progress = progress,
+                isPlaying = isPlaying,
+                activeBarColor = iconTint,
+                inactiveBarColor = inactiveWaveColor,
+                onSeek = onSeek,
+                barCount = 30,
+                touchHeight = 48.dp,
+                visualHeight = 26.dp,
+                enabled = !isLoading,
+                modifier = Modifier.testTag("voice_waveform_$seedKey")
+            )
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Filled.GraphicEq,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(15.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        tint = iconTint.copy(alpha = 0.88f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Nota de voz",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentTint.copy(alpha = 0.9f),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 Text(
-                    text = "Nota de voz",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentTint,
-                    fontWeight = FontWeight.SemiBold
+                    text = durationLabel,
+                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                    color = subTint
                 )
             }
-            Spacer(Modifier.height(5.dp))
-            LinearProgressIndicator(
-                progress = { progress },
-                color = iconTint,
-                trackColor = if (isMine) Color.White.copy(alpha = 0.28f) else vybColors.hairlineBorder,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = durationLabel,
-                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                color = subTint
-            )
         }
     }
 }

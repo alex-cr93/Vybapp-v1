@@ -359,15 +359,24 @@ object NotificationHelper {
         }
     }
 
-    fun cancelNotificationsForChat(context: Context, chatId: String) {
-        if (chatId.isBlank()) return
-        val expectedTag = "chat_$chatId"
+    fun cancelNotificationsByTag(context: Context, tag: String) {
+        if (tag.isBlank()) return
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
             nm.activeNotifications
-                .filter { it.tag == expectedTag }
+                .filter { it.tag == tag }
                 .forEach { nm.cancel(it.tag, it.id) }
+        }
+    }
+
+    fun cancelNotificationsForChat(context: Context, chatId: String) {
+        if (chatId.isBlank()) return
+        val expectedTag = "chat_$chatId"
+        cancelNotificationsByTag(context, expectedTag)
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
             nm.cancel(chatId.hashCode())
         }
     }
@@ -476,9 +485,30 @@ object NotificationHelper {
 
     fun extractNavTarget(intent: Intent?): NotificationNavTarget? {
         if (intent == null) return null
+        val extras = intent.extras
         val chatId = intent.getStringExtra(EXTRA_TARGET_CHAT_ID)?.takeIf { it.isNotBlank() }
-        val openRequests = intent.getBooleanExtra(EXTRA_OPEN_REQUESTS, false)
-        val openCalls = intent.getBooleanExtra(EXTRA_OPEN_CALLS, false)
+            ?: intent.getStringExtra("chatId")?.takeIf { it.isNotBlank() }
+            ?: extras?.getString("chatId")?.takeIf { it.isNotBlank() }
+        val fcmType = (intent.getStringExtra("channelType")
+            ?: intent.getStringExtra("type")
+            ?: extras?.getString("channelType")
+            ?: extras?.getString("type"))
+            ?.trim()
+            ?.lowercase()
+
+        fun extraFlagTrue(key: String): Boolean {
+            if (intent.getBooleanExtra(key, false)) return true
+            val strVal = intent.getStringExtra(key) ?: extras?.getString(key)
+            return strVal.equals("true", ignoreCase = true)
+        }
+
+        val openRequests = extraFlagTrue(EXTRA_OPEN_REQUESTS) ||
+            extraFlagTrue("openRequests") ||
+            fcmType == "request"
+        val openCalls = extraFlagTrue(EXTRA_OPEN_CALLS) ||
+            extraFlagTrue("openCalls") ||
+            fcmType == "call"
+
         if (chatId == null && !openRequests && !openCalls) return null
         return NotificationNavTarget(
             targetChatId = chatId,

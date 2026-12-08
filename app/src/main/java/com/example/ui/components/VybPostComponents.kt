@@ -93,8 +93,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.reactions.ReactionAnimatorHelper
-import com.example.reactions.ReactionBadgesView
 import com.example.reactions.ReactionFloatingBarController
+import com.example.reactions.VybReaction
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -167,24 +167,18 @@ fun VybPostCard(
     }
     var showReactionPicker by remember(post.id) { mutableStateOf(false) }
     var triggerBoundsInWindow by remember(post.id) { mutableStateOf<Rect?>(null) }
-    var badgesBoundsInWindow by remember(post.id) { mutableStateOf<Rect?>(null) }
 
-    val activeReactionEntries = remember(post.reactions) {
-        allCatalogReactions.mapNotNull { item ->
-            val uids = post.reactions[item.key].orEmpty().distinct()
-            if (uids.isEmpty()) null else item to uids
-        }
+    val capsuleState = remember(post.reactions, post.likedBy, currentUserId) {
+        resolveFeedCapsuleReaction(
+            reactions = post.reactions,
+            likedBy = post.likedBy,
+            currentUserId = currentUserId,
+            catalog = allCatalogReactions
+        )
     }
-    val myActiveReaction = remember(post.reactions, currentUserId) {
-        allCatalogReactions.firstOrNull { item ->
-            currentUserId in post.reactions[item.key].orEmpty()
-        }
-    }
-    val totalReactionsCount = remember(post.reactions, post.likedBy) {
-        val reactionUids = post.reactions.values.flatten().toSet()
-        val legacyOnlyCount = post.likedBy.count { it !in reactionUids }
-        post.reactions.values.sumOf { it.distinct().size } + legacyOnlyCount
-    }
+    val myActiveReaction = capsuleState.myReaction
+    val displayReaction = capsuleState.displayReaction
+    val totalReactionsCount = capsuleState.totalCount
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -351,39 +345,6 @@ fun VybPostCard(
                 }
             }
 
-            if (activeReactionEntries.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            val pos = coords.positionInWindow()
-                            badgesBoundsInWindow = Rect(
-                                pos.x.roundToInt(),
-                                pos.y.roundToInt(),
-                                (pos.x + coords.size.width).roundToInt(),
-                                (pos.y + coords.size.height).roundToInt()
-                            )
-                        }
-                        .testTag("post_reactions_summary_${post.id}")
-                ) {
-                    AndroidView(
-                        factory = { ctx -> ReactionBadgesView(ctx) },
-                        update = { badgesView ->
-                            badgesView.bindReactions(
-                                post.reactions,
-                                currentUserId,
-                                false,
-                                vybColors.isDark
-                            ) { clickedReaction ->
-                                onReact(clickedReaction.key)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
             Spacer(Modifier.height(10.dp))
@@ -427,11 +388,16 @@ fun VybPostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PostReactionTriggerPill(
-                    selectedDrawableRes = myActiveReaction?.drawableResId ?: R.drawable.pura_vida,
+                    selectedDrawableRes = displayReaction?.drawableResId ?: R.drawable.pura_vida,
                     selectedReactionKey = myActiveReaction?.key,
+                    hasAnyReactions = totalReactionsCount > 0,
                     isActive = myActiveReaction != null || showReactionPicker,
                     countText = "$totalReactionsCount",
-                    contentDescription = myActiveReaction?.let { "Reacción: ${it.label}" } ?: "Reaccionar a la publicación",
+                    contentDescription = when {
+                        myActiveReaction != null -> "Tu reacción: ${myActiveReaction.label}, $totalReactionsCount en total"
+                        displayReaction != null -> "Reacción principal: ${displayReaction.label}, $totalReactionsCount en total"
+                        else -> "Reaccionar a la publicación"
+                    },
                     backgroundBrush = if (myActiveReaction != null || showReactionPicker) reactionActiveBrush else reactionIdleBrush,
                     borderColor = if (myActiveReaction != null || showReactionPicker) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
@@ -456,7 +422,7 @@ fun VybPostCard(
                                     anchor,
                                     vybColors.isDark,
                                     myActiveReaction?.key,
-                                    badgesBoundsInWindow ?: anchor,
+                                    anchor,
                                     true,
                                     { chosen ->
                                         showReactionPicker = false
@@ -517,10 +483,39 @@ fun VybPostCard(
     }
 }
 
+internal data class FeedCapsuleReactionState(
+    val myReaction: VybReaction?,
+    val displayReaction: VybReaction?,
+    val totalCount: Int
+)
+
+internal fun resolveFeedCapsuleReaction(
+    reactions: Map<String, List<String>>,
+    likedBy: List<String>,
+    currentUserId: String,
+    catalog: List<VybReaction> = ReactionCatalog.getAll()
+): FeedCapsuleReactionState {
+    val activeEntries = catalog.mapNotNull { item ->
+        val uids = reactions[item.key].orEmpty().distinct()
+        if (uids.isEmpty()) null else item to uids
+    }
+    val myReaction = activeEntries.firstOrNull { (_, uids) -> currentUserId in uids }?.first
+    val topReaction = activeEntries.maxByOrNull { (_, uids) -> uids.size }?.first
+    val reactionUids = activeEntries.flatMap { it.second }.toSet()
+    val legacyOnlyCount = likedBy.distinct().count { it !in reactionUids }
+    val totalCount = activeEntries.sumOf { it.second.size } + legacyOnlyCount
+    return FeedCapsuleReactionState(
+        myReaction = myReaction,
+        displayReaction = myReaction ?: topReaction,
+        totalCount = totalCount
+    )
+}
+
 @Composable
 private fun PostReactionTriggerPill(
     selectedDrawableRes: Int,
     selectedReactionKey: String?,
+    hasAnyReactions: Boolean,
     isActive: Boolean,
     countText: String,
     contentDescription: String,
@@ -591,7 +586,7 @@ private fun PostReactionTriggerPill(
                 update = { img ->
                     img.setImageResource(selectedDrawableRes)
                     img.contentDescription = contentDescription
-                    img.alpha = if (isActive) 1f else 0.80f
+                    img.alpha = if (isActive || hasAnyReactions) 1f else 0.78f
                     if (selectedReactionKey != null) {
                         ReactionAnimatorHelper.attachIdleAnimation(img, selectedReactionKey, 0L, 0.85f)
                     } else {
