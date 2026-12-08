@@ -103,49 +103,110 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          CURRENT_STAGE="inicialización"
+          trap 'rc=$?; echo "::error::[${CURRENT_STAGE}] Error inesperado (exit ${rc}) en la línea ${LINENO} al ejecutar: ${BASH_COMMAND}"' ERR
           mkdir -p ~/.android
 
-          # 1. Always restore fixed debug keystore deterministically for unit tests (NEVER generate random keystores)
+          # Helper: validate that a debug.keystore file exists, is non-empty, and opens with androiddebugkey / android
+          validate_debug_keystore() {
+            local ks_file="$1"
+            local err_out=""
+            if [ ! -s "$ks_file" ]; then
+              DEBUG_LAST_ERR="El archivo ${ks_file} está vacío (0 bytes)."
+              return 1
+            fi
+            if ! err_out=$(keytool -list -keystore "$ks_file" -alias androiddebugkey -storepass android 2>&1); then
+              DEBUG_LAST_ERR="keytool -list falló para alias 'androiddebugkey' / contraseña 'android': $(echo "$err_out" | tr '\n' ' ' | head -c 300)"
+              return 1
+            fi
+            return 0
+          }
+
+          # 1. Restore debug.keystore (strict in debug mode; resilient auto-fallback for unit tests in release mode)
+          CURRENT_STAGE="debug.keystore"
+          echo "[1/2] Preparando debug.keystore (modo solicitado: ${REQUESTED_MODE})..."
+          DEBUG_READY=0
+          DEBUG_LAST_ERR=""
+
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-            echo "DEBUG_KEYSTORE_SOURCE=GitHub Secret (DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_ENV"
-          elif [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore.base64)" >> "$GITHUB_ENV"
-          elif [ -f debug.keystore ]; then
-            echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore)" >> "$GITHUB_ENV"
-          else
-            echo "::error::Missing fixed debug keystore (debug.keystore.base64 / DEBUG_KEYSTORE_BASE64)."
-            exit 1
+            CLEAN_DBG_B64=$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | sed 's/^[[:space:]]*DEBUG_KEYSTORE_BASE64:[[:space:]]*//' | tr -d '[:space:]')
+            B64_ERR=""
+            if B64_ERR=$(printf '%s' "$CLEAN_DBG_B64" | base64 -d 2>&1 > debug.keystore); then
+              if validate_debug_keystore debug.keystore; then
+                DEBUG_READY=1
+                echo "DEBUG_KEYSTORE_SOURCE=GitHub Secret (DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_ENV"
+              else
+                echo "::warning::[debug.keystore] DEBUG_KEYSTORE_BASE64 decodificó pero falló validación: ${DEBUG_LAST_ERR}"
+                rm -f debug.keystore
+              fi
+            else
+              DEBUG_LAST_ERR="base64 -d falló sobre DEBUG_KEYSTORE_BASE64: $(echo "$B64_ERR" | tr '\n' ' ' | head -c 250)"
+              echo "::warning::[debug.keystore] ${DEBUG_LAST_ERR}"
+              rm -f debug.keystore
+            fi
           fi
 
-          if [ ! -s debug.keystore ]; then
-            echo "::error::Decoded debug.keystore is empty or corrupt!"
-            exit 1
+          # If DEBUG_KEYSTORE_BASE64 was unset or invalid in release mode, try repo debug.keystore.base64 / debug.keystore
+          if [ "$DEBUG_READY" -eq 0 ] && { [ "$REQUESTED_MODE" = "release" ] || [ -z "$DEBUG_KEYSTORE_BASE64" ]; }; then
+            if [ -f debug.keystore.base64 ]; then
+              B64_ERR=""
+              if B64_ERR=$(tr -d '[:space:]' < debug.keystore.base64 | base64 -d 2>&1 > debug.keystore) && validate_debug_keystore debug.keystore; then
+                DEBUG_READY=1
+                echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore.base64)" >> "$GITHUB_ENV"
+              else
+                echo "::warning::[debug.keystore] Falló debug.keystore.base64 del repositorio: ${DEBUG_LAST_ERR:-$B64_ERR}"
+                rm -f debug.keystore
+              fi
+            elif [ -f debug.keystore ] && validate_debug_keystore debug.keystore; then
+              DEBUG_READY=1
+              echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore)" >> "$GITHUB_ENV"
+            fi
           fi
-          keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android >/dev/null
+
+          # In release mode ONLY: if debug.keystore still failed, generate a temporary debug.keystore exclusively for unit tests
+          if [ "$DEBUG_READY" -eq 0 ]; then
+            if [ "$REQUESTED_MODE" = "release" ]; then
+              echo "::warning::[debug.keystore] No se pudo cargar un debug.keystore válido (${DEBUG_LAST_ERR:-sin archivo}). Como estás compilando en modo RELEASE, se generará un debug.keystore temporal únicamente para ejecutar los unit tests sin bloquear tu APK Release."
+              rm -f debug.keystore
+              GEN_ERR=""
+              if ! GEN_ERR=$(keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 30 -alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" 2>&1); then
+                echo "::error::[debug.keystore] Falló la generación temporal de debug.keystore con keytool -genkeypair: $(echo "$GEN_ERR" | tr '\n' ' ' | head -c 300)"
+                exit 1
+              fi
+              DEBUG_READY=1
+              echo "DEBUG_KEYSTORE_SOURCE=Temporary Unit-Test Debug Keystore (Release CI Only)" >> "$GITHUB_ENV"
+            else
+              echo "::error::[debug.keystore] No se pudo restaurar el debug.keystore fijo en modo debug. Último error: ${DEBUG_LAST_ERR:-no se encontró DEBUG_KEYSTORE_BASE64 ni debug.keystore.base64}."
+              exit 1
+            fi
+          fi
+
           cp -f debug.keystore ~/.android/debug.keystore
+          echo "[1/2] debug.keystore listo."
 
           # 2. Enforce strict Release signing by default — NEVER silently fall back to Debug!
           if [ "$REQUESTED_MODE" = "release" ]; then
+            CURRENT_STAGE="my-upload-key.jks (Release)"
+            echo "[2/2] Validando keystore Release permanente (my-upload-key.jks)..."
             MISSING=""
             [ -z "$KEYSTORE_BASE64" ] && MISSING="${MISSING} KEYSTORE_BASE64"
             [ -z "$STORE_PASSWORD" ] && MISSING="${MISSING} STORE_PASSWORD"
             [ -z "$KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
 
             if [ -n "$MISSING" ]; then
-              echo "::error::FIRMA RELEASE OBLIGATORIA: faltan estos secretos en GitHub Actions:${MISSING}. Se detiene la compilación para evitar caer a Debug con otro SHA-1 y causar conflictos al actualizar. Ejecuta una sola vez el workflow 'Generate Permanent VYB Release Keystore' o agrega los secretos en Settings -> Secrets -> Actions (ver GITHUB_CI_SETUP.md)."
+              echo "::error::[my-upload-key.jks] FIRMA RELEASE OBLIGATORIA: faltan estos secretos en GitHub Actions:${MISSING}. Se detiene la compilación para evitar caer a Debug con otro SHA-1 y causar conflictos al actualizar. Ejecuta una sola vez el workflow 'Generate Permanent VYB Release Keystore' o agrega los secretos en Settings -> Secrets -> Actions (ver GITHUB_CI_SETUP.md)."
               exit 1
             fi
 
             # Strip any accidental label prefix or whitespace/newlines copied on mobile
             CLEAN_KS_B64=$(printf '%s' "$KEYSTORE_BASE64" | sed 's/^[[:space:]]*KEYSTORE_BASE64:[[:space:]]*//' | tr -d '[:space:]')
-            if ! printf '%s' "$CLEAN_KS_B64" | base64 -d > my-upload-key.jks 2>/dev/null; then
-              echo "::error::El secreto KEYSTORE_BASE64 contiene caracteres Base64 inválidos. Copia el contenido completo del archivo KEYSTORE_BASE64.txt sin textos adicionales."
+            KS_B64_ERR=""
+            if ! KS_B64_ERR=$(printf '%s' "$CLEAN_KS_B64" | base64 -d 2>&1 > my-upload-key.jks); then
+              echo "::error::[my-upload-key.jks] Falló el comando 'base64 -d' sobre KEYSTORE_BASE64: $(echo "$KS_B64_ERR" | tr '\n' ' ' | head -c 250). Copia el contenido completo de KEYSTORE_BASE64.txt sin textos adicionales."
               exit 1
             fi
             if [ ! -s my-upload-key.jks ]; then
-              echo "::error::El secreto KEYSTORE_BASE64 está vacío o corrupto al decodificar my-upload-key.jks."
+              echo "::error::[my-upload-key.jks] El secreto KEYSTORE_BASE64 está vacío o corrupto (0 bytes al decodificar my-upload-key.jks)."
               exit 1
             fi
 
@@ -163,9 +224,9 @@ jobs:
               EFFECTIVE_STORE_PASS="$TRIMMED_STORE_PASS"
               echo "Nota: se limpiaron espacios sobrantes en STORE_PASSWORD automáticamente."
             else
-              KEYTOOL_ERR="$KEYTOOL_LIST_OUT"
+              KEYTOOL_ERR=$(echo "$KEYTOOL_LIST_OUT" | tr '\n' ' ' | head -c 350)
               KS_BYTES=$(wc -c < my-upload-key.jks | tr -d '[:space:]')
-              echo "::error::No se pudo abrir my-upload-key.jks (${KS_BYTES} bytes) con STORE_PASSWORD. Detalle de keytool: ${KEYTOOL_ERR}. Verifica que KEYSTORE_BASE64 y STORE_PASSWORD pertenezcan al MISMO archivo .jks (sin espacios ni saltos extra)."
+              echo "::error::[my-upload-key.jks] Falló 'keytool -list' al abrir my-upload-key.jks (${KS_BYTES} bytes) con STORE_PASSWORD. Detalle: ${KEYTOOL_ERR}. Verifica que KEYSTORE_BASE64 y STORE_PASSWORD pertenezcan al MISMO archivo .jks."
               exit 1
             fi
 
@@ -175,20 +236,22 @@ jobs:
             if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$EFFECTIVE_STORE_PASS" >/dev/null 2>&1; then
               DETECTED_ALIAS=$(echo "$KEYTOOL_LIST_OUT" | grep -i "PrivateKeyEntry" | head -n 1 | awk -F',' '{print $1}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)
               if [ -n "$DETECTED_ALIAS" ]; then
-                echo "Alias detectado en keystore: '${DETECTED_ALIAS}'. Ajustando alias temporal a 'upload' sin alterar la clave ni el SHA-1..."
-                if ! keytool -changealias -keystore my-upload-key.jks -alias "$DETECTED_ALIAS" -destalias upload -storepass "$EFFECTIVE_STORE_PASS" -keypass "$EFFECTIVE_KEY_PASS" >/dev/null 2>&1; then
-                  if ! keytool -changealias -keystore my-upload-key.jks -alias "$DETECTED_ALIAS" -destalias upload -storepass "$EFFECTIVE_STORE_PASS" -keypass "$EFFECTIVE_STORE_PASS" >/dev/null 2>&1; then
-                    echo "::error::El keystore se abrió correctamente (alias encontrado: '${DETECTED_ALIAS}'), pero KEY_PASSWORD no coincide con la clave privada. Verifica el secreto KEY_PASSWORD en GitHub."
+                echo "Alias detectado en keystore Release: '${DETECTED_ALIAS}'. Ajustando alias temporal a 'upload' sin alterar la clave ni el SHA-1..."
+                CHANGE_ERR=""
+                if ! CHANGE_ERR=$(keytool -changealias -keystore my-upload-key.jks -alias "$DETECTED_ALIAS" -destalias upload -storepass "$EFFECTIVE_STORE_PASS" -keypass "$EFFECTIVE_KEY_PASS" 2>&1); then
+                  if ! CHANGE_ERR=$(keytool -changealias -keystore my-upload-key.jks -alias "$DETECTED_ALIAS" -destalias upload -storepass "$EFFECTIVE_STORE_PASS" -keypass "$EFFECTIVE_STORE_PASS" 2>&1); then
+                    echo "::error::[my-upload-key.jks] Falló 'keytool -changealias' para alias '${DETECTED_ALIAS}': $(echo "$CHANGE_ERR" | tr '\n' ' ' | head -c 300). Verifica el secreto KEY_PASSWORD en GitHub."
                     exit 1
                   fi
                   EFFECTIVE_KEY_PASS="$EFFECTIVE_STORE_PASS"
                 fi
               else
-                echo "::error::El keystore se abrió correctamente pero no contiene ninguna clave privada (PrivateKeyEntry) ni el alias 'upload'. Genera el keystore con el workflow 'Generate Permanent VYB Release Keystore'."
+                echo "::error::[my-upload-key.jks] El keystore se abrió correctamente pero no contiene ninguna clave privada (PrivateKeyEntry) ni el alias 'upload'."
                 exit 1
               fi
             fi
 
+            echo "[2/2] my-upload-key.jks validado correctamente con alias 'upload'."
             echo "RESOLVED_STORE_PASSWORD=$EFFECTIVE_STORE_PASS" >> "$GITHUB_ENV"
             echo "RESOLVED_KEY_PASSWORD=$EFFECTIVE_KEY_PASS" >> "$GITHUB_ENV"
             echo "BUILD_VARIANT=release" >> "$GITHUB_ENV"

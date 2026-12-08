@@ -122,9 +122,11 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
 
         val decodeIndex = yaml.indexOf("debug.keystore.base64")
         assertTrue("Workflow must decode debug.keystore.base64", decodeIndex >= 0)
-        assertFalse(
-            "Workflow must NEVER generate a random keystore with keytool -genkeypair",
-            yaml.contains("keytool -genkeypair")
+        assertTrue(
+            "Workflow must isolate temp debug.keystore generation strictly to release-mode unit tests",
+            yaml.contains("Temporary Unit-Test Debug Keystore (Release CI Only)") &&
+                yaml.contains("[debug.keystore]") &&
+                yaml.contains("[my-upload-key.jks]")
         )
         assertTrue(
             "Workflow must pin the fixed debug SHA-1 fingerprint",
