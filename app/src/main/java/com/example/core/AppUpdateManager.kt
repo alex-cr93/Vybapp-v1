@@ -202,6 +202,48 @@ class AppUpdateManager(
 
         downloadResult.fold(
             onSuccess = { apkFile ->
+                val inspection = withContext(Dispatchers.IO) {
+                    BuildDiagnosticsHelper.inspectApkArchive(appContext, apkFile)
+                }
+                if (inspection != null) {
+                    val installedSha1 = BuildDiagnosticsHelper.getInstalledSigningSha1(appContext)
+                    val compatibility = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+                        installedPackageName = appContext.packageName,
+                        installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                        installedSha1 = installedSha1,
+                        candidate = inspection
+                    )
+                    when (compatibility) {
+                        is ApkCompatibilityResult.SignatureMismatch -> {
+                            runCatching { apkFile.delete() }
+                            _state.value = AppUpdateUiState.Error(
+                                message = "La APK descargada tiene una firma distinta a la instalada y Android impedirá actualizar encima.\n\n" +
+                                    "• Instalada: ${compatibility.installedSha1.take(23)}…\n" +
+                                    "• Nueva APK: ${compatibility.candidateSha1.take(23)}…\n\n" +
+                                    "Si estás migrando de Debug a tu firma Release definitiva, instala la nueva APK una sola vez tras desinstalar la versión anterior.",
+                                release = release
+                            )
+                            return
+                        }
+                        is ApkCompatibilityResult.PackageMismatch -> {
+                            runCatching { apkFile.delete() }
+                            _state.value = AppUpdateUiState.Error(
+                                message = "La APK descargada corresponde a otro paquete (${compatibility.candidatePackage}) y no puede actualizar VYB.",
+                                release = release
+                            )
+                            return
+                        }
+                        is ApkCompatibilityResult.VersionDowngrade -> {
+                            runCatching { apkFile.delete() }
+                            _state.value = AppUpdateUiState.Error(
+                                message = "La APK descargada (código ${compatibility.candidateVersionCode}) es anterior a la instalada (${compatibility.installedVersionCode}).",
+                                release = release
+                            )
+                            return
+                        }
+                        ApkCompatibilityResult.Compatible -> Unit
+                    }
+                }
                 _state.value = AppUpdateUiState.ReadyToInstall(release, apkFile)
                 val launched = launchApkInstaller(activityContext, apkFile)
                 if (!launched) {

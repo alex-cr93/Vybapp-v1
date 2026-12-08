@@ -70,8 +70,16 @@ android {
     applicationId = "com.aistudio.vyb.krxmvp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.5.50"
+    val resolvedVersionCode = (
+      providers.environmentVariable("VYB_VERSION_CODE").orNull
+        ?: providers.gradleProperty("VYB_VERSION_CODE").orNull
+      )?.trim()?.toIntOrNull()?.coerceAtLeast(3) ?: 3
+    val resolvedVersionName = (
+      providers.environmentVariable("VYB_VERSION_NAME").orNull
+        ?: providers.gradleProperty("VYB_VERSION_NAME").orNull
+      )?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.46"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     val escapedMapsKey = resolvedMapsApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedDebugToken = resolvedAppCheckDebugToken.replace("\\", "\\\\").replace("\"", "\\\"")

@@ -303,6 +303,106 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
         assertEquals(context.packageName, snapshot.packageName)
         assertTrue(snapshot.versionName.isNotBlank())
         assertTrue(snapshot.signingSha1.isNotBlank())
+        assertTrue(snapshot.signingSha256.isNotBlank())
+
+        val sha256OfHello = BuildDiagnosticsHelper.computeSha256ColonHex("hello".toByteArray())
+        assertEquals(
+            "2C:F2:4D:BA:5F:B0:A3:0E:26:E8:3B:2A:C5:B9:E2:9E:1B:16:1E:5C:1F:A7:42:5E:73:04:33:62:93:8B:98:24",
+            sha256OfHello
+        )
+    }
+
+    @Test
+    fun buildDiagnosticsHelper_evaluatesUpdateApkSignatureAndVersionCompatibility() {
+        val installedSha1 = "7F:B0:D9:83:7B:9B:23:1B:EF:DA:31:F0:59:7B:0F:13:99:24:49:A6"
+        val differentSha1 = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD"
+
+        val compatible = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+            installedPackageName = "com.aistudio.vyb.krxmvp",
+            installedVersionCode = 105L,
+            installedSha1 = installedSha1,
+            candidate = com.example.core.ApkArchiveInspection(
+                packageName = "com.aistudio.vyb.krxmvp",
+                versionCode = 106L,
+                signingSha1 = installedSha1.lowercase(),
+                signingSha256 = "00"
+            )
+        )
+        assertTrue(compatible is com.example.core.ApkCompatibilityResult.Compatible)
+
+        val mismatch = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+            installedPackageName = "com.aistudio.vyb.krxmvp",
+            installedVersionCode = 105L,
+            installedSha1 = installedSha1,
+            candidate = com.example.core.ApkArchiveInspection(
+                packageName = "com.aistudio.vyb.krxmvp",
+                versionCode = 106L,
+                signingSha1 = differentSha1,
+                signingSha256 = "00"
+            )
+        )
+        assertTrue(mismatch is com.example.core.ApkCompatibilityResult.SignatureMismatch)
+
+        val downgrade = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+            installedPackageName = "com.aistudio.vyb.krxmvp",
+            installedVersionCode = 105L,
+            installedSha1 = installedSha1,
+            candidate = com.example.core.ApkArchiveInspection(
+                packageName = "com.aistudio.vyb.krxmvp",
+                versionCode = 104L,
+                signingSha1 = installedSha1,
+                signingSha256 = "00"
+            )
+        )
+        assertTrue(downgrade is com.example.core.ApkCompatibilityResult.VersionDowngrade)
+
+        val wrongPkg = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+            installedPackageName = "com.aistudio.vyb.krxmvp",
+            installedVersionCode = 105L,
+            installedSha1 = installedSha1,
+            candidate = com.example.core.ApkArchiveInspection(
+                packageName = "com.other.app",
+                versionCode = 200L,
+                signingSha1 = installedSha1,
+                signingSha256 = "00"
+            )
+        )
+        assertTrue(wrongPkg is com.example.core.ApkCompatibilityResult.PackageMismatch)
+    }
+
+    @Test
+    fun strictReleaseCiAndOneTimeKeystoreWorkflows_preventSilentSignatureDrift() {
+        val projectRoot = resolveProjectRoot()
+        val mainWorkflow = File(projectRoot, ".github/workflows/android.yml").readText()
+        assertTrue(
+            "Main CI workflow must default to strict release signing",
+            mainWorkflow.contains("REQUESTED_MODE=\"\${{ github.event.inputs.build_mode || 'release' }}\"")
+        )
+        assertTrue(
+            "Main CI workflow must compute monotonic VYB_VERSION_CODE",
+            mainWorkflow.contains("VYB_VERSION_CODE=") && mainWorkflow.contains("GITHUB_RUN_NUMBER")
+        )
+        assertTrue(
+            "Main CI workflow must verify v1/v2/v3 APK signatures using apksigner",
+            mainWorkflow.contains("apksigner") && mainWorkflow.contains("--print-certs")
+        )
+        assertTrue(
+            "Main CI workflow must require EXPECTED_SHA1 in Release mode",
+            mainWorkflow.contains("BLOQUEO DE SHA-1 REQUERIDO EN RELEASE")
+        )
+
+        val keystoreWorkflow = File(projectRoot, ".github/workflows/generate-release-keystore.yml")
+        assertTrue("Expected one-time keystore workflow", keystoreWorkflow.exists())
+        val keystoreYaml = keystoreWorkflow.readText()
+        assertTrue(keystoreYaml.contains("workflow_dispatch:"))
+        assertFalse("One-time keystore workflow must never trigger on push", keystoreYaml.contains("\n  push:"))
+        assertTrue(keystoreYaml.contains("::add-mask::"))
+        assertTrue(keystoreYaml.contains("-alias upload"))
+
+        val gradleText = File(projectRoot, "app/build.gradle.kts").readText()
+        assertTrue(gradleText.contains("VYB_VERSION_CODE"))
+        assertTrue(gradleText.contains("signingConfig = signingConfigs.getByName(\"release\")"))
+        assertTrue(gradleText.contains("signingConfig = signingConfigs.getByName(\"debugConfig\")"))
     }
 
     @Test

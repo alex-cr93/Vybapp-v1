@@ -1,8 +1,16 @@
-name: VYB Android CI & Zero-Touch APK Build
+name: VYB Android CI & Fixed-Signature APK Build
 
 on:
   push:
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Modo de compilación (release recomendado para firma fija única y actualizar sin desinstalar; debug solo para pruebas puntuales)"
+        type: choice
+        default: release
+        options:
+          - release
+          - debug
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -10,7 +18,7 @@ concurrency:
 
 jobs:
   build-and-distribute:
-    name: Build, Verify & Sign VYB APK
+    name: Build, Verify & Sign VYB APK (Strict SHA-1 Lock)
     runs-on: ubuntu-latest
 
     steps:
@@ -27,6 +35,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+
+      - name: Compute monotonic versionCode & build mode
+        run: |
+          set -euo pipefail
+          REQUESTED_MODE="${{ github.event.inputs.build_mode || 'release' }}"
+          BASE_VERSION_CODE=100
+          COMPUTED_VERSION_CODE=$((BASE_VERSION_CODE + GITHUB_RUN_NUMBER))
+          COMPUTED_VERSION_NAME="1.2.${GITHUB_RUN_NUMBER}"
+
+          echo "REQUESTED_MODE=$REQUESTED_MODE" >> "$GITHUB_ENV"
+          echo "VYB_VERSION_CODE=$COMPUTED_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VYB_VERSION_NAME=$COMPUTED_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Build mode: $REQUESTED_MODE | versionCode: $COMPUTED_VERSION_CODE | versionName: $COMPUTED_VERSION_NAME"
 
       - name: Prepare .env configuration from GitHub Secrets
         env:
@@ -69,7 +90,7 @@ jobs:
             exit 1
           fi
 
-      - name: Restore deterministic signing keystore (Fixed SHA-1 — No Random Fallback)
+      - name: Restore permanent signing keystore (Strict Release Default — Zero Silent Fallback)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -79,20 +100,17 @@ jobs:
           set -euo pipefail
           mkdir -p ~/.android
 
-          # 1. Always restore fixed debug keystore deterministically (NEVER generate a random keystore)
+          # 1. Always restore fixed debug keystore deterministically for unit tests (NEVER generate random keystores)
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Using DEBUG_KEYSTORE_BASE64 from GitHub Secrets (fixed SHA-1)..."
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             echo "DEBUG_KEYSTORE_SOURCE=GitHub Secret (DEBUG_KEYSTORE_BASE64)" >> "$GITHUB_ENV"
           elif [ -f debug.keystore.base64 ]; then
-            echo "Using repository debug.keystore.base64 (fixed SHA-1)..."
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore.base64)" >> "$GITHUB_ENV"
           elif [ -f debug.keystore ]; then
-            echo "Using repository debug.keystore (fixed SHA-1)..."
             echo "DEBUG_KEYSTORE_SOURCE=Repository (debug.keystore)" >> "$GITHUB_ENV"
           else
-            echo "::error::Missing fixed debug keystore (debug.keystore.base64 / DEBUG_KEYSTORE_BASE64). Refusing to generate a random temporary keystore because that changes SHA-1."
+            echo "::error::Missing fixed debug keystore (debug.keystore.base64 / DEBUG_KEYSTORE_BASE64)."
             exit 1
           fi
 
@@ -100,22 +118,35 @@ jobs:
             echo "::error::Decoded debug.keystore is empty or corrupt!"
             exit 1
           fi
-
           keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android >/dev/null
           cp -f debug.keystore ~/.android/debug.keystore
 
-          # 2. If release signing secrets exist, prepare fixed release keystore
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Using permanent release keystore from GitHub Secrets (KEYSTORE_BASE64)..."
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
-            if [ ! -s my-upload-key.jks ]; then
-              echo "::error::Decoded my-upload-key.jks is empty or corrupt!"
+          # 2. Enforce strict Release signing by default — NEVER silently fall back to Debug!
+          if [ "$REQUESTED_MODE" = "release" ]; then
+            MISSING=""
+            [ -z "$KEYSTORE_BASE64" ] && MISSING="${MISSING} KEYSTORE_BASE64"
+            [ -z "$STORE_PASSWORD" ] && MISSING="${MISSING} STORE_PASSWORD"
+            [ -z "$KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
+
+            if [ -n "$MISSING" ]; then
+              echo "::error::FIRMA RELEASE OBLIGATORIA: faltan estos secretos en GitHub Actions:${MISSING}. Se detiene la compilación para evitar caer a Debug con otro SHA-1 y causar conflictos al actualizar. Ejecuta una sola vez el workflow 'Generate Permanent VYB Release Keystore' o agrega los secretos en Settings -> Secrets -> Actions (ver GITHUB_CI_SETUP.md)."
               exit 1
             fi
-            keytool -list -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" >/dev/null
+
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            if [ ! -s my-upload-key.jks ]; then
+              echo "::error::El secreto KEYSTORE_BASE64 está vacío o corrupto al decodificar my-upload-key.jks."
+              exit 1
+            fi
+
+            if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+              echo "::error::No se encontró el alias 'upload' o la contraseña STORE_PASSWORD no coincide en my-upload-key.jks. El keystore Release de VYB debe usar alias 'upload'."
+              exit 1
+            fi
+
             echo "BUILD_VARIANT=release" >> "$GITHUB_ENV"
             echo "ACTIVE_KEYSTORE_PATH=$PWD/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "SIGNING_SOURCE=GitHub Secret (KEYSTORE_BASE64 Release)" >> "$GITHUB_ENV"
+            echo "SIGNING_SOURCE=GitHub Secret (KEYSTORE_BASE64 Release Permanente)" >> "$GITHUB_ENV"
           else
             echo "BUILD_VARIANT=debug" >> "$GITHUB_ENV"
             echo "ACTIVE_KEYSTORE_PATH=$PWD/debug.keystore" >> "$GITHUB_ENV"
@@ -131,10 +162,8 @@ jobs:
           set -euo pipefail
           if [ "$BUILD_VARIANT" = "release" ]; then
             KEYTOOL_OUT=$(keytool -list -v -keystore "$ACTIVE_KEYSTORE_PATH" -alias upload -storepass "$STORE_PASSWORD")
-            EXPECTED_SHA1="${EXPECTED_SHA1_OVERRIDE:-}"
           else
             KEYTOOL_OUT=$(keytool -list -v -keystore "$ACTIVE_KEYSTORE_PATH" -alias androiddebugkey -storepass android)
-            EXPECTED_SHA1="${EXPECTED_SHA1_OVERRIDE:-$PINNED_DEBUG_SHA1}"
           fi
 
           SHA1_COLON=$(echo "$KEYTOOL_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
@@ -146,18 +175,26 @@ jobs:
             exit 1
           fi
 
-          if [ -n "$EXPECTED_SHA1" ]; then
-            EXPECTED_NORM=$(echo "$EXPECTED_SHA1" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
-            if [ "$SHA1_COLON" != "$EXPECTED_NORM" ]; then
-              echo "::error::SHA-1 MISMATCH! Expected pinned SHA-1 ($EXPECTED_NORM) but active keystore has ($SHA1_COLON). Build aborted to prevent SHA-1 drift."
+          if [ "$BUILD_VARIANT" = "release" ]; then
+            if [ -z "$EXPECTED_SHA1_OVERRIDE" ]; then
+              echo "::error::BLOQUEO DE SHA-1 REQUERIDO EN RELEASE: agrega el secreto EXPECTED_SHA1 en GitHub Secrets con exactamente este valor: $SHA1_COLON (y registra también SHA-256: $SHA256_COLON en Firebase Console). Esto garantiza que la firma nunca cambie accidentalmente."
               exit 1
             fi
-            echo "PINNED SHA-1 LOCK: VERIFIED ($SHA1_COLON)"
+            EXPECTED_SHA1="$EXPECTED_SHA1_OVERRIDE"
+          else
+            EXPECTED_SHA1="$PINNED_DEBUG_SHA1"
           fi
+
+          EXPECTED_NORM=$(echo "$EXPECTED_SHA1" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+          if [ "$SHA1_COLON" != "$EXPECTED_NORM" ]; then
+            echo "::error::SHA-1 MISMATCH! Expected pinned SHA-1 ($EXPECTED_NORM) but active keystore has ($SHA1_COLON). Build aborted to prevent SHA-1 drift and update conflicts."
+            exit 1
+          fi
+          echo "PINNED SHA-1 LOCK: VERIFIED ($SHA1_COLON)"
 
           echo "ACTIVE_SHA1=$SHA1_COLON" >> "$GITHUB_ENV"
           echo "ACTIVE_SHA256=$SHA256_COLON" >> "$GITHUB_ENV"
-          echo "EXPECTED_SHA1_LOCK=${EXPECTED_SHA1:-$SHA1_COLON}" >> "$GITHUB_ENV"
+          echo "EXPECTED_SHA1_LOCK=$EXPECTED_NORM" >> "$GITHUB_ENV"
 
           python3 - "$SHA1_HEX" "$SHA1_COLON" << 'PY'
           import json, sys
@@ -194,7 +231,8 @@ jobs:
           if not active_hex or active_hex not in registered_hashes:
               print(
                   f"::error::SHA-1 PARITY FAILURE! Active keystore SHA-1 ({active_colon}) is NOT registered "
-                  f"in app/google-services.json oauth_client. Aborting build so Google Sign-In/Firebase never break."
+                  f"in app/google-services.json oauth_client. Add this SHA-1 in Firebase Console, download the updated "
+                  f"google-services.json, and save its Base64 into GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
               )
               sys.exit(1)
 
@@ -208,22 +246,41 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VYB_VERSION_CODE: ${{ env.VYB_VERSION_CODE }}
+          VYB_VERSION_NAME: ${{ env.VYB_VERSION_NAME }}
         run: |
           if [ "$BUILD_VARIANT" = "release" ]; then
             export KEYSTORE_PATH="$ACTIVE_KEYSTORE_PATH"
             gradle :app:assembleRelease --no-daemon
             echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
-            echo "APK_ARTIFACT_NAME=vyb-release" >> "$GITHUB_ENV"
+            echo "APK_ARTIFACT_NAME=vyb-release-v${VYB_VERSION_CODE}" >> "$GITHUB_ENV"
           else
             gradle :app:assembleDebug --no-daemon
             echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
-            echo "APK_ARTIFACT_NAME=app-debug" >> "$GITHUB_ENV"
+            echo "APK_ARTIFACT_NAME=vyb-debug-v${VYB_VERSION_CODE}" >> "$GITHUB_ENV"
           fi
 
-      - name: Verify embedded APK SHA-1 signature & publish CI summary
+      - name: Verify embedded APK signature (apksigner v1/v2/v3 + keytool) & publish CI summary
         run: |
           set -euo pipefail
           test -s "${{ env.APK_PATH }}"
+
+          # 1. Verify v1/v2/v3 signature schemes via Android Build Tools apksigner
+          APKSIGNER_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          APKSIGNER_STATUS="Verificado con keytool"
+          if [ -n "$APKSIGNER_BIN" ] && [ -x "$APKSIGNER_BIN" ]; then
+            APKSIGNER_OUT=$("$APKSIGNER_BIN" verify --verbose --print-certs "${{ env.APK_PATH }}")
+            echo "$APKSIGNER_OUT"
+            APKSIGNER_SHA1_HEX=$(echo "$APKSIGNER_OUT" | grep -m1 "certificate SHA-1 digest:" | awk '{print $NF}' | tr -d '\r' | tr '[:upper:]' '[:lower:]')
+            ACTIVE_SHA1_HEX=$(echo "$ACTIVE_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            if [ -z "$APKSIGNER_SHA1_HEX" ] || [ "$APKSIGNER_SHA1_HEX" != "$ACTIVE_SHA1_HEX" ]; then
+              echo "::error::APKSIGNER v1/v2/v3 MISMATCH! Expected $ACTIVE_SHA1_HEX but apksigner reported $APKSIGNER_SHA1_HEX."
+              exit 1
+            fi
+            APKSIGNER_STATUS="Verificado (v1/v2/v3 OK con apksigner)"
+          fi
+
+          # 2. Cross-check embedded JAR certificate via keytool
           APK_CERT_OUT=$(keytool -printcert -jarfile "${{ env.APK_PATH }}")
           APK_SHA1=$(echo "$APK_CERT_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
           APK_SHA256=$(echo "$APK_CERT_OUT" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
@@ -244,27 +301,28 @@ jobs:
             if [ -n "${{ secrets.RECAPTCHA_SITE_KEY }}" ]; then
               APP_CHECK_STATUS="Release · reCAPTCHA Enterprise (RECAPTCHA_SITE_KEY configurado)"
             else
-              APP_CHECK_STATUS="Release · Play Integrity (activo por defecto)"
+              APP_CHECK_STATUS="Release · Play Integrity (registra SHA-256 en Firebase App Check)"
             fi
           else
             if [ -n "${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}" ]; then
               APP_CHECK_STATUS="Debug · Token CI inyectado (FIREBASE_APPCHECK_DEBUG_TOKEN)"
             else
-              APP_CHECK_STATUS="Debug · Sin token CI (agrega FIREBASE_APPCHECK_DEBUG_TOKEN en GitHub Secrets para IA en APK Debug)"
-              echo "::warning::FIREBASE_APPCHECK_DEBUG_TOKEN no está configurado en GitHub Secrets. Las funciones de Gemini IA en APK Debug requerirán registrar el token local del teléfono en Firebase App Check o configurar este secreto."
+              APP_CHECK_STATUS="Debug · Sin token CI (agrega FIREBASE_APPCHECK_DEBUG_TOKEN en GitHub Secrets)"
             fi
           fi
           {
-            echo "## VYB Android Build Summary (SHA-1 Locked)"
+            echo "## VYB Android Build Summary (SHA-1 & Version Locked)"
             echo ""
             echo "| Campo | Valor |"
             echo "| :--- | :--- |"
             echo "| Variante | \`${BUILD_VARIANT}\` |"
+            echo "| Versión | \`${VYB_VERSION_NAME}\` (\`versionCode ${VYB_VERSION_CODE}\`) |"
             echo "| Artefacto | \`${APK_ARTIFACT_NAME}\` (${APK_SIZE}) |"
+            echo "| Verificación APK | ${APKSIGNER_STATUS} |"
             echo "| Origen de google-services.json | ${FIREBASE_JSON_SOURCE} |"
             echo "| Origen de firma | ${SIGNING_SOURCE} |"
             echo "| App Check IA | ${APP_CHECK_STATUS} |"
-            echo "| SHA-1 Keystore | \`${ACTIVE_SHA1}\` |"
+            echo "| SHA-1 Bloqueado | \`${EXPECTED_SHA1_LOCK}\` |"
             echo "| SHA-1 Verificado en APK | \`${APK_SHA1}\` |"
             echo "| SHA-256 Verificado en APK | \`${APK_SHA256}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
