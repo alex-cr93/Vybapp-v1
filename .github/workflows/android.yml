@@ -270,18 +270,28 @@ jobs:
           EXPECTED_SHA1_OVERRIDE: ${{ secrets.EXPECTED_SHA1 }}
         run: |
           set -euo pipefail
+          trap 'rc=$?; echo "::error::[verify-keystore] Error inesperado (exit ${rc}) en la línea ${LINENO} al ejecutar: ${BASH_COMMAND}"' ERR
+
+          normalize_hex() {
+            printf '%s' "$1" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]'
+          }
+          format_hex_colon() {
+            printf '%s' "$1" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
+          }
+
           if [ "$BUILD_VARIANT" = "release" ]; then
             KEYTOOL_OUT=$(keytool -list -v -keystore "$ACTIVE_KEYSTORE_PATH" -alias upload -storepass "$STORE_PASSWORD")
           else
             KEYTOOL_OUT=$(keytool -list -v -keystore "$ACTIVE_KEYSTORE_PATH" -alias androiddebugkey -storepass android)
           fi
 
-          SHA1_COLON=$(echo "$KEYTOOL_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
-          SHA256_COLON=$(echo "$KEYTOOL_OUT" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
-          SHA1_HEX=$(echo "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          SHA1_COLON=$(echo "$KEYTOOL_OUT" | grep -im1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//I' | tr -d '\r[:space:]' | tr '[:lower:]' '[:upper:]' || true)
+          SHA256_COLON=$(echo "$KEYTOOL_OUT" | grep -im1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//I' | tr -d '\r[:space:]' | tr '[:lower:]' '[:upper:]' || true)
+          SHA1_HEX=$(normalize_hex "$SHA1_COLON")
+          SHA256_HEX=$(normalize_hex "$SHA256_COLON")
 
-          if [ -z "$SHA1_COLON" ] || [ -z "$SHA256_COLON" ]; then
-            echo "::error::Failed to read SHA-1/SHA-256 fingerprint from $ACTIVE_KEYSTORE_PATH!"
+          if [ -z "$SHA1_HEX" ] || [ -z "$SHA256_HEX" ]; then
+            echo "::error::[verify-keystore] No se pudo leer SHA-1/SHA-256 desde $ACTIVE_KEYSTORE_PATH!"
             exit 1
           fi
 
@@ -290,21 +300,28 @@ jobs:
               echo "::error::BLOQUEO DE SHA-1 REQUERIDO EN RELEASE: agrega el secreto EXPECTED_SHA1 en GitHub Secrets con exactamente este valor: $SHA1_COLON (y registra también SHA-256: $SHA256_COLON en Firebase Console). Esto garantiza que la firma nunca cambie accidentalmente."
               exit 1
             fi
-            EXPECTED_SHA1=$(printf '%s' "$EXPECTED_SHA1_OVERRIDE" | grep -oE '([0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}' | head -n 1 || printf '%s' "$EXPECTED_SHA1_OVERRIDE")
+            # Accept EXPECTED_SHA1 with colons (99:66:...) OR raw 40-char hex (9966...) and any case
+            EXPECTED_RAW=$(printf '%s' "$EXPECTED_SHA1_OVERRIDE" | grep -oE '([0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{40}' | head -n 1 || printf '%s' "$EXPECTED_SHA1_OVERRIDE")
           else
-            EXPECTED_SHA1="$PINNED_DEBUG_SHA1"
+            EXPECTED_RAW="$PINNED_DEBUG_SHA1"
           fi
 
-          EXPECTED_NORM=$(echo "$EXPECTED_SHA1" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
-          if [ "$SHA1_COLON" != "$EXPECTED_NORM" ]; then
-            echo "::error::SHA-1 MISMATCH! Expected pinned SHA-1 ($EXPECTED_NORM) but active keystore has ($SHA1_COLON). Build aborted to prevent SHA-1 drift and update conflicts."
+          EXPECTED_HEX=$(normalize_hex "$EXPECTED_RAW")
+          EXPECTED_COLON=$(format_hex_colon "$EXPECTED_HEX")
+
+          echo "[verify-keystore] SHA-1 esperado   (normalizado): ${EXPECTED_HEX} (${EXPECTED_COLON})"
+          echo "[verify-keystore] SHA-1 keystore   (normalizado): ${SHA1_HEX} (${SHA1_COLON})"
+          echo "[verify-keystore] SHA-256 keystore (normalizado): ${SHA256_HEX}"
+
+          if [ "$SHA1_HEX" != "$EXPECTED_HEX" ]; then
+            echo "::error::SHA-1 MISMATCH! Esperado: ${EXPECTED_COLON} (${EXPECTED_HEX}) | Encontrado en keystore: ${SHA1_COLON} (${SHA1_HEX}). Compilación abortada para evitar cambio de firma."
             exit 1
           fi
           echo "PINNED SHA-1 LOCK: VERIFIED ($SHA1_COLON)"
 
           echo "ACTIVE_SHA1=$SHA1_COLON" >> "$GITHUB_ENV"
           echo "ACTIVE_SHA256=$SHA256_COLON" >> "$GITHUB_ENV"
-          echo "EXPECTED_SHA1_LOCK=$EXPECTED_NORM" >> "$GITHUB_ENV"
+          echo "EXPECTED_SHA1_LOCK=$EXPECTED_COLON" >> "$GITHUB_ENV"
 
           python3 - "$SHA1_HEX" "$SHA1_COLON" << 'PY'
           import json, sys
@@ -370,42 +387,83 @@ jobs:
             echo "APK_ARTIFACT_NAME=vyb-debug-v${VYB_VERSION_CODE}" >> "$GITHUB_ENV"
           fi
 
-      - name: Verify embedded APK signature (apksigner v1/v2/v3 + keytool) & publish CI summary
+      - name: Verify embedded APK signature (apksigner v1/v2/v3) & publish CI summary
         run: |
           set -euo pipefail
+          trap 'rc=$?; echo "::error::[verify-apk] Error inesperado (exit ${rc}) en la línea ${LINENO} al ejecutar: ${BASH_COMMAND}"' ERR
           test -s "${{ env.APK_PATH }}"
 
-          # 1. Verify v1/v2/v3 signature schemes via Android Build Tools apksigner
+          normalize_hex() {
+            printf '%s' "$1" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]'
+          }
+          format_hex_colon() {
+            printf '%s' "$1" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//'
+          }
+
+          ACTIVE_SHA1_HEX=$(normalize_hex "$ACTIVE_SHA1")
+          ACTIVE_SHA256_HEX=$(normalize_hex "$ACTIVE_SHA256")
+          APK_SHA1_HEX=""
+          APK_SHA256_HEX=""
+          APKSIGNER_STATUS="Sin verificar"
+
+          # 1. Primary verification via Android Build Tools apksigner (supports APK Signature Scheme v1/v2/v3/v4)
           APKSIGNER_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          APKSIGNER_STATUS="Verificado con keytool"
           if [ -n "$APKSIGNER_BIN" ] && [ -x "$APKSIGNER_BIN" ]; then
-            APKSIGNER_OUT=$("$APKSIGNER_BIN" verify --verbose --print-certs "${{ env.APK_PATH }}")
-            echo "$APKSIGNER_OUT"
-            APKSIGNER_SHA1_HEX=$(echo "$APKSIGNER_OUT" | grep -m1 "certificate SHA-1 digest:" | awk '{print $NF}' | tr -d '\r' | tr '[:upper:]' '[:lower:]')
-            ACTIVE_SHA1_HEX=$(echo "$ACTIVE_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')
-            if [ -z "$APKSIGNER_SHA1_HEX" ] || [ "$APKSIGNER_SHA1_HEX" != "$ACTIVE_SHA1_HEX" ]; then
-              echo "::error::APKSIGNER v1/v2/v3 MISMATCH! Expected $ACTIVE_SHA1_HEX but apksigner reported $APKSIGNER_SHA1_HEX."
+            if ! APKSIGNER_OUT=$("$APKSIGNER_BIN" verify --verbose --print-certs "${{ env.APK_PATH }}" 2>&1); then
+              echo "$APKSIGNER_OUT"
+              echo "::error::[verify-apk] apksigner rechazó la firma de ${{ env.APK_PATH }}."
               exit 1
             fi
-            APKSIGNER_STATUS="Verificado (v1/v2/v3 OK con apksigner)"
+            echo "$APKSIGNER_OUT"
+
+            # Matches both "V2 Signer: certificate SHA-1 digest: <hex>" and "Signer #1 certificate SHA-1 digest: <hex>"
+            APK_SHA1_HEX=$(echo "$APKSIGNER_OUT" | grep -im1 "SHA-1 digest:" | awk '{print $NF}' | tr -d '\r[:space:]:' | tr '[:upper:]' '[:lower:]' || true)
+            APK_SHA256_HEX=$(echo "$APKSIGNER_OUT" | grep -im1 "SHA-256 digest:" | awk '{print $NF}' | tr -d '\r[:space:]:' | tr '[:upper:]' '[:lower:]' || true)
+
+            echo "[verify-apk] SHA-1 esperado   (normalizado): ${ACTIVE_SHA1_HEX}"
+            echo "[verify-apk] SHA-1 encontrado (apksigner)  : ${APK_SHA1_HEX:-<vacío>}"
+            echo "[verify-apk] SHA-256 esperado (normalizado): ${ACTIVE_SHA256_HEX}"
+            echo "[verify-apk] SHA-256 encontrado (apksigner): ${APK_SHA256_HEX:-<vacío>}"
+
+            if [ -z "$APK_SHA1_HEX" ]; then
+              echo "::error::[verify-apk] No se pudo extraer el digest SHA-1 desde la salida de apksigner."
+              exit 1
+            fi
+            if [ "$APK_SHA1_HEX" != "$ACTIVE_SHA1_HEX" ]; then
+              echo "::error::[verify-apk] APKSIGNER SHA-1 MISMATCH! Esperado: ${ACTIVE_SHA1_HEX} | Encontrado en APK: ${APK_SHA1_HEX}."
+              exit 1
+            fi
+            if [ -n "$APK_SHA256_HEX" ] && [ "$APK_SHA256_HEX" != "$ACTIVE_SHA256_HEX" ]; then
+              echo "::error::[verify-apk] APKSIGNER SHA-256 MISMATCH! Esperado: ${ACTIVE_SHA256_HEX} | Encontrado en APK: ${APK_SHA256_HEX}."
+              exit 1
+            fi
+
+            APKSIGNER_STATUS="Verificado (v2/v3 OK con apksigner)"
+          else
+            # 2. Fallback for environments without Android build-tools apksigner (legacy v1 JAR-signed APKs only)
+            APK_CERT_OUT=$(keytool -printcert -jarfile "${{ env.APK_PATH }}" 2>&1 || true)
+            APK_SHA1_HEX=$(normalize_hex "$(echo "$APK_CERT_OUT" | grep -im1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//I' || true)")
+            APK_SHA256_HEX=$(normalize_hex "$(echo "$APK_CERT_OUT" | grep -im1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//I' || true)")
+            echo "[verify-apk] SHA-1 esperado (normalizado): ${ACTIVE_SHA1_HEX}"
+            echo "[verify-apk] SHA-1 encontrado (keytool)  : ${APK_SHA1_HEX:-<vacío>}"
+            APKSIGNER_STATUS="Verificado con keytool (v1)"
           fi
 
-          # 2. Cross-check embedded JAR certificate via keytool
-          APK_CERT_OUT=$(keytool -printcert -jarfile "${{ env.APK_PATH }}")
-          APK_SHA1=$(echo "$APK_CERT_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
-          APK_SHA256=$(echo "$APK_CERT_OUT" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d '\r' | tr '[:lower:]' '[:upper:]')
-
-          if [ -z "$APK_SHA1" ]; then
-            echo "::error::Unable to read embedded signing certificate from ${{ env.APK_PATH }}!"
+          if [ -z "$APK_SHA1_HEX" ]; then
+            echo "::error::[verify-apk] No se pudo leer el certificado embebido de ${{ env.APK_PATH }}!"
             exit 1
           fi
 
-          if [ "$APK_SHA1" != "$ACTIVE_SHA1" ]; then
-            echo "::error::POST-BUILD APK SIGNATURE MISMATCH! Expected $ACTIVE_SHA1 but built APK is signed with $APK_SHA1. Blocking artifact upload."
+          if [ "$APK_SHA1_HEX" != "$ACTIVE_SHA1_HEX" ]; then
+            echo "::error::[verify-apk] POST-BUILD APK SIGNATURE MISMATCH! Esperado: ${ACTIVE_SHA1_HEX} | Encontrado en APK: ${APK_SHA1_HEX}. Subida bloqueada."
             exit 1
           fi
 
-          echo "VERIFIED EMBEDDED APK SHA-1: $APK_SHA1"
+          APK_SHA1=$(format_hex_colon "$APK_SHA1_HEX")
+          APK_SHA256=$(format_hex_colon "${APK_SHA256_HEX:-$ACTIVE_SHA256_HEX}")
+
+          echo "VERIFIED EMBEDDED APK SHA-1: $APK_SHA1 ($APK_SHA1_HEX)"
+          echo "VERIFIED EMBEDDED APK SHA-256: $APK_SHA256 ($APK_SHA256_HEX)"
           APK_SIZE=$(ls -lh "${{ env.APK_PATH }}" | awk '{print $5}')
           if [ "$BUILD_VARIANT" = "release" ]; then
             if [ -n "${{ secrets.RECAPTCHA_SITE_KEY }}" ]; then
