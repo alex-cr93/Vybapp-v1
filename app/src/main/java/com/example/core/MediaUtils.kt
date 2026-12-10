@@ -82,6 +82,37 @@ object MediaUtils {
         if (durationMs <= 0L) MAX_COVER_VIDEO_DURATION_MS
         else durationMs.coerceIn(1_000L, MAX_COVER_VIDEO_DURATION_MS)
 
+    fun computeCoverVideoClipWindow(
+        totalDurationMs: Long,
+        requestedStartMs: Long,
+        maxWindowMs: Long = MAX_COVER_VIDEO_DURATION_MS
+    ): Pair<Long, Long> {
+        val window = maxWindowMs.coerceAtLeast(1_000L)
+        if (totalDurationMs <= 0L) {
+            val safeStart = requestedStartMs.coerceAtLeast(0L)
+            return safeStart to (safeStart + window)
+        }
+        if (totalDurationMs <= window) {
+            return 0L to totalDurationMs.coerceAtLeast(1_000L)
+        }
+        val maxStart = (totalDurationMs - window).coerceAtLeast(0L)
+        val clampedStart = requestedStartMs.coerceIn(0L, maxStart)
+        val clampedEnd = (clampedStart + window).coerceAtMost(totalDurationMs)
+        return clampedStart to clampedEnd
+    }
+
+    fun readVideoDurationMs(context: Context, uri: Uri): Long {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(context, uri)
+            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
     fun createTempCameraUri(context: Context): Uri {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
         val file = File(dir, "vyb_capture_${System.currentTimeMillis()}.jpg")
@@ -385,11 +416,17 @@ object MediaUtils {
             }
         }
 
-    private fun extractVideoThumbnailBitmap(context: Context, uri: Uri): Bitmap? {
+    private fun extractVideoThumbnailBitmap(
+        context: Context,
+        uri: Uri,
+        atTimeMs: Long = 500L
+    ): Bitmap? {
         val mmr = MediaMetadataRetriever()
         return try {
             mmr.setDataSource(context, uri)
-            val rawFrame = mmr.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val targetUs = atTimeMs.coerceAtLeast(0L) * 1_000L
+            val rawFrame = mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: mmr.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: mmr.getFrameAtTime(0L)
                 ?: mmr.frameAtTime
             rawFrame?.let { scaleBitmapToMaxDim(it, 720) }
@@ -501,6 +538,7 @@ object MediaUtils {
         targetShortSide: Int,
         targetBitrate: Int,
         hdrMode: Int,
+        clipStartPositionMs: Long = 0L,
         clipEndPositionMs: Long? = null,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.Main.immediate) {
@@ -545,13 +583,13 @@ object MediaUtils {
 
             try {
                 val mediaItemBuilder = MediaItem.Builder().setUri(inputUri)
-                if (clipEndPositionMs != null && clipEndPositionMs > 0L) {
-                    mediaItemBuilder.setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(0L)
-                            .setEndPositionMs(clipEndPositionMs)
-                            .build()
-                    )
+                if (clipStartPositionMs > 0L || (clipEndPositionMs != null && clipEndPositionMs > 0L)) {
+                    val clipBuilder = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clipStartPositionMs.coerceAtLeast(0L))
+                    if (clipEndPositionMs != null && clipEndPositionMs > clipStartPositionMs) {
+                        clipBuilder.setEndPositionMs(clipEndPositionMs)
+                    }
+                    mediaItemBuilder.setClippingConfiguration(clipBuilder.build())
                 }
                 val mediaItem = mediaItemBuilder.build()
                 val videoEffects = listOf(
@@ -659,6 +697,7 @@ object MediaUtils {
     suspend fun prepareCoverVideoPayload(
         context: Context,
         uri: Uri,
+        startPositionMs: Long = 0L,
         maxDurationMs: Long = MAX_COVER_VIDEO_DURATION_MS,
         onProgress: (Float) -> Unit = {}
     ): Result<EncodedMediaPayload> = withContext(Dispatchers.IO) {
@@ -668,10 +707,18 @@ object MediaUtils {
             onProgress(0.05f)
             val info = inspectMediaUri(context, uri)
             val inspection = inspectVideoDetails(context, uri, info.mimeType, info.sizeBytes)
-            val clampedDurationMs = clampCoverVideoDurationMs(inspection.durationMs).coerceAtMost(maxDurationMs)
-            val needsTrim = inspection.durationMs > clampedDurationMs + 350L
+            val (clipStartMs, clipEndMs) = computeCoverVideoClipWindow(
+                totalDurationMs = inspection.durationMs,
+                requestedStartMs = startPositionMs,
+                maxWindowMs = maxDurationMs
+            )
+            val needsTrim = clipStartMs > 0L || inspection.durationMs > clipEndMs + 350L
 
-            val thumbBitmap = extractVideoThumbnailBitmap(context, uri)
+            val thumbBitmap = extractVideoThumbnailBitmap(
+                context = context,
+                uri = uri,
+                atTimeMs = clipStartMs + 300L
+            )
             val posterUri = thumbBitmap?.let { bmp ->
                 val targetAspect = 16f / 9f
                 val cropped = if (bmp.width > 0 && bmp.height > 0 && bmp.width.toFloat() / bmp.height.toFloat() < 1.35f) {
@@ -708,7 +755,8 @@ object MediaUtils {
                         targetShortSide = 480,
                         targetBitrate = 850_000,
                         hdrMode = Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL,
-                        clipEndPositionMs = if (needsTrim) clampedDurationMs else null,
+                        clipStartPositionMs = if (needsTrim) clipStartMs else 0L,
+                        clipEndPositionMs = if (needsTrim) clipEndMs else null,
                         onProgress = { p -> onProgress(0.10f + p * 0.78f) }
                     )
                     if (primary.isSuccess && outputFile.exists() && outputFile.length() in 1L..MAX_COVER_VIDEO_BYTES.toLong()) {
@@ -726,7 +774,8 @@ object MediaUtils {
                         } else {
                             Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
                         },
-                        clipEndPositionMs = if (needsTrim) clampedDurationMs else null,
+                        clipStartPositionMs = if (needsTrim) clipStartMs else 0L,
+                        clipEndPositionMs = if (needsTrim) clipEndMs else null,
                         onProgress = { p -> onProgress(0.10f + p * 0.78f) }
                     )
                     return if (fallback.isSuccess && outputFile.exists() && outputFile.length() in 1L..MAX_COVER_VIDEO_BYTES.toLong()) {

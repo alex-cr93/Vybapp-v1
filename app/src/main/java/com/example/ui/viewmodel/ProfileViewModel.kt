@@ -289,7 +289,12 @@ class ProfileViewModel(
         uploadCoverMedia(context = context, uri = uri, previousVideoMediaId = previousVideoMediaId)
     }
 
-    fun uploadCoverMedia(context: Context, uri: Uri, previousVideoMediaId: String? = null) {
+    fun uploadCoverMedia(
+        context: Context,
+        uri: Uri,
+        previousVideoMediaId: String? = null,
+        coverStartMs: Long = 0L
+    ) {
         viewModelScope.launch {
             _isSaving.value = true
             _coverUploadProgress.value = 0.05f
@@ -299,6 +304,7 @@ class ProfileViewModel(
                     val prepared = MediaUtils.prepareCoverVideoPayload(
                         context = context,
                         uri = uri,
+                        startPositionMs = coverStartMs,
                         onProgress = { p -> _coverUploadProgress.value = (p * 0.65f).coerceIn(0.05f, 0.68f) }
                     )
                     if (prepared.isFailure) {

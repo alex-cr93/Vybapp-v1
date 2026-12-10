@@ -138,7 +138,14 @@ fun CallsScreen(
     val missedCount = remember(allCalls) { allCalls.count { it.status == "missed" } }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            color = if (vybColors.hasCustomBackground) {
+                MaterialTheme.colorScheme.background.copy(alpha = if (vybColors.isDark) 0.42f else 0.56f)
+            } else {
+                MaterialTheme.colorScheme.background
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier = Modifier

@@ -309,6 +309,8 @@ data class VybExtendedColors(
     val linkAccent: Color,
     val missedAccent: Color,
     val activeGradientPresetKey: String = "default",
+    val activeBackgroundPresetKey: String = "default",
+    val hasCustomBackground: Boolean = false,
     val accentColors: List<Color> = listOf(VybElectricBlue, VybDeepViolet),
     val senderBubbleColors: List<Color> = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
 ) {
@@ -424,6 +426,8 @@ val VybShapes = Shapes(
 fun VYBTheme(
     themeMode: ThemeMode = ThemeMode.AMOLED,
     gradientPresetKey: String? = null,
+    backgroundPresetKey: String? = null,
+    backgroundUrl: String? = null,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -431,6 +435,13 @@ fun VYBTheme(
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.LIGHT -> false
         ThemeMode.AMOLED -> true
+    }
+
+    val normalizedBgKey = backgroundPresetKey?.trim()?.lowercase().orEmpty().ifBlank { "default" }
+    val resolvedHasCustomBg = when (normalizedBgKey) {
+        "default" -> false
+        "custom" -> !backgroundUrl.isNullOrBlank()
+        else -> true
     }
 
     val palette = resolveGlobalThemeAccents(
@@ -462,6 +473,8 @@ fun VYBTheme(
             linkAccent = palette.linkAccent,
             missedAccent = VybErrorDark,
             activeGradientPresetKey = palette.presetKey,
+            activeBackgroundPresetKey = if (resolvedHasCustomBg) normalizedBgKey else "default",
+            hasCustomBackground = resolvedHasCustomBg,
             accentColors = palette.accentColors,
             senderBubbleColors = palette.senderBubbleColors
         )
@@ -485,6 +498,8 @@ fun VYBTheme(
             linkAccent = palette.linkAccent,
             missedAccent = VybErrorLight,
             activeGradientPresetKey = palette.presetKey,
+            activeBackgroundPresetKey = if (resolvedHasCustomBg) normalizedBgKey else "default",
+            hasCustomBackground = resolvedHasCustomBg,
             accentColors = palette.accentColors,
             senderBubbleColors = palette.senderBubbleColors
         )

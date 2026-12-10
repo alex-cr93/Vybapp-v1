@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -59,6 +60,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -101,12 +105,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.R
 import com.example.core.BitmapMemoryCache
+import com.example.core.MediaUtils
 import com.example.data.model.PublicUser
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybDeepViolet
 import com.example.ui.theme.VybElectricBlue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -542,11 +550,11 @@ fun ProfileMediaCoverBanner(
             )
         }
 
-        // Layer 2: Auto-looping muted cover video via ExoPlayer (when coverVideoMediaId resolves)
+        // Layer 2: Auto-looping muted cover video via TextureView-backed ExoPlayer (blends cleanly under Compose overlays)
         if (exoPlayer != null) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    (LayoutInflater.from(ctx).inflate(R.layout.vyb_texture_player_view, null, false) as PlayerView).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -579,17 +587,17 @@ fun ProfileMediaCoverBanner(
                 )
         )
 
-        // Layer 4: Organic soft blur strip at the bottom seam (API 31+ RenderEffect blur + soft haze fallback)
-        if (posterBitmap != null) {
+        // Layer 4: Soft atmospheric blur ribbon along the lower cover transition
+        if (posterBitmap != null && exoPlayer == null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(height * 0.44f)
+                    .height(height * 0.48f)
                     .align(Alignment.BottomCenter)
-                    .alpha(0.75f)
+                    .alpha(0.68f)
                     .then(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(18.dp)
+                            Modifier.blur(20.dp)
                         } else {
                             Modifier
                         }
@@ -605,19 +613,20 @@ fun ProfileMediaCoverBanner(
             }
         }
 
-        // Layer 5: Multi-stop organic dissolve gradient eliminating any hard straight bottom edge
+        // Layer 5: Extended continuous multi-stop dissolve eliminating any abrupt seam into profile info
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(height * 0.62f)
+                .height(height * 0.78f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.00f to Color.Transparent,
-                            0.28f to blendTargetColor.copy(alpha = 0.18f),
-                            0.58f to blendTargetColor.copy(alpha = 0.60f),
-                            0.84f to blendTargetColor.copy(alpha = 0.92f),
+                            0.20f to blendTargetColor.copy(alpha = 0.08f),
+                            0.44f to blendTargetColor.copy(alpha = 0.30f),
+                            0.68f to blendTargetColor.copy(alpha = 0.68f),
+                            0.88f to blendTargetColor.copy(alpha = 0.94f),
                             1.00f to blendTargetColor
                         )
                     )
@@ -731,6 +740,13 @@ fun ProfileMediaCoverBanner(
     }
 }
 
+private fun formatTrimClock(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val mins = totalSec / 60
+    val secs = totalSec % 60
+    return "$mins:${secs.toString().padStart(2, '0')}"
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun LocalCoverMediaPreviewCard(
@@ -741,7 +757,7 @@ fun LocalCoverMediaPreviewCard(
     isDark: Boolean,
     isSaving: Boolean,
     uploadProgress: Float?,
-    onConfirmSave: () -> Unit,
+    onConfirmSave: (startPositionMs: Long) -> Unit,
     onChooseAnother: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
@@ -755,6 +771,33 @@ fun LocalCoverMediaPreviewCard(
             val mime = runCatching { context.contentResolver.getType(pendingUri) }.getOrNull().orEmpty()
             mime.startsWith("video/", ignoreCase = true) ||
                 pendingUri.toString().lowercase().contains("video")
+        }
+    }
+
+    val videoDurationMs by produceState(initialValue = 0L, key1 = pendingUri, key2 = isVideo) {
+        value = if (isVideo) {
+            withContext(Dispatchers.IO) { MediaUtils.readVideoDurationMs(context, pendingUri) }
+        } else {
+            0L
+        }
+    }
+
+    val maxClipWindowMs = MediaUtils.MAX_COVER_VIDEO_DURATION_MS
+    val maxStartMs = remember(videoDurationMs) {
+        (videoDurationMs - maxClipWindowMs).coerceAtLeast(0L)
+    }
+    var trimStartMs by remember(pendingUri) { mutableLongStateOf(0L) }
+    val (resolvedStartMs, resolvedEndMs) = remember(videoDurationMs, trimStartMs) {
+        MediaUtils.computeCoverVideoClipWindow(
+            totalDurationMs = videoDurationMs,
+            requestedStartMs = trimStartMs,
+            maxWindowMs = maxClipWindowMs
+        )
+    }
+
+    LaunchedEffect(maxStartMs) {
+        if (trimStartMs > maxStartMs) {
+            trimStartMs = maxStartMs
         }
     }
 
@@ -796,7 +839,7 @@ fun LocalCoverMediaPreviewCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(172.dp)
+                    .height(178.dp)
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             ) {
                 if (isVideo) {
@@ -805,22 +848,25 @@ fun LocalCoverMediaPreviewCard(
                             repeatMode = Player.REPEAT_MODE_ONE
                             volume = 0f
                             playWhenReady = true
-                            val mediaItem = MediaItem.Builder()
-                                .setUri(pendingUri)
-                                .setClippingConfiguration(
-                                    MediaItem.ClippingConfiguration.Builder()
-                                        .setStartPositionMs(0L)
-                                        .setEndPositionMs(10_000L)
-                                        .build()
-                                )
-                                .build()
-                            setMediaItem(mediaItem)
+                            setMediaItem(MediaItem.fromUri(pendingUri))
                             prepare()
                         }
                     }
 
                     LaunchedEffect(exoPlayer, isMuted) {
                         exoPlayer.volume = if (isMuted) 0f else 0.8f
+                    }
+
+                    // Smoothly seek and loop strictly within the user's chosen 10-second window
+                    LaunchedEffect(exoPlayer, resolvedStartMs, resolvedEndMs) {
+                        runCatching { exoPlayer.seekTo(resolvedStartMs) }
+                        while (isActive) {
+                            val pos = runCatching { exoPlayer.currentPosition }.getOrDefault(resolvedStartMs)
+                            if (pos < resolvedStartMs - 150L || pos >= resolvedEndMs) {
+                                runCatching { exoPlayer.seekTo(resolvedStartMs) }
+                            }
+                            delay(120L)
+                        }
                     }
 
                     DisposableEffect(lifecycleOwner, exoPlayer) {
@@ -840,7 +886,7 @@ fun LocalCoverMediaPreviewCard(
 
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            (LayoutInflater.from(ctx).inflate(R.layout.vyb_texture_player_view, null, false) as PlayerView).apply {
                                 useController = false
                                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                 layoutParams = ViewGroup.LayoutParams(
@@ -875,18 +921,19 @@ fun LocalCoverMediaPreviewCard(
                     }
                 }
 
-                // Organic bottom fade/blur matching the live profile cover
+                // Continuous organic dissolve matching the live profile cover
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(74.dp)
+                        .height(112.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.5f to blendTargetColor.copy(alpha = 0.45f),
-                                0.85f to blendTargetColor.copy(alpha = 0.88f),
-                                1f to blendTargetColor
+                                0.00f to Color.Transparent,
+                                0.28f to blendTargetColor.copy(alpha = 0.16f),
+                                0.58f to blendTargetColor.copy(alpha = 0.56f),
+                                0.86f to blendTargetColor.copy(alpha = 0.92f),
+                                1.00f to blendTargetColor
                             )
                         )
                 )
@@ -915,7 +962,11 @@ fun LocalCoverMediaPreviewCard(
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = if (isVideo) "Vista previa · Video (10s)" else "Vista previa · Foto",
+                                text = if (isVideo) {
+                                    "Video · ${formatTrimClock(resolvedStartMs)} – ${formatTrimClock(resolvedEndMs)}"
+                                } else {
+                                    "Vista previa · Foto"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
@@ -1009,6 +1060,97 @@ fun LocalCoverMediaPreviewCard(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Interactive 10-second start-second timeline selector when video > 10s
+                if (isVideo && maxStartMs > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = vybColors.nestedSurface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cover_video_trimmer_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Fragmento en bucle (10 s)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "${formatTrimClock(resolvedStartMs)} – ${formatTrimClock(resolvedEndMs)} / ${formatTrimClock(videoDurationMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Desliza para elegir el segundo exacto donde comienza tu portada.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.secondaryText
+                            )
+                            // Visual 10-second selected segment indicator bar
+                            val startFraction = if (videoDurationMs > 0L) {
+                                (resolvedStartMs.toFloat() / videoDurationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            val windowFraction = if (videoDurationMs > 0L) {
+                                ((resolvedEndMs - resolvedStartMs).toFloat() / videoDurationMs.toFloat()).coerceIn(0.06f, 1f)
+                            } else 1f
+                            val activeBarColors = vybColors.accentColors
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(vybColors.hairlineBorder.copy(alpha = 0.65f))
+                            ) {
+                                val segStart = size.width * startFraction
+                                val segWidth = (size.width * windowFraction).coerceAtMost(size.width - segStart)
+                                drawRoundRect(
+                                    brush = Brush.horizontalGradient(activeBarColors),
+                                    topLeft = Offset(segStart, 0f),
+                                    size = androidx.compose.ui.geometry.Size(segWidth, size.height),
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
+                                )
+                            }
+                            Slider(
+                                value = trimStartMs.toFloat().coerceIn(0f, maxStartMs.toFloat()),
+                                onValueChange = { raw ->
+                                    // Snap cleanly to 0.5-second increments for precise selection
+                                    val snapped = ((raw / 500f).toLong() * 500L).coerceIn(0L, maxStartMs)
+                                    trimStartMs = snapped
+                                },
+                                valueRange = 0f..maxStartMs.toFloat(),
+                                enabled = !isSaving,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = vybColors.hairlineBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cover_video_trim_slider")
+                            )
+                        }
+                    }
+                }
+
                 if (uploadProgress != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
@@ -1042,7 +1184,7 @@ fun LocalCoverMediaPreviewCard(
                         Text("Elegir otra", maxLines = 1, fontWeight = FontWeight.SemiBold)
                     }
                     Button(
-                        onClick = onConfirmSave,
+                        onClick = { onConfirmSave(resolvedStartMs) },
                         enabled = !isSaving,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -1075,7 +1217,7 @@ fun VisualPersonalizationPanel(
     onSelectBackgroundPreset: (String) -> Unit,
     onPickCustomBackgroundImage: () -> Unit,
     onPickCoverMedia: () -> Unit,
-    onConfirmPendingCover: (Uri) -> Unit,
+    onConfirmPendingCover: (Uri, Long) -> Unit,
     onClearPendingCover: () -> Unit,
     onSelectGradientPreset: (String) -> Unit,
     onSelectChatWallpaperPreset: (String) -> Unit,
@@ -1427,7 +1569,7 @@ fun VisualPersonalizationPanel(
                             isDark = isDark,
                             isSaving = isSaving,
                             uploadProgress = coverUploadProgress,
-                            onConfirmSave = { onConfirmPendingCover(pendingCoverUri) },
+                            onConfirmSave = { startMs -> onConfirmPendingCover(pendingCoverUri, startMs) },
                             onChooseAnother = onPickCoverMedia,
                             onCancel = onClearPendingCover
                         )
@@ -1647,7 +1789,7 @@ fun ProfileCustomizationSheet(
     onSelectBackgroundPreset: (String) -> Unit,
     onPickCustomBackgroundImage: () -> Unit,
     onPickCoverMedia: () -> Unit,
-    onConfirmPendingCover: (Uri) -> Unit = {},
+    onConfirmPendingCover: (Uri, Long) -> Unit = { _, _ -> },
     onClearPendingCover: () -> Unit = {},
     onSelectGradientPreset: (String) -> Unit,
     onSelectChatWallpaperPreset: (String) -> Unit = {},

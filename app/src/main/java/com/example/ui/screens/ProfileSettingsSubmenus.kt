@@ -164,7 +164,7 @@ fun ProfileSettingsNavigator(
     onSelectBackgroundPreset: (String) -> Unit = {},
     onPickCustomBackgroundImage: () -> Unit = {},
     onPickCoverMedia: () -> Unit = {},
-    onConfirmPendingCover: (Uri) -> Unit = {},
+    onConfirmPendingCover: (Uri, Long) -> Unit = { _, _ -> },
     onClearPendingCover: () -> Unit = {},
     onSelectGradientPreset: (String) -> Unit = {},
     onSelectChatWallpaperPreset: (String) -> Unit = {},

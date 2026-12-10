@@ -184,7 +184,7 @@ fun VybPostCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+        border = BorderStroke(1.25.dp, vybColors.accentBrush),
         modifier = modifier
             .fillMaxWidth()
             .padding(outerPadding)

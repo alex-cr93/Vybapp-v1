@@ -284,6 +284,7 @@ import com.example.ui.components.ChatWallpaperPickerSheet
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.UserStatusBadge
+import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.VoiceNoteWaveform
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
@@ -302,6 +303,8 @@ import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.theme.VybPink
 import com.example.ui.theme.VybSenderBubbleBrush
+import com.example.ui.theme.VybTimestampBubbleStyle
+import com.example.ui.theme.VybTimestampListStyle
 import com.example.ui.theme.VybViolet
 import com.example.ui.viewmodel.AssistantViewModel
 import com.example.ui.viewmodel.ChatFilter
@@ -592,8 +595,14 @@ private fun ChatListView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Streamlined Header (no filter chips row)
-        Surface(color = MaterialTheme.colorScheme.background) {
+        // Streamlined Header (harmonizes with global reactive theme background)
+        Surface(
+            color = if (vybColors.hasCustomBackground) {
+                MaterialTheme.colorScheme.background.copy(alpha = if (vybColors.isDark) 0.42f else 0.56f)
+            } else {
+                MaterialTheme.colorScheme.background
+            }
+        ) {
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter
@@ -1088,9 +1097,13 @@ private fun ChatListView(
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false)
                                                     )
-                                                    livePeer?.quickStatus?.takeIf { it.isNotBlank() }?.let { peerStatus ->
+                                                    val visiblePeerStatus = resolveVisibleUserStatus(
+                                                        user = livePeer,
+                                                        isSavedContact = isPeerOnline
+                                                    )
+                                                    if (visiblePeerStatus != null) {
                                                         UserStatusBadge(
-                                                            status = peerStatus,
+                                                            status = visiblePeerStatus,
                                                             modifier = Modifier.testTag("chat_peer_status_${chat.id}")
                                                         )
                                                     }
@@ -1118,8 +1131,12 @@ private fun ChatListView(
                                                     }
                                                     Text(
                                                         text = formatRelativeTime(chat.lastMessageAt),
-                                                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                                        color = if (unread > 0L) MaterialTheme.colorScheme.primary else vybColors.secondaryText
+                                                        style = VybTimestampListStyle,
+                                                        color = if (unread > 0L) {
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                                                        } else {
+                                                            vybColors.secondaryText.copy(alpha = 0.72f)
+                                                        }
                                                     )
                                                 }
                                             }
@@ -2483,10 +2500,21 @@ private fun ChatRoomScreen(
                         expanded = showChatOptionsMenu,
                         onDismissRequest = { showChatOptionsMenu = false },
                         shape = RoundedCornerShape(22.dp),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                        containerColor = if (vybColors.isDark) {
+                            Color(0xFF0E1424).copy(alpha = 0.80f)
+                        } else {
+                            Color(0xFFFDFEFF).copy(alpha = 0.86f)
+                        },
+                        tonalElevation = 0.dp,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (vybColors.isDark) {
+                                Color.White.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                            }
+                        ),
                         modifier = Modifier
                             .widthIn(min = 244.dp)
                             .testTag("chat_options_dropdown")
@@ -4662,8 +4690,8 @@ private fun DeletedMessageTombBubble(
             )
             Text(
                 text = formatMessageTime(createdAt),
-                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                color = vybColors.secondaryText.copy(alpha = 0.78f)
+                style = VybTimestampBubbleStyle,
+                color = vybColors.secondaryText.copy(alpha = 0.68f)
             )
         }
     }
@@ -5409,8 +5437,8 @@ private fun BuzzMessageCard(
                 )
                 Text(
                     text = formatMessageTime(createdAt),
-                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                    color = vybColors.secondaryText
+                    style = VybTimestampBubbleStyle,
+                    color = vybColors.secondaryText.copy(alpha = 0.70f)
                 )
             }
         }
@@ -5601,8 +5629,8 @@ private fun ChatMessageBubbleBody(
                     ) {
                         Text(
                             text = formatMessageTime(msg.createdAt),
-                            style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                            color = vybColors.secondaryText
+                            style = VybTimestampBubbleStyle,
+                            color = vybColors.secondaryText.copy(alpha = 0.70f)
                         )
                     }
                 }
@@ -5662,14 +5690,14 @@ private fun ChatMessageBubbleBody(
                     }
                     Text(
                         text = formatMessageTime(msg.createdAt),
-                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                        style = VybTimestampBubbleStyle,
                         color = when {
-                            overPhoto -> Color.White.copy(alpha = 0.94f)
+                            overPhoto -> Color.White.copy(alpha = 0.90f)
                             useDarkGlassForeground -> {
-                                if (isBombArmed) Color(0xFFCBD5E1).copy(alpha = 0.86f)
-                                else Color.White.copy(alpha = 0.78f)
+                                if (isBombArmed) Color(0xFFCBD5E1).copy(alpha = 0.76f)
+                                else Color.White.copy(alpha = 0.70f)
                             }
-                            else -> vybColors.secondaryText
+                            else -> vybColors.secondaryText.copy(alpha = 0.68f)
                         }
                     )
                     if (isMine) {

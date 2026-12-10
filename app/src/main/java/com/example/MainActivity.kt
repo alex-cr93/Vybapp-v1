@@ -834,7 +834,9 @@ private fun AuthenticatedVybShell(
                 val activeThemeMode by profileViewModel.themeMode.collectAsStateWithLifecycle()
                 VYBTheme(
                     themeMode = activeThemeMode,
-                    gradientPresetKey = publicUser.profileGradientPreset
+                    gradientPresetKey = publicUser.profileGradientPreset,
+                    backgroundPresetKey = publicUser.profileBackgroundPreset,
+                    backgroundUrl = publicUser.profileBackgroundUrl
                 ) {
                     VybMainScaffold(
                         db = db,
@@ -1516,11 +1518,33 @@ private fun VybMainScaffold(
 
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
     val isInChatRoom = currentDest?.hasRoute<RouteChats>() == true && selectedChat != null
+    val isOnProfileTab = currentDest?.hasRoute<RoutePerfil>() == true
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // Global reactive theme background propagated across Inicio, Chats list, Llamadas, and Perfil
+        com.example.ui.components.ProfileFullScreenBackground(
+            backgroundPresetKey = publicUser.profileBackgroundPreset,
+            backgroundUrl = publicUser.profileBackgroundUrl,
+            isDark = vybColors.isDark,
+            modifier = Modifier.testTag("vyb_global_theme_background")
+        )
+        // Subtle readability veil on Inicio, Chats list, and Llamadas so custom backgrounds never overwhelm content
+        if (vybColors.hasCustomBackground && !isOnProfileTab && !isInChatRoom) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (vybColors.isDark) {
+                            Color(0xFF04060D).copy(alpha = 0.28f)
+                        } else {
+                            Color(0xFFF6F8FE).copy(alpha = 0.30f)
+                        }
+                    )
+            )
+        }
         Scaffold(
             snackbarHost = { VybFloatingSnackbarHost(snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = Color.Transparent,
             bottomBar = {
                 AnimatedVisibility(
                     visible = !useNavRail && !isInChatRoom,
@@ -1536,8 +1560,21 @@ private fun VybMainScaffold(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            color = MaterialTheme.colorScheme.surface.copy(
+                                alpha = if (vybColors.hasCustomBackground) {
+                                    if (vybColors.isDark) 0.90f else 0.94f
+                                } else {
+                                    1f
+                                }
+                            ),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (vybColors.activeGradientPresetKey != "default") {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.32f else 0.22f)
+                                } else {
+                                    vybColors.hairlineBorder
+                                }
+                            ),
                             tonalElevation = vybColors.cardElevationDp,
                             shadowElevation = 4.dp,
                             modifier = Modifier

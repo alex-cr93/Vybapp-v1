@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -144,6 +146,7 @@ import com.example.ui.components.ProfileFullScreenBackground
 import com.example.ui.components.ProfileGradientPreset
 import com.example.ui.components.ProfileMediaCoverBanner
 import com.example.ui.components.UserStatusBadge
+import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.VybRoundedSquareAvatar
@@ -318,11 +321,12 @@ fun ProfileScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                     )
                 },
-                onConfirmPendingCover = { uri ->
+                onConfirmPendingCover = { uri, startMs ->
                     profileViewModel.uploadCoverMedia(
                         context = context,
                         uri = uri,
-                        previousVideoMediaId = publicUser.coverVideoMediaId
+                        previousVideoMediaId = publicUser.coverVideoMediaId,
+                        coverStartMs = startMs
                     )
                 },
                 onClearPendingCover = { pendingCoverUri = null },
@@ -375,22 +379,13 @@ fun ProfileScreen(
             val gradientPreset = remember(publicUser.profileGradientPreset) {
                 ProfileGradientPreset.fromKey(publicUser.profileGradientPreset)
             }
-            val identityCardBg = if (hasCustomBg) {
-                MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
+            val identityCardBg = MaterialTheme.colorScheme.surface
 
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
-                // Hi5 Modern Customizable Profile Background + Readability Scrim
-                ProfileFullScreenBackground(
-                    backgroundPresetKey = publicUser.profileBackgroundPreset,
-                    backgroundUrl = publicUser.profileBackgroundUrl,
-                    isDark = vybColors.isDark
-                )
+                // Global reactive theme background is rendered at the app root (VybMainScaffold)
 
                 LazyColumn(
                     modifier = Modifier
@@ -580,14 +575,20 @@ fun ProfileScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.fillMaxWidth()
                                         )
-                                        val activeStatus = publicUser.quickStatus?.takeIf { it.isNotBlank() } ?: "Disponible"
-                                        UserStatusBadge(
-                                            status = activeStatus,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable { showMoodSheet = true }
-                                                .testTag("profile_active_status_badge")
+                                        val visibleStatus = resolveVisibleUserStatus(
+                                            user = publicUser,
+                                            isSavedContact = true,
+                                            isSelf = true
                                         )
+                                        if (visibleStatus != null) {
+                                            UserStatusBadge(
+                                                status = visibleStatus,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { showMoodSheet = true }
+                                                    .testTag("profile_active_status_badge")
+                                            )
+                                        }
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -636,25 +637,32 @@ fun ProfileScreen(
                                         BorderStroke(1.dp, vybColors.hairlineBorder)
                                     }
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Min)
+                                            .testTag("profile_stats_row"),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
                                             color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
                                             border = statTileBorder,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .testTag("profile_stat_posts")
                                         ) {
                                             Column(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
+                                                    .fillMaxSize()
                                                     .then(
                                                         if (statsUsesGradient) {
                                                             Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
                                                         } else Modifier
                                                     )
-                                                    .padding(horizontal = 10.dp, vertical = 12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
                                             ) {
                                                 val resolvedPostsCount = (myPostsState as? UiState.Success)?.data?.size
                                                     ?: publicUser.postsCount.toInt()
@@ -662,14 +670,19 @@ fun ProfileScreen(
                                                     text = resolvedPostsCount.toString(),
                                                     style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
                                                     fontWeight = FontWeight.Bold,
-                                                    color = statPrimaryInk
+                                                    color = statPrimaryInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
                                                 )
-                                                Spacer(Modifier.height(2.dp))
+                                                Spacer(Modifier.height(3.dp))
                                                 Text(
                                                     text = "Posts",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = statSecondaryInk,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
                                                 )
                                             }
                                         }
@@ -678,31 +691,40 @@ fun ProfileScreen(
                                             shape = RoundedCornerShape(16.dp),
                                             color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
                                             border = statTileBorder,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .testTag("profile_stat_saved")
                                         ) {
                                             Column(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
+                                                    .fillMaxSize()
                                                     .then(
                                                         if (statsUsesGradient) {
                                                             Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
                                                         } else Modifier
                                                     )
-                                                    .padding(horizontal = 10.dp, vertical = 12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
                                             ) {
                                                 Text(
                                                     text = bookmarks.size.toString(),
                                                     style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
                                                     fontWeight = FontWeight.Bold,
-                                                    color = statPrimaryInk
+                                                    color = statPrimaryInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
                                                 )
-                                                Spacer(Modifier.height(2.dp))
+                                                Spacer(Modifier.height(3.dp))
                                                 Text(
                                                     text = "Guardados",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = statSecondaryInk,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
                                                 )
                                             }
                                         }
@@ -711,43 +733,51 @@ fun ProfileScreen(
                                             shape = RoundedCornerShape(16.dp),
                                             color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
                                             border = statTileBorder,
-                                            modifier = Modifier.weight(1.45f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .testTag("profile_stat_location")
                                         ) {
                                             Column(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
+                                                    .fillMaxSize()
                                                     .then(
                                                         if (statsUsesGradient) {
                                                             Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
                                                         } else Modifier
                                                     )
-                                                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
                                             ) {
+                                                Text(
+                                                    text = publicUser.locationLabel?.takeIf { it.isNotBlank() } ?: "Costa Rica",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = statPrimaryInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                                Spacer(Modifier.height(3.dp))
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
                                                     Icon(
                                                         Icons.Filled.LocationOn,
                                                         contentDescription = null,
                                                         tint = if (statsUsesGradient) Color.White else vybColors.sageGreen,
-                                                        modifier = Modifier.size(14.dp)
+                                                        modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
-                                                        "Ubicación",
+                                                        text = "Ubicación",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = statSecondaryInk
+                                                        color = statSecondaryInk,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                Text(
-                                                    text = publicUser.locationLabel?.takeIf { it.isNotBlank() } ?: "Costa Rica",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = statPrimaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
                                             }
                                         }
                                     }

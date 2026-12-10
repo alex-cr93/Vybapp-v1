@@ -27,6 +27,25 @@ val VybMonoTabularStyle = TextStyle(
     fontFeatureSettings = "tnum"
 )
 
+// Clean, refined sans-serif typography for chat list and in-bubble timestamps
+val VybTimestampListStyle = TextStyle(
+    fontFamily = PlusJakartaFontFamily,
+    fontWeight = FontWeight.Normal,
+    fontSize = 11.sp,
+    lineHeight = 14.sp,
+    letterSpacing = 0.15.sp,
+    fontFeatureSettings = "tnum"
+)
+
+val VybTimestampBubbleStyle = TextStyle(
+    fontFamily = PlusJakartaFontFamily,
+    fontWeight = FontWeight.Light,
+    fontSize = 10.5.sp,
+    lineHeight = 13.sp,
+    letterSpacing = 0.18.sp,
+    fontFeatureSettings = "tnum"
+)
+
 val VybTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = OutfitFontFamily,

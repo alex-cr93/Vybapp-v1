@@ -109,6 +109,8 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.core.BitmapMemoryCache
 import com.example.core.MediaUtils
+import com.example.data.model.PrivacyVisibility
+import com.example.data.model.PublicUser
 import com.example.data.model.ThemeMode
 import com.example.data.repository.UserRepository
 import com.example.ui.theme.LocalVybColors
@@ -154,6 +156,37 @@ class CostaRicaPhoneVisualTransformation : VisualTransformation {
         }
         return TransformedText(AnnotatedString(formatted), offsetMapping)
     }
+}
+
+/**
+ * Resolves the visible status capsule for a user:
+ * - Manual statuses other than "Disponible" (e.g. "En foco", "En camino", "En casa", "Libre hoy")
+ *   are preserved whenever chosen.
+ * - "Disponible" (or blank default) is NEVER rendered statically: it appears ONLY when
+ *   the user is actively online in Firebase and their online visibility permits it.
+ *   When offline, returns null so the badge is completely omitted without empty spacing.
+ */
+fun resolveVisibleUserStatus(
+    user: PublicUser?,
+    isSavedContact: Boolean = true,
+    isSelf: Boolean = false
+): String? {
+    if (user == null) return null
+    val raw = user.quickStatus?.trim().orEmpty()
+    val isDisponibleOrBlank = raw.isBlank() || raw.equals("disponible", ignoreCase = true)
+    if (!isDisponibleOrBlank) {
+        return raw
+    }
+    if (user.isOnline != true || user.presenceVisible == false) return null
+    val visibility = user.onlineStatusVisibility
+        ?.let { PrivacyVisibility.fromKey(it) }
+        ?: PrivacyVisibility.EVERYONE
+    val canShowOnline = when (visibility) {
+        PrivacyVisibility.EVERYONE -> true
+        PrivacyVisibility.CONTACTS -> isSavedContact || isSelf
+        PrivacyVisibility.NOBODY -> false
+    }
+    return if (canShowOnline) "Disponible" else null
 }
 
 // Immutable semantic status colors — never overridden by global theme or gradient palettes

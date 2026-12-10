@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -113,6 +115,7 @@ import com.example.ui.components.ProfileFullScreenBackground
 import com.example.ui.components.ProfileGradientPreset
 import com.example.ui.components.ProfileMediaCoverBanner
 import com.example.ui.components.UserStatusBadge
+import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
@@ -175,7 +178,11 @@ fun ContactProfileSheet(
     val displayName = liveProfile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName.ifBlank { "Usuario VYB" }
     val username = liveProfile?.username?.takeIf { it.isNotBlank() } ?: fallbackUsername.orEmpty()
     val avatarUrl = liveProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatar
-    val quickStatus = liveProfile?.quickStatus?.takeIf { it.isNotBlank() }
+    val quickStatus = resolveVisibleUserStatus(
+        user = liveProfile,
+        isSavedContact = canViewContactPosts,
+        isSelf = contactUid == currentUser.userId
+    )
     val bio = liveProfile?.bio?.takeIf { it.isNotBlank() }
     val locationLabel = liveProfile?.locationLabel?.takeIf { it.isNotBlank() }
 
@@ -197,11 +204,7 @@ fun ContactProfileSheet(
     val contactGradientPreset = remember(liveProfile?.profileGradientPreset) {
         ProfileGradientPreset.fromKey(liveProfile?.profileGradientPreset)
     }
-    val contactCardBg = if (hasCustomContactBg) {
-        MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
+    val contactCardBg = MaterialTheme.colorScheme.surface
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -210,7 +213,9 @@ fun ContactProfileSheet(
     ) {
         VYBTheme(
             themeMode = if (vybColors.isDark) ThemeMode.AMOLED else ThemeMode.LIGHT,
-            gradientPresetKey = liveProfile?.profileGradientPreset
+            gradientPresetKey = liveProfile?.profileGradientPreset,
+            backgroundPresetKey = liveProfile?.profileBackgroundPreset,
+            backgroundUrl = liveProfile?.profileBackgroundUrl
         ) {
         val visitedColors = LocalVybColors.current
         Box(
@@ -326,6 +331,7 @@ fun ContactProfileSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
                                         .padding(top = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -333,18 +339,21 @@ fun ContactProfileSheet(
                                         shape = RoundedCornerShape(14.dp),
                                         color = if (usesGradient) Color.Transparent else vybColors.nestedSurface,
                                         border = tileBorder,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
                                     ) {
                                         Column(
                                             modifier = Modifier
-                                                .fillMaxWidth()
+                                                .fillMaxSize()
                                                 .then(
                                                     if (usesGradient) {
                                                         Modifier.background(contactGradientPreset.cardBrush(vybColors.isDark))
                                                     } else Modifier
                                                 )
-                                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
                                         ) {
                                             val postsDisplay = if (canViewContactPosts && contactPosts.isNotEmpty()) {
                                                 contactPosts.size
@@ -355,13 +364,17 @@ fun ContactProfileSheet(
                                                 text = postsDisplay.toString(),
                                                 style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
                                                 fontWeight = FontWeight.Bold,
-                                                color = primaryInk
+                                                color = primaryInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = "Posts",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = secondaryInk,
-                                                maxLines = 1
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -370,43 +383,49 @@ fun ContactProfileSheet(
                                         shape = RoundedCornerShape(14.dp),
                                         color = if (usesGradient) Color.Transparent else vybColors.nestedSurface,
                                         border = tileBorder,
-                                        modifier = Modifier.weight(1.4f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
                                     ) {
                                         Column(
                                             modifier = Modifier
-                                                .fillMaxWidth()
+                                                .fillMaxSize()
                                                 .then(
                                                     if (usesGradient) {
                                                         Modifier.background(contactGradientPreset.cardBrush(vybColors.isDark))
                                                     } else Modifier
                                                 )
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
                                         ) {
+                                            Text(
+                                                text = locationLabel ?: "Costa Rica",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.LocationOn,
                                                     contentDescription = null,
                                                     tint = if (usesGradient) Color.White else vybColors.sageGreen,
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = "Ubicación",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = secondaryInk
+                                                    color = secondaryInk,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            Text(
-                                                text = locationLabel ?: "Costa Rica",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = primaryInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
                                         }
                                     }
                                 }
@@ -1620,7 +1639,11 @@ fun GroupInfoMembersSheet(
                             ?: "Usuario VYB"
                         val avatar = profile?.avatarUrl?.takeIf { it.isNotBlank() }
                             ?: chat.participantAvatars[uid]
-                        val status = profile?.quickStatus
+                        val status = resolveVisibleUserStatus(
+                            user = profile,
+                            isSavedContact = true,
+                            isSelf = isMe
+                        )
 
                         Row(
                             modifier = Modifier

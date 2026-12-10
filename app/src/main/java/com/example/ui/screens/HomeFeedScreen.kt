@@ -287,9 +287,13 @@ fun HomeFeedScreen(
             }
         }
 
-        // Collapsible search bar sits cleanly below the fixed brand header on standard surface
+        // Collapsible search bar sits cleanly below the fixed brand header over the global background
         Surface(
-            color = MaterialTheme.colorScheme.background,
+            color = if (vybColors.hasCustomBackground) {
+                Color.Transparent
+            } else {
+                MaterialTheme.colorScheme.background
+            },
             tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
