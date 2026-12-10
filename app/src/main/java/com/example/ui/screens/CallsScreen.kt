@@ -930,7 +930,7 @@ fun CallModal(
                                             alpha = ringAlpha
                                         }
                                         .clip(CircleShape)
-                                        .background(VybGradientBrush)
+                                        .background(vybColors.accentBrush)
                                 )
                             }
                             VybAvatar(

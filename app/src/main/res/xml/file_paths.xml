@@ -5,5 +5,9 @@
     <cache-path name="vyb_updates_cache" path="updates/" />
     <cache-path name="vyb_media_cache" path="." />
     <external-cache-path name="vyb_external_updates" path="updates/" />
+    <external-cache-path name="vyb_external_cache" path="." />
+    <external-files-path name="vyb_external_files_updates" path="updates/" />
+    <external-files-path name="vyb_external_files" path="." />
     <files-path name="vyb_internal_updates" path="updates/" />
+    <files-path name="vyb_internal_files" path="." />
 </paths>

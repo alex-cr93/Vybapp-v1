@@ -120,7 +120,9 @@ import com.example.ui.components.VybRoundedSquareAvatar
 import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatCostaRicaPhone
 import com.example.ui.components.sharePostExternally
+import com.example.data.model.ThemeMode
 import com.example.ui.theme.LocalVybColors
+import com.example.ui.theme.VYBTheme
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
@@ -206,6 +208,11 @@ fun ContactProfileSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        VYBTheme(
+            themeMode = if (vybColors.isDark) ThemeMode.AMOLED else ThemeMode.LIGHT,
+            gradientPresetKey = liveProfile?.profileGradientPreset
+        ) {
+        val visitedColors = LocalVybColors.current
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
@@ -214,7 +221,7 @@ fun ContactProfileSheet(
                 ProfileFullScreenBackground(
                     backgroundPresetKey = liveProfile?.profileBackgroundPreset,
                     backgroundUrl = liveProfile?.profileBackgroundUrl,
-                    isDark = vybColors.isDark,
+                    isDark = visitedColors.isDark,
                     modifier = Modifier.matchParentSize()
                 )
             }
@@ -284,17 +291,18 @@ fun ContactProfileSheet(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (username.isNotBlank()) {
-                                    Text(
-                                        text = "@$username",
-                                        style = MaterialTheme.typography.bodyMedium.merge(VybMonoTabularStyle),
-                                        color = vybColors.secondaryText
-                                    )
-                                }
                                 if (quickStatus != null) {
                                     UserStatusBadge(
                                         status = quickStatus,
                                         modifier = Modifier.testTag("contact_profile_status")
+                                    )
+                                }
+                                if (username.isNotBlank()) {
+                                    Text(
+                                        text = "@$username",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
                                     )
                                 }
                                 if (bio != null) {
@@ -549,6 +557,7 @@ fun ContactProfileSheet(
                     }
                 }
             }
+        }
         }
     }
 

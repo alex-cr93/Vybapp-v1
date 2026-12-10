@@ -44,8 +44,9 @@ class FirebaseAppDistributionUpdater {
 
         val appDistribution = try {
             FirebaseAppDistribution.getInstance()
-        } catch (e: Exception) {
-            Log.w(TAG, "FirebaseAppDistribution unavailable (${e.javaClass.simpleName})")
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.w(TAG, "FirebaseAppDistribution unavailable (${t.javaClass.simpleName})")
             _state.value = AppDistributionCheckState.Feedback(
                 message = "No se pudo inicializar Firebase App Distribution en este momento.",
                 isError = true
@@ -61,52 +62,73 @@ class FirebaseAppDistributionUpdater {
         try {
             appDistribution.updateIfNewReleaseAvailable()
                 .addOnProgressListener { progress ->
-                    when (progress.updateStatus) {
-                        UpdateStatus.DOWNLOADING -> {
-                            sawDownload = true
-                            val total = progress.apkFileTotalBytes
-                            val downloaded = progress.apkBytesDownloaded
-                            val pct = if (total > 0L) {
-                                ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                            } else {
-                                0
+                    runCatching {
+                        when (progress.updateStatus) {
+                            UpdateStatus.DOWNLOADING -> {
+                                sawDownload = true
+                                val total = progress.apkFileTotalBytes
+                                val downloaded = progress.apkBytesDownloaded
+                                val pct = if (total > 0L) {
+                                    ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                } else {
+                                    0
+                                }
+                                _state.value = AppDistributionCheckState.Downloading(pct)
                             }
-                            _state.value = AppDistributionCheckState.Downloading(pct)
+                            UpdateStatus.DOWNLOADED -> {
+                                sawDownload = true
+                                _state.value = AppDistributionCheckState.Downloading(100)
+                            }
+                            UpdateStatus.NEW_RELEASE_NOT_AVAILABLE -> {
+                                sawNotAvailable = true
+                            }
+                            UpdateStatus.REDIRECTED_TO_PLAY -> {
+                                sawRedirected = true
+                            }
+                            UpdateStatus.UPDATE_CANCELED -> {
+                                sawCanceled = true
+                            }
+                            else -> Unit
                         }
-                        UpdateStatus.DOWNLOADED -> {
-                            sawDownload = true
-                            _state.value = AppDistributionCheckState.Downloading(100)
-                        }
-                        UpdateStatus.NEW_RELEASE_NOT_AVAILABLE -> {
-                            sawNotAvailable = true
-                        }
-                        UpdateStatus.REDIRECTED_TO_PLAY -> {
-                            sawRedirected = true
-                        }
-                        UpdateStatus.UPDATE_CANCELED -> {
-                            sawCanceled = true
-                        }
-                        else -> Unit
+                    }.onFailure { err ->
+                        Log.w(TAG, "Progress listener error (${err.javaClass.simpleName})")
                     }
                 }
                 .addOnSuccessListener {
-                    val feedback = resolveSuccessFeedback(
-                        sawDownload = sawDownload,
-                        sawNotAvailable = sawNotAvailable,
-                        sawRedirected = sawRedirected,
-                        sawCanceled = sawCanceled
-                    )
-                    _state.value = feedback
+                    runCatching {
+                        val feedback = resolveSuccessFeedback(
+                            sawDownload = sawDownload,
+                            sawNotAvailable = sawNotAvailable,
+                            sawRedirected = sawRedirected,
+                            sawCanceled = sawCanceled
+                        )
+                        _state.value = feedback
+                    }.onFailure { err ->
+                        Log.w(TAG, "Success listener error (${err.javaClass.simpleName})")
+                        _state.value = AppDistributionCheckState.Feedback(
+                            message = "Actualización verificada. Si el instalador no se abrió, intenta nuevamente.",
+                            isError = false
+                        )
+                    }
                 }
                 .addOnFailureListener { error ->
-                    val status = (error as? FirebaseAppDistributionException)?.errorCode
-                    Log.w(TAG, "App Distribution check failed: status=$status (${error.javaClass.simpleName})")
-                    _state.value = mapFailureToFeedback(status)
+                    runCatching {
+                        val status = (error as? FirebaseAppDistributionException)?.errorCode
+                        Log.w(TAG, "App Distribution check failed: status=$status (${error.javaClass.simpleName})")
+                        _state.value = mapFailureToFeedback(status)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failure listener error (${err.javaClass.simpleName})")
+                        _state.value = AppDistributionCheckState.Feedback(
+                            message = "No se pudo completar la actualización. Intenta nuevamente.",
+                            isError = true
+                        )
+                    }
                 }
-        } catch (e: Exception) {
-            Log.w(TAG, "Unexpected App Distribution invocation error (${e.javaClass.simpleName})")
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.w(TAG, "Unexpected App Distribution invocation error (${t.javaClass.simpleName})", t)
             _state.value = AppDistributionCheckState.Feedback(
-                message = "No se pudo comprobar actualizaciones en este momento.",
+                message = "No se pudo comprobar o instalar la actualización en este momento.",
                 isError = true
             )
         }

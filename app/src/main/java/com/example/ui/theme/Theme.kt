@@ -12,12 +12,282 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.model.ThemeMode
+
+@Immutable
+data class VybGlobalThemePalette(
+    val presetKey: String,
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
+    val tertiaryContainer: Color,
+    val onTertiaryContainer: Color,
+    val linkAccent: Color,
+    val accentColors: List<Color>,
+    val senderBubbleColors: List<Color>
+) {
+    val accentBrush: Brush
+        get() = Brush.linearGradient(accentColors)
+
+    val senderBubbleBrush: Brush
+        get() = Brush.linearGradient(senderBubbleColors)
+}
+
+fun resolveGlobalThemeAccents(
+    presetKey: String?,
+    isDark: Boolean
+): VybGlobalThemePalette {
+    val normalized = presetKey?.trim()?.lowercase().orEmpty()
+    return when (normalized) {
+        "sunset_coral" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "sunset_coral",
+                primary = Color(0xFFE05A6D),
+                secondary = Color(0xFFE67A5C),
+                tertiary = Color(0xFFC04D88),
+                primaryContainer = Color(0xFF4B1D29),
+                onPrimaryContainer = Color(0xFFFFE4E8),
+                secondaryContainer = Color(0xFF4A2424),
+                onSecondaryContainer = Color(0xFFFFEDE6),
+                tertiaryContainer = Color(0xFF461A36),
+                onTertiaryContainer = Color(0xFFFCE7F3),
+                linkAccent = Color(0xFFF48A99),
+                accentColors = listOf(Color(0xFFD14F5F), Color(0xFFDC6E56), Color(0xFFB54379)),
+                senderBubbleColors = listOf(Color(0xFFB23A4E), Color(0xFFC95449), Color(0xFF96336B))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "sunset_coral",
+                primary = Color(0xFFC74255),
+                secondary = Color(0xFFC95B42),
+                tertiary = Color(0xFFA4356B),
+                primaryContainer = Color(0xFFFDE8EC),
+                onPrimaryContainer = Color(0xFF6A1727),
+                secondaryContainer = Color(0xFFFCECE6),
+                onSecondaryContainer = Color(0xFF6B2314),
+                tertiaryContainer = Color(0xFFFBE6F0),
+                onTertiaryContainer = Color(0xFF5A1438),
+                linkAccent = Color(0xFFB8374A),
+                accentColors = listOf(Color(0xFFD14F5F), Color(0xFFDC6E56), Color(0xFFB54379)),
+                senderBubbleColors = listOf(Color(0xFFC74255), Color(0xFFD25C47), Color(0xFFA83A70))
+            )
+        }
+
+        "berry_violet" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "berry_violet",
+                primary = Color(0xFF8B5CF6),
+                secondary = Color(0xFFA855F7),
+                tertiary = Color(0xFF6366F1),
+                primaryContainer = Color(0xFF32186B),
+                onPrimaryContainer = Color(0xFFEFE7FF),
+                secondaryContainer = Color(0xFF3E1A66),
+                onSecondaryContainer = Color(0xFFF5E8FF),
+                tertiaryContainer = Color(0xFF231F66),
+                onTertiaryContainer = Color(0xFFE0E7FF),
+                linkAccent = Color(0xFFB794F6),
+                accentColors = listOf(Color(0xFF6D28D9), Color(0xFF8B35C9), Color(0xFF4F46E5)),
+                senderBubbleColors = listOf(Color(0xFF5B21B6), Color(0xFF7E22CE), Color(0xFF4338CA))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "berry_violet",
+                primary = Color(0xFF6D28D9),
+                secondary = Color(0xFF8B35C9),
+                tertiary = Color(0xFF4F46E5),
+                primaryContainer = Color(0xFFEDE9FE),
+                onPrimaryContainer = Color(0xFF3B0764),
+                secondaryContainer = Color(0xFFF3E8FF),
+                onSecondaryContainer = Color(0xFF4C1D95),
+                tertiaryContainer = Color(0xFFE0E7FF),
+                onTertiaryContainer = Color(0xFF1E1B4B),
+                linkAccent = Color(0xFF5B21B6),
+                accentColors = listOf(Color(0xFF6D28D9), Color(0xFF8B35C9), Color(0xFF4F46E5)),
+                senderBubbleColors = listOf(Color(0xFF6D28D9), Color(0xFF8B35C9), Color(0xFF4F46E5))
+            )
+        }
+
+        "tropical_aqua" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "tropical_aqua",
+                primary = Color(0xFF14B8A6),
+                secondary = Color(0xFF0EA5E9),
+                tertiary = Color(0xFF3B82F6),
+                primaryContainer = Color(0xFF0E3B3E),
+                onPrimaryContainer = Color(0xFFCCFBF1),
+                secondaryContainer = Color(0xFF0C3554),
+                onSecondaryContainer = Color(0xFFE0F2FE),
+                tertiaryContainer = Color(0xFF172B5E),
+                onTertiaryContainer = Color(0xFFDBEAFE),
+                linkAccent = Color(0xFF5EEAD4),
+                accentColors = listOf(Color(0xFF0E747A), Color(0xFF0284C7), Color(0xFF2563EB)),
+                senderBubbleColors = listOf(Color(0xFF0F686E), Color(0xFF0A70A3), Color(0xFF1D4ED8))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "tropical_aqua",
+                primary = Color(0xFF0E747A),
+                secondary = Color(0xFF0284C7),
+                tertiary = Color(0xFF2563EB),
+                primaryContainer = Color(0xFFD8F5F3),
+                onPrimaryContainer = Color(0xFF083B3F),
+                secondaryContainer = Color(0xFFE0F2FE),
+                onSecondaryContainer = Color(0xFF074469),
+                tertiaryContainer = Color(0xFFDBEAFE),
+                onTertiaryContainer = Color(0xFF1E3A8A),
+                linkAccent = Color(0xFF0B656A),
+                accentColors = listOf(Color(0xFF0E747A), Color(0xFF0284C7), Color(0xFF2563EB)),
+                senderBubbleColors = listOf(Color(0xFF0E747A), Color(0xFF0284C7), Color(0xFF2563EB))
+            )
+        }
+
+        "golden_hour" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "golden_hour",
+                primary = Color(0xFFD97736),
+                secondary = Color(0xFFE06E4B),
+                tertiary = Color(0xFFC4496D),
+                primaryContainer = Color(0xFF4B2710),
+                onPrimaryContainer = Color(0xFFFFEDD5),
+                secondaryContainer = Color(0xFF4C221A),
+                onSecondaryContainer = Color(0xFFFFE4DC),
+                tertiaryContainer = Color(0xFF4A192D),
+                onTertiaryContainer = Color(0xFFFCE7F3),
+                linkAccent = Color(0xFFF3A261),
+                accentColors = listOf(Color(0xFFC2641E), Color(0xFFD1623D), Color(0xFFB33E5D)),
+                senderBubbleColors = listOf(Color(0xFFA95115), Color(0xFFBC5032), Color(0xFF993251))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "golden_hour",
+                primary = Color(0xFFB85A18),
+                secondary = Color(0xFFC25332),
+                tertiary = Color(0xFFA63454),
+                primaryContainer = Color(0xFFFCEADB),
+                onPrimaryContainer = Color(0xFF5E2B07),
+                secondaryContainer = Color(0xFFFCE8E2),
+                onSecondaryContainer = Color(0xFF632211),
+                tertiaryContainer = Color(0xFFFBE5EC),
+                onTertiaryContainer = Color(0xFF5E142A),
+                linkAccent = Color(0xFFA34C10),
+                accentColors = listOf(Color(0xFFC2641E), Color(0xFFD1623D), Color(0xFFB33E5D)),
+                senderBubbleColors = listOf(Color(0xFFB85A18), Color(0xFFC95836), Color(0xFFA83757))
+            )
+        }
+
+        "aurora_indigo" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "aurora_indigo",
+                primary = Color(0xFF3B82F6),
+                secondary = Color(0xFF6366F1),
+                tertiary = Color(0xFF7C3AED),
+                primaryContainer = Color(0xFF162B66),
+                onPrimaryContainer = Color(0xFFDBEAFE),
+                secondaryContainer = Color(0xFF232066),
+                onSecondaryContainer = Color(0xFFE0E7FF),
+                tertiaryContainer = Color(0xFF2E1A66),
+                onTertiaryContainer = Color(0xFFEDE9FE),
+                linkAccent = Color(0xFF7CB2FF),
+                accentColors = listOf(Color(0xFF2563EB), Color(0xFF4338CA), Color(0xFF6D28D9)),
+                senderBubbleColors = listOf(Color(0xFF1E40AF), Color(0xFF3730A3), Color(0xFF5B21B6))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "aurora_indigo",
+                primary = Color(0xFF2563EB),
+                secondary = Color(0xFF4338CA),
+                tertiary = Color(0xFF6D28D9),
+                primaryContainer = Color(0xFFDBEAFE),
+                onPrimaryContainer = Color(0xFF1E3A8A),
+                secondaryContainer = Color(0xFFE0E7FF),
+                onSecondaryContainer = Color(0xFF1E1B4B),
+                tertiaryContainer = Color(0xFFEDE9FE),
+                onTertiaryContainer = Color(0xFF3B0764),
+                linkAccent = Color(0xFF1D4ED8),
+                accentColors = listOf(Color(0xFF2563EB), Color(0xFF4338CA), Color(0xFF6D28D9)),
+                senderBubbleColors = listOf(Color(0xFF2563EB), Color(0xFF4338CA), Color(0xFF6D28D9))
+            )
+        }
+
+        "rose_velvet" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "rose_velvet",
+                primary = Color(0xFFD9467A),
+                secondary = Color(0xFFC048A4),
+                tertiary = Color(0xFF9333EA),
+                primaryContainer = Color(0xFF4A142C),
+                onPrimaryContainer = Color(0xFFFCE7F3),
+                secondaryContainer = Color(0xFF41184A),
+                onSecondaryContainer = Color(0xFFF5D0FE),
+                tertiaryContainer = Color(0xFF33185E),
+                onTertiaryContainer = Color(0xFFEDE9FE),
+                linkAccent = Color(0xFFF472A8),
+                accentColors = listOf(Color(0xFFAD265B), Color(0xFFC2366F), Color(0xFF7E2FA8)),
+                senderBubbleColors = listOf(Color(0xFF941F4E), Color(0xFFA82C60), Color(0xFF6D2594))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "rose_velvet",
+                primary = Color(0xFFA82256),
+                secondary = Color(0xFF9E2B7A),
+                tertiary = Color(0xFF7A29A0),
+                primaryContainer = Color(0xFFFCE4EE),
+                onPrimaryContainer = Color(0xFF5B0F2E),
+                secondaryContainer = Color(0xFFF7E5F5),
+                onSecondaryContainer = Color(0xFF4E1159),
+                tertiaryContainer = Color(0xFFF2E6FA),
+                onTertiaryContainer = Color(0xFF3F1061),
+                linkAccent = Color(0xFF961D4B),
+                accentColors = listOf(Color(0xFFAD265B), Color(0xFFC2366F), Color(0xFF7E2FA8)),
+                senderBubbleColors = listOf(Color(0xFFA82256), Color(0xFFBC336A), Color(0xFF7E2FA8))
+            )
+        }
+
+        else -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "default",
+                primary = VybElectricBlue,
+                secondary = VybDeepViolet,
+                tertiary = VybIndigo,
+                primaryContainer = Color(0xFF172759),
+                onPrimaryContainer = Color(0xFFDBEAFE),
+                secondaryContainer = Color(0xFF2B1A5E),
+                onSecondaryContainer = Color(0xFFEDE9FE),
+                tertiaryContainer = Color(0xFF1E1B4B),
+                onTertiaryContainer = Color(0xFFE0E7FF),
+                linkAccent = DarkLinkAccent,
+                accentColors = listOf(VybElectricBlue, VybDeepViolet),
+                senderBubbleColors = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "default",
+                primary = VybElectricBlue,
+                secondary = VybDeepViolet,
+                tertiary = VybIndigo,
+                primaryContainer = Color(0xFFDBEAFE),
+                onPrimaryContainer = Color(0xFF1E3A8A),
+                secondaryContainer = Color(0xFFEDE9FE),
+                onSecondaryContainer = Color(0xFF3B0764),
+                tertiaryContainer = Color(0xFFE0E7FF),
+                onTertiaryContainer = Color(0xFF1E1B4B),
+                linkAccent = LightLinkAccent,
+                accentColors = listOf(VybElectricBlue, VybDeepViolet),
+                senderBubbleColors = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
+            )
+        }
+    }
+}
 
 @Immutable
 data class VybExtendedColors(
@@ -37,12 +307,17 @@ data class VybExtendedColors(
     val senderBubbleBorder: Color,
     val cardElevationDp: Dp,
     val linkAccent: Color,
-    val missedAccent: Color
+    val missedAccent: Color,
+    val activeGradientPresetKey: String = "default",
+    val accentColors: List<Color> = listOf(VybElectricBlue, VybDeepViolet),
+    val senderBubbleColors: List<Color> = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
 ) {
     val electricBlue: Color get() = steelBlue
     val sinpeEmerald: Color get() = sageGreen
     val sinpeContainer: Color get() = sageContainer
     val sinpeOnContainer: Color get() = sageOnContainer
+    val accentBrush: Brush get() = Brush.linearGradient(accentColors)
+    val senderBubbleBrush: Brush get() = Brush.linearGradient(senderBubbleColors)
 }
 
 val LocalVybColors = staticCompositionLocalOf {
@@ -67,19 +342,19 @@ val LocalVybColors = staticCompositionLocalOf {
     )
 }
 
-private val VybLightColorScheme = lightColorScheme(
-    primary = VybElectricBlue,
+private fun buildVybLightColorScheme(palette: VybGlobalThemePalette) = lightColorScheme(
+    primary = palette.primary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDBEAFE),
-    onPrimaryContainer = Color(0xFF1E3A8A),
-    secondary = VybDeepViolet,
+    primaryContainer = palette.primaryContainer,
+    onPrimaryContainer = palette.onPrimaryContainer,
+    secondary = palette.secondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEDE9FE),
-    onSecondaryContainer = Color(0xFF3B0764),
-    tertiary = VybIndigo,
+    secondaryContainer = palette.secondaryContainer,
+    onSecondaryContainer = palette.onSecondaryContainer,
+    tertiary = palette.tertiary,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFE0E7FF),
-    onTertiaryContainer = Color(0xFF1E1B4B),
+    tertiaryContainer = palette.tertiaryContainer,
+    onTertiaryContainer = palette.onTertiaryContainer,
     background = LightCanvas,
     onBackground = LightTextPrimary,
     surface = LightSurface,
@@ -95,26 +370,26 @@ private val VybLightColorScheme = lightColorScheme(
     outlineVariant = LightBorder,
     inverseSurface = Color(0xFF111827),
     inverseOnSurface = Color(0xFFF8FAFC),
-    inversePrimary = Color(0xFF93C5FD),
+    inversePrimary = palette.linkAccent,
     error = VybErrorLight,
     onError = Color.White,
     errorContainer = Color(0xFFFEE2E2),
     onErrorContainer = Color(0xFF7F1D1D)
 )
 
-private val VybAmoledDarkColorScheme = darkColorScheme(
-    primary = VybElectricBlue,
+private fun buildVybAmoledDarkColorScheme(palette: VybGlobalThemePalette) = darkColorScheme(
+    primary = palette.primary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF172759),
-    onPrimaryContainer = Color(0xFFDBEAFE),
-    secondary = VybDeepViolet,
+    primaryContainer = palette.primaryContainer,
+    onPrimaryContainer = palette.onPrimaryContainer,
+    secondary = palette.secondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFF2B1A5E),
-    onSecondaryContainer = Color(0xFFEDE9FE),
-    tertiary = VybIndigo,
+    secondaryContainer = palette.secondaryContainer,
+    onSecondaryContainer = palette.onSecondaryContainer,
+    tertiary = palette.tertiary,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFF1E1B4B),
-    onTertiaryContainer = Color(0xFFE0E7FF),
+    tertiaryContainer = palette.tertiaryContainer,
+    onTertiaryContainer = palette.onTertiaryContainer,
     background = AmoledCanvas,
     onBackground = DarkTextPrimary,
     surface = AmoledSurface,
@@ -130,7 +405,7 @@ private val VybAmoledDarkColorScheme = darkColorScheme(
     outlineVariant = AmoledBorder,
     inverseSurface = Color(0xFFF1F5F9),
     inverseOnSurface = Color(0xFF0F172A),
-    inversePrimary = VybElectricBlue,
+    inversePrimary = palette.primary,
     error = VybErrorDark,
     onError = Color.White,
     errorContainer = Color(0xFF3F151A),
@@ -148,6 +423,7 @@ val VybShapes = Shapes(
 @Composable
 fun VYBTheme(
     themeMode: ThemeMode = ThemeMode.AMOLED,
+    gradientPresetKey: String? = null,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -157,7 +433,15 @@ fun VYBTheme(
         ThemeMode.AMOLED -> true
     }
 
-    val colorScheme = if (useDark) VybAmoledDarkColorScheme else VybLightColorScheme
+    val palette = resolveGlobalThemeAccents(
+        presetKey = gradientPresetKey,
+        isDark = useDark
+    )
+    val colorScheme = if (useDark) {
+        buildVybAmoledDarkColorScheme(palette)
+    } else {
+        buildVybLightColorScheme(palette)
+    }
     val extendedColors = if (useDark) {
         VybExtendedColors(
             isDark = true,
@@ -165,18 +449,21 @@ fun VYBTheme(
             sageGreen = VybSageGreen,
             sageContainer = VybSageTintDark,
             sageOnContainer = Color(0xFFB7DEC9),
-            steelBlue = VybElectricBlue,
-            deepViolet = VybDeepViolet,
+            steelBlue = palette.primary,
+            deepViolet = palette.secondary,
             subtleSurface = DarkSubtleSurface,
             nestedSurface = DarkNestedSurface,
             secondaryText = DarkTextSecondary,
             chatCanvas = DarkChatCanvas,
             incomingBubbleBg = AmoledSurface,
             incomingBubbleBorder = AmoledBorder,
-            senderBubbleBorder = Color(0x28FFFFFF),
+            senderBubbleBorder = Color(0x33FFFFFF),
             cardElevationDp = 0.dp,
-            linkAccent = DarkLinkAccent,
-            missedAccent = VybErrorDark
+            linkAccent = palette.linkAccent,
+            missedAccent = VybErrorDark,
+            activeGradientPresetKey = palette.presetKey,
+            accentColors = palette.accentColors,
+            senderBubbleColors = palette.senderBubbleColors
         )
     } else {
         VybExtendedColors(
@@ -185,18 +472,21 @@ fun VYBTheme(
             sageGreen = VybSageGreenDark,
             sageContainer = VybSageTintLight,
             sageOnContainer = VybSageGreenDark,
-            steelBlue = VybElectricBlue,
-            deepViolet = VybDeepViolet,
+            steelBlue = palette.primary,
+            deepViolet = palette.secondary,
             subtleSurface = LightSubtleSurface,
             nestedSurface = LightNestedSurface,
             secondaryText = LightTextSecondary,
             chatCanvas = LightChatCanvas,
             incomingBubbleBg = LightSurface,
             incomingBubbleBorder = LightIncomingBubbleBorder,
-            senderBubbleBorder = Color(0x3DFFFFFF),
+            senderBubbleBorder = Color(0x40FFFFFF),
             cardElevationDp = 1.dp,
-            linkAccent = LightLinkAccent,
-            missedAccent = VybErrorLight
+            linkAccent = palette.linkAccent,
+            missedAccent = VybErrorLight,
+            activeGradientPresetKey = palette.presetKey,
+            accentColors = palette.accentColors,
+            senderBubbleColors = palette.senderBubbleColors
         )
     }
 

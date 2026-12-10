@@ -82,3 +82,13 @@ val VybLikeGradientBrush = Brush.linearGradient(
 val VybBadgeGradientBrush = Brush.linearGradient(
     colors = listOf(VybElectricBlue, VybViolet)
 )
+
+// Fixed VYB brand header (deep cobalt blue -> electric violet) — ALWAYS independent of dynamic user palettes
+val VybBrandCobaltDeep = Color(0xFF16389E)
+val VybBrandCobaltMid = Color(0xFF3B28C6)
+val VybBrandElectricViolet = Color(0xFF6D28D9)
+
+val VybFixedBrandHeaderBrush = Brush.linearGradient(
+    colors = listOf(VybBrandCobaltDeep, VybBrandCobaltMid, VybBrandElectricViolet)
+)
+

@@ -831,23 +831,29 @@ private fun AuthenticatedVybShell(
                     onSignOut = { authViewModel.signOut(context) }
                 )
             } else {
-                VybMainScaffold(
-                    db = db,
-                    userRepo = userRepo,
-                    preferencesStore = preferencesStore,
-                    publicUser = publicUser,
-                    privateUser = privateUser,
-                    isAccountVerified = fbUser.isEmailVerified || !fbUser.phoneNumber.isNullOrBlank(),
-                    widthSizeClass = widthSizeClass,
-                    isOnline = isOnline,
-                    aiModelChoice = aiModelChoice,
-                    privateAreaLabel = privateLocation?.areaLabel,
-                    profileViewModel = profileViewModel,
-                    snackbarHostState = snackbarHostState,
-                    pendingNavTarget = pendingNavTarget,
-                    onConsumeNavTarget = onConsumeNavTarget,
-                    onSignOut = { authViewModel.signOut(context) }
-                )
+                val activeThemeMode by profileViewModel.themeMode.collectAsStateWithLifecycle()
+                VYBTheme(
+                    themeMode = activeThemeMode,
+                    gradientPresetKey = publicUser.profileGradientPreset
+                ) {
+                    VybMainScaffold(
+                        db = db,
+                        userRepo = userRepo,
+                        preferencesStore = preferencesStore,
+                        publicUser = publicUser,
+                        privateUser = privateUser,
+                        isAccountVerified = fbUser.isEmailVerified || !fbUser.phoneNumber.isNullOrBlank(),
+                        widthSizeClass = widthSizeClass,
+                        isOnline = isOnline,
+                        aiModelChoice = aiModelChoice,
+                        privateAreaLabel = privateLocation?.areaLabel,
+                        profileViewModel = profileViewModel,
+                        snackbarHostState = snackbarHostState,
+                        pendingNavTarget = pendingNavTarget,
+                        onConsumeNavTarget = onConsumeNavTarget,
+                        onSignOut = { authViewModel.signOut(context) }
+                    )
+                }
             }
         }
     }
@@ -1747,6 +1753,7 @@ private fun VybMainScaffold(
                             )
                         }
                         composable<RouteChats> {
+                            val isSavingWallpaper by profileViewModel.isSaving.collectAsStateWithLifecycle()
                             ChatsScreen(
                                 chatViewModel = chatViewModel,
                                 feedViewModel = feedViewModel,
@@ -1756,6 +1763,13 @@ private fun VybMainScaffold(
                                 privateAreaLabel = privateAreaLabel,
                                 currentUser = publicUser,
                                 privateUser = privateUser,
+                                isSavingChatWallpaper = isSavingWallpaper,
+                                onSelectChatWallpaperPreset = { presetKey ->
+                                    profileViewModel.selectChatWallpaperPreset(presetKey)
+                                },
+                                onUploadChatWallpaperPhoto = { uri ->
+                                    profileViewModel.uploadChatWallpaperPhoto(context, uri)
+                                },
                                 blockedUids = privateUser?.blockedUids ?: emptyList(),
                                 onBlockUser = { uid, name -> profileViewModel.blockUser(uid, name) },
                                 onUnblockUser = { uid -> profileViewModel.unblockUser(uid) },
@@ -1815,7 +1829,24 @@ private fun VybMainScaffold(
                                 fcmToken = privateUser?.fcmToken ?: cachedFcmToken,
                                 widthSizeClass = widthSizeClass,
                                 onCheckForUpdates = {
-                                    appDistributionUpdater.checkForUpdates()
+                                    if (!appUpdateManager.canRequestPackageInstalls()) {
+                                        Toast.makeText(
+                                            context,
+                                            "Activa 'Permitir desde esta fuente' para instalar actualizaciones de VYB.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        appUpdateManager.openUnknownAppSourcesSettings(context)
+                                    } else {
+                                        runCatching {
+                                            appDistributionUpdater.checkForUpdates()
+                                        }.onFailure {
+                                            Toast.makeText(
+                                                context,
+                                                "No se pudo iniciar la actualización en este momento.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
                                 },
                                 isCheckingForUpdates = appDistributionState is AppDistributionCheckState.Checking ||
                                     appDistributionState is AppDistributionCheckState.Downloading,
@@ -1908,7 +1939,7 @@ private fun VybMainScaffold(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(VybGradientBrush),
+                                    .background(vybColors.accentBrush),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -2016,10 +2047,28 @@ private fun VybMainScaffold(
         AppUpdateDialog(
             state = updateUiState,
             onUpdateNow = { release ->
-                scope.launch { appUpdateManager.downloadAndInstall(context, release) }
+                scope.launch {
+                    runCatching {
+                        appUpdateManager.downloadAndInstall(context, release)
+                    }.onFailure {
+                        Toast.makeText(
+                            context,
+                            "No se pudo completar la descarga de la actualización.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             },
             onInstallReadyApk = { apkFile ->
-                appUpdateManager.launchApkInstaller(context, apkFile)
+                runCatching {
+                    appUpdateManager.launchApkInstaller(context, apkFile)
+                }.onFailure {
+                    Toast.makeText(
+                        context,
+                        "No se pudo abrir el instalador de Android. Verifica los permisos e intenta de nuevo.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             },
             onDismiss = { appUpdateManager.dismissDialog() }
         )

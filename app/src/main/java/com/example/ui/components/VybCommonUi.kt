@@ -156,17 +156,43 @@ class CostaRicaPhoneVisualTransformation : VisualTransformation {
     }
 }
 
+// Immutable semantic status colors — never overridden by global theme or gradient palettes
 fun statusRingColorFor(status: String?): Color? {
     val clean = status?.trim()?.lowercase() ?: return null
     if (clean.isBlank()) return null
     return when (clean) {
-        "disponible" -> MatteSageGreen
-        "en foco" -> VybElectricBlue
-        "en camino" -> MatteAmber
-        "en casa" -> Color(0xFF64748B)
-        "en clase" -> VybDeepViolet
-        "libre hoy" -> MatteSageGreen
+        "disponible" -> Color(0xFF22C55E)   // Emerald Green
+        "en foco" -> VybElectricBlue        // Focus Electric Blue (#2563EB)
+        "en camino" -> Color(0xFFF59E0B)    // Transit Amber
+        "en casa" -> Color(0xFF0EA5E9)      // Home Sky Cyan
+        "en clase" -> VybDeepViolet         // Study Deep Violet (#6D28D9)
+        "libre hoy" -> Color(0xFF14B8A6)    // Free Mint Teal
         else -> null
+    }
+}
+
+fun statusTextColorFor(status: String?, isDark: Boolean): Color {
+    val clean = status?.trim()?.lowercase().orEmpty()
+    return if (isDark) {
+        when (clean) {
+            "disponible" -> Color(0xFF4ADE80)
+            "en foco" -> Color(0xFF60A5FA)
+            "en camino" -> Color(0xFFFBBF24)
+            "en casa" -> Color(0xFF38BDF8)
+            "en clase" -> Color(0xFFA78BFA)
+            "libre hoy" -> Color(0xFF2DD4BF)
+            else -> Color(0xFF93C5FD)
+        }
+    } else {
+        when (clean) {
+            "disponible" -> Color(0xFF15803D)
+            "en foco" -> Color(0xFF1D4ED8)
+            "en camino" -> Color(0xFFB45309)
+            "en casa" -> Color(0xFF0369A1)
+            "en clase" -> Color(0xFF6D28D9)
+            "libre hoy" -> Color(0xFF0F766E)
+            else -> Color(0xFF1D4ED8)
+        }
     }
 }
 
@@ -195,29 +221,32 @@ fun UserStatusBadge(
     val clean = status.trim()
     if (clean.isBlank()) return
     val vybColors = LocalVybColors.current
-    val accent = statusRingColorFor(clean) ?: vybColors.steelBlue
+    val accent = statusRingColorFor(clean) ?: Color(0xFF3B82F6)
+    val textInk = statusTextColorFor(clean, vybColors.isDark)
+    val capsuleBg = if (vybColors.isDark) Color(0xFF0B1020) else Color(0xFFFFFFFF)
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = accent.copy(alpha = if (vybColors.isDark) 0.16f else 0.11f),
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.38f)),
+        color = capsuleBg,
+        shadowElevation = if (vybColors.isDark) 2.dp else 1.dp,
+        border = BorderStroke(1.25.dp, accent.copy(alpha = if (vybColors.isDark) 0.90f else 0.78f)),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(accent)
             )
             Text(
                 text = clean,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = accent,
+                fontWeight = FontWeight.SemiBold,
+                color = textInk,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -259,7 +288,7 @@ fun VybAvatar(
                 .padding(3.dp)
             showGradientRing -> Modifier
                 .fillMaxSize()
-                .border(2.dp, VybGradientBrush, CircleShape)
+                .border(2.dp, vybColors.accentBrush, CircleShape)
                 .padding(3.dp)
             else -> Modifier
                 .fillMaxSize()
@@ -297,7 +326,7 @@ fun VybAvatar(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(VybGradientBrush),
+                        .background(vybColors.accentBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -380,16 +409,17 @@ fun VybRoundedSquareAvatar(
     }
 
     Box(modifier = modifier.size(size)) {
-        val ringBrush = remember(targetStatusColor, animatedStatusColor, ringAlpha, showGradientRing) {
+        val accentBrush = vybColors.accentBrush
+        val ringBrush = remember(targetStatusColor, animatedStatusColor, ringAlpha, showGradientRing, accentBrush) {
             when {
                 targetStatusColor != null -> Brush.linearGradient(
                     colors = listOf(
                         animatedStatusColor.copy(alpha = ringAlpha),
                         animatedStatusColor.copy(alpha = (ringAlpha * 0.72f).coerceAtLeast(0.45f)),
-                        VybDeepViolet.copy(alpha = 0.55f)
+                        animatedStatusColor.copy(alpha = 0.58f)
                     )
                 )
-                showGradientRing -> VybGradientBrush
+                showGradientRing -> accentBrush
                 else -> Brush.linearGradient(listOf(vybColors.hairlineBorder, vybColors.hairlineBorder))
             }
         }
@@ -432,7 +462,7 @@ fun VybRoundedSquareAvatar(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(VybGradientBrush),
+                        .background(vybColors.accentBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -470,6 +500,7 @@ fun VybPrimaryGradientButton(
     isLoading: Boolean = false,
     testTag: String? = null
 ) {
+    val vybColors = LocalVybColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberTactilePressScale(interactionSource, pressedScale = 0.96f)
     val baseMod = if (testTag != null) modifier.testTag(testTag) else modifier
@@ -493,7 +524,7 @@ fun VybPrimaryGradientButton(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    brush = if (enabled) VybGradientBrush
+                    brush = if (enabled) vybColors.accentBrush
                     else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.surfaceVariant),
                     shape = RoundedCornerShape(16.dp)
                 ),

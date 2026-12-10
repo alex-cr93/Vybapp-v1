@@ -218,13 +218,14 @@ fun HomeFeedScreen(
     var lightboxMedia by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Sticky compact header
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth()
+        // Fixed VYB brand header — deep cobalt blue to electric violet, excluded from dynamic user theme
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(com.example.ui.theme.VybFixedBrandHeaderBrush)
+                .testTag("vyb_fixed_brand_header"),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier = Modifier
                     .widthIn(max = if (isExpanded) 1040.dp else 720.dp)
@@ -244,24 +245,26 @@ fun HomeFeedScreen(
                             Text(
                                 text = "VYB",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                             Text(
                                 text = "Conecta · Comparte · Vibra",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = vybColors.secondaryText
+                                color = Color.White.copy(alpha = 0.84f)
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconButton(
                             onClick = { showSearchBar = !showSearchBar },
                             modifier = Modifier.size(48.dp).testTag("feed_search_toggle")
                         ) {
                             Icon(
                                 imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
-                                contentDescription = "Buscar publicaciones"
+                                contentDescription = "Buscar publicaciones",
+                                tint = Color.White
                             )
                         }
                         IconButton(
@@ -269,7 +272,8 @@ fun HomeFeedScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(VybGradientBrush)
+                                .background(Color.White.copy(alpha = 0.20f))
+                                .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
                                 .testTag("feed_create_post_button")
                         ) {
                             Icon(
@@ -280,7 +284,21 @@ fun HomeFeedScreen(
                         }
                     }
                 }
+            }
+        }
 
+        // Collapsible search bar sits cleanly below the fixed brand header on standard surface
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = if (isExpanded) 1040.dp else 720.dp)
+                    .fillMaxWidth()
+            ) {
                 AnimatedVisibility(visible = showSearchBar || !selectedHashtag.isNullOrBlank()) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         OutlinedTextField(
@@ -358,7 +376,7 @@ fun HomeFeedScreen(
                                             .size(22.dp)
                                             .align(Alignment.BottomEnd)
                                             .clip(CircleShape)
-                                            .background(VybGradientBrush)
+                                            .background(vybColors.accentBrush)
                                             .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -471,7 +489,7 @@ fun HomeFeedScreen(
                                         .graphicsLayer { alpha = if (canSendQuick) 1f else 0.45f }
                                         .clip(CircleShape)
                                         .background(
-                                            if (canSendQuick) VybGradientBrush
+                                            if (canSendQuick) vybColors.accentBrush
                                             else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.surfaceVariant)
                                         )
                                         .testTag("quick_post_send")

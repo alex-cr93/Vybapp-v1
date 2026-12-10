@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -116,6 +117,7 @@ import com.example.data.model.VybConstants
 import com.example.data.repository.UserRepository
 import com.example.ui.components.CostaRicaPhoneVisualTransformation
 import com.example.ui.components.ThemeSelectorRow
+import com.example.ui.components.VisualPersonalizationPanel
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.theme.LocalVybColors
@@ -156,6 +158,18 @@ fun ProfileSettingsNavigator(
     updateCheckStatusLabel: String? = null,
     themeMode: ThemeMode,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    isSavingAppearance: Boolean = false,
+    coverUploadProgress: Float? = null,
+    pendingCoverUri: Uri? = null,
+    onSelectBackgroundPreset: (String) -> Unit = {},
+    onPickCustomBackgroundImage: () -> Unit = {},
+    onPickCoverMedia: () -> Unit = {},
+    onConfirmPendingCover: (Uri) -> Unit = {},
+    onClearPendingCover: () -> Unit = {},
+    onSelectGradientPreset: (String) -> Unit = {},
+    onSelectChatWallpaperPreset: (String) -> Unit = {},
+    onPickCustomChatWallpaper: () -> Unit = {},
+    onResetVisualPersonalization: () -> Unit = {},
     privateLocationEnabled: Boolean,
     privateLocation: PrivateLocationInfo?,
     onEnablePrivateLocation: () -> Unit,
@@ -284,7 +298,7 @@ fun ProfileSettingsNavigator(
                                             icon = Icons.Filled.Palette,
                                             iconTint = MaterialTheme.colorScheme.primary,
                                             title = "Apariencia",
-                                            subtitle = themeMode.label,
+                                            subtitle = "${themeMode.label} · Personalización visual",
                                             testTag = "settings_row_appearance",
                                             onClick = { onSelectPage(ProfileSettingsPage.APPEARANCE) }
                                         )
@@ -389,14 +403,38 @@ fun ProfileSettingsNavigator(
                         }
 
                         ProfileSettingsPage.APPEARANCE -> {
-                            item {
+                            item(key = "appearance_theme_mode") {
                                 SettingsSubmenuCard(
-                                    title = "Apariencia",
+                                    title = "Modo de color",
                                     icon = Icons.Filled.Palette
                                 ) {
                                     ThemeSelectorRow(
                                         currentMode = themeMode,
                                         onSelect = onSelectThemeMode
+                                    )
+                                }
+                            }
+                            item(key = "appearance_visual_personalization") {
+                                SettingsSubmenuCard(
+                                    title = "Personalización visual",
+                                    icon = Icons.Filled.AutoAwesome
+                                ) {
+                                    VisualPersonalizationPanel(
+                                        publicUser = publicUser,
+                                        chatWallpaperPreset = privateUser?.chatWallpaperPreset,
+                                        chatWallpaperUrl = privateUser?.chatWallpaperUrl,
+                                        isSaving = isSavingAppearance,
+                                        coverUploadProgress = coverUploadProgress,
+                                        pendingCoverUri = pendingCoverUri,
+                                        onSelectBackgroundPreset = onSelectBackgroundPreset,
+                                        onPickCustomBackgroundImage = onPickCustomBackgroundImage,
+                                        onPickCoverMedia = onPickCoverMedia,
+                                        onConfirmPendingCover = onConfirmPendingCover,
+                                        onClearPendingCover = onClearPendingCover,
+                                        onSelectGradientPreset = onSelectGradientPreset,
+                                        onSelectChatWallpaperPreset = onSelectChatWallpaperPreset,
+                                        onPickCustomChatWallpaper = onPickCustomChatWallpaper,
+                                        onResetDefault = onResetVisualPersonalization
                                     )
                                 }
                             }

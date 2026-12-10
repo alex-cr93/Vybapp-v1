@@ -1,11 +1,17 @@
 package com.example.core
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.Keep
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -160,6 +166,18 @@ class AppUpdateManager(
         }
     }
 
+    private fun showUserToast(message: String) {
+        runCatching {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+            } else {
+                Handler(Looper.getMainLooper()).post {
+                    runCatching { Toast.makeText(appContext, message, Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+    }
+
     fun canRequestPackageInstalls(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
         return runCatching { appContext.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
@@ -167,115 +185,212 @@ class AppUpdateManager(
 
     fun openUnknownAppSourcesSettings(activityContext: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
-        return runCatching {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${appContext.packageName}")
-            ).apply {
+        val packageUri = Uri.parse("package:${appContext.packageName}")
+        val primaryIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri).apply {
+            if (activityContext !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            activityContext.startActivity(intent)
+        }
+        val openedPrimary = try {
+            activityContext.startActivity(primaryIntent)
             true
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.w(TAG, "Primary unknown sources settings failed (${t.javaClass.simpleName})")
+            false
+        }
+        if (openedPrimary) return true
+
+        val fallbackIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri).apply {
+            if (activityContext !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return try {
+            activityContext.startActivity(fallbackIntent)
+            true
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.w(TAG, "Fallback app details settings failed (${t.javaClass.simpleName})")
+            showUserToast("Activa manualmente 'Instalar apps desconocidas' para VYB en los Ajustes de Android.")
+            false
+        }
     }
 
     suspend fun downloadAndInstall(activityContext: Context, release: AppReleaseInfo) {
-        if (!canRequestPackageInstalls()) {
-            _state.value = AppUpdateUiState.NeedsInstallPermission(release)
-            openUnknownAppSourcesSettings(activityContext)
-            return
-        }
+        try {
+            if (!canRequestPackageInstalls()) {
+                _state.value = AppUpdateUiState.NeedsInstallPermission(release)
+                showUserToast("Activa 'Permitir desde esta fuente' para instalar actualizaciones de VYB.")
+                openUnknownAppSourcesSettings(activityContext)
+                return
+            }
 
-        val resolvedUrl = resolveDownloadUrl(release)
-        if (resolvedUrl == null || !isSafeHttpsUpdateUrl(resolvedUrl)) {
-            _state.value = AppUpdateUiState.Error(
-                message = "El enlace de actualización no es válido o no usa HTTPS seguro.",
-                release = release
-            )
-            return
-        }
+            val resolvedUrl = resolveDownloadUrl(release)
+            if (resolvedUrl == null || !isSafeHttpsUpdateUrl(resolvedUrl)) {
+                val msg = "El enlace de actualización no es válido o no usa HTTPS seguro."
+                _state.value = AppUpdateUiState.Error(message = msg, release = release)
+                showUserToast(msg)
+                return
+            }
 
-        _state.value = AppUpdateUiState.Downloading(release, 0)
-        val downloadResult = downloadApkFile(resolvedUrl, release.versionCode) { percent ->
-            _state.value = AppUpdateUiState.Downloading(release, percent)
-        }
+            _state.value = AppUpdateUiState.Downloading(release, 0)
+            val downloadResult = downloadApkFile(resolvedUrl, release.versionCode) { percent ->
+                _state.value = AppUpdateUiState.Downloading(release, percent)
+            }
 
-        downloadResult.fold(
-            onSuccess = { apkFile ->
-                val inspection = withContext(Dispatchers.IO) {
-                    BuildDiagnosticsHelper.inspectApkArchive(appContext, apkFile)
-                }
-                if (inspection != null) {
-                    val installedSha1 = BuildDiagnosticsHelper.getInstalledSigningSha1(appContext)
-                    val compatibility = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
-                        installedPackageName = appContext.packageName,
-                        installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
-                        installedSha1 = installedSha1,
-                        candidate = inspection
-                    )
-                    when (compatibility) {
-                        is ApkCompatibilityResult.SignatureMismatch -> {
-                            runCatching { apkFile.delete() }
-                            _state.value = AppUpdateUiState.Error(
-                                message = "La APK descargada tiene una firma distinta a la instalada y Android impedirá actualizar encima.\n\n" +
+            downloadResult.fold(
+                onSuccess = { apkFile ->
+                    val inspection = withContext(Dispatchers.IO) {
+                        runCatching { BuildDiagnosticsHelper.inspectApkArchive(appContext, apkFile) }.getOrNull()
+                    }
+                    if (inspection != null) {
+                        val installedSha1 = runCatching {
+                            BuildDiagnosticsHelper.getInstalledSigningSha1(appContext)
+                        }.getOrDefault("")
+                        val compatibility = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+                            installedPackageName = appContext.packageName,
+                            installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                            installedSha1 = installedSha1,
+                            candidate = inspection
+                        )
+                        when (compatibility) {
+                            is ApkCompatibilityResult.SignatureMismatch -> {
+                                runCatching { apkFile.delete() }
+                                val msg = "La APK descargada tiene una firma distinta a la instalada y Android impedirá actualizar encima.\n\n" +
                                     "• Instalada: ${compatibility.installedSha1.take(23)}…\n" +
                                     "• Nueva APK: ${compatibility.candidateSha1.take(23)}…\n\n" +
-                                    "Si estás migrando de Debug a tu firma Release definitiva, instala la nueva APK una sola vez tras desinstalar la versión anterior.",
-                                release = release
-                            )
-                            return
+                                    "Si estás migrando de Debug a tu firma Release definitiva, instala la nueva APK una sola vez tras desinstalar la versión anterior."
+                                _state.value = AppUpdateUiState.Error(message = msg, release = release)
+                                showUserToast("La firma de la APK no coincide con la versión instalada.")
+                                return
+                            }
+                            is ApkCompatibilityResult.PackageMismatch -> {
+                                runCatching { apkFile.delete() }
+                                val msg = "La APK descargada corresponde a otro paquete (${compatibility.candidatePackage}) y no puede actualizar VYB."
+                                _state.value = AppUpdateUiState.Error(message = msg, release = release)
+                                showUserToast(msg)
+                                return
+                            }
+                            is ApkCompatibilityResult.VersionDowngrade -> {
+                                runCatching { apkFile.delete() }
+                                val msg = "La APK descargada (código ${compatibility.candidateVersionCode}) es anterior a la instalada (${compatibility.installedVersionCode})."
+                                _state.value = AppUpdateUiState.Error(message = msg, release = release)
+                                showUserToast(msg)
+                                return
+                            }
+                            ApkCompatibilityResult.Compatible -> Unit
                         }
-                        is ApkCompatibilityResult.PackageMismatch -> {
-                            runCatching { apkFile.delete() }
-                            _state.value = AppUpdateUiState.Error(
-                                message = "La APK descargada corresponde a otro paquete (${compatibility.candidatePackage}) y no puede actualizar VYB.",
-                                release = release
-                            )
-                            return
-                        }
-                        is ApkCompatibilityResult.VersionDowngrade -> {
-                            runCatching { apkFile.delete() }
-                            _state.value = AppUpdateUiState.Error(
-                                message = "La APK descargada (código ${compatibility.candidateVersionCode}) es anterior a la instalada (${compatibility.installedVersionCode}).",
-                                release = release
-                            )
-                            return
-                        }
-                        ApkCompatibilityResult.Compatible -> Unit
                     }
+                    _state.value = AppUpdateUiState.ReadyToInstall(release, apkFile)
+                    launchApkInstaller(activityContext, apkFile, release)
+                },
+                onFailure = { error ->
+                    val msg = error.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "No se pudo descargar la actualización."
+                    _state.value = AppUpdateUiState.Error(message = msg, release = release)
+                    showUserToast(msg)
                 }
-                _state.value = AppUpdateUiState.ReadyToInstall(release, apkFile)
-                val launched = launchApkInstaller(activityContext, apkFile)
-                if (!launched) {
-                    _state.value = AppUpdateUiState.Error(
-                        message = "Se descargó la actualización, pero no se pudo abrir el instalador de Android.",
-                        release = release
-                    )
-                }
-            },
-            onFailure = { error ->
-                _state.value = AppUpdateUiState.Error(
-                    message = error.localizedMessage ?: "No se pudo descargar la actualización.",
-                    release = release
-                )
-            }
-        )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.e(TAG, "Unexpected error during update download/install (${t.javaClass.simpleName})", t)
+            val msg = "No se pudo completar la actualización (${t.javaClass.simpleName}). Intenta nuevamente."
+            _state.value = AppUpdateUiState.Error(message = msg, release = release)
+            showUserToast(msg)
+        }
     }
 
-    fun launchApkInstaller(activityContext: Context, apkFile: File): Boolean {
-        return runCatching {
+    fun launchApkInstaller(
+        activityContext: Context,
+        apkFile: File,
+        release: AppReleaseInfo? = (_state.value as? AppUpdateUiState.ReadyToInstall)?.release
+    ): Boolean {
+        try {
+            if (!canRequestPackageInstalls()) {
+                val msg = "Permiso requerido: activa 'Permitir desde esta fuente' para instalar la actualización."
+                showUserToast(msg)
+                if (release != null) {
+                    _state.value = AppUpdateUiState.NeedsInstallPermission(release)
+                }
+                openUnknownAppSourcesSettings(activityContext)
+                return false
+            }
+
+            val validationError = validateApkFileForInstall(apkFile)
+            if (validationError != null) {
+                showUserToast(validationError)
+                _state.value = AppUpdateUiState.Error(message = validationError, release = release)
+                return false
+            }
+
             val authority = "${appContext.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(appContext, authority, apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            activityContext.startActivity(intent)
-            true
-        }.getOrElse { e ->
-            Log.w(TAG, "Failed to launch APK installer (${e.javaClass.simpleName})")
-            false
+
+            // Proactively grant read URI permission to all resolved package installers
+            runCatching {
+                val resolvedHandlers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext.packageManager.queryIntentActivities(
+                        installIntent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    appContext.packageManager.queryIntentActivities(
+                        installIntent,
+                        PackageManager.MATCH_DEFAULT_ONLY
+                    )
+                }
+                resolvedHandlers.forEach { resolveInfo ->
+                    val pkg = resolveInfo.activityInfo?.packageName
+                    if (!pkg.isNullOrBlank()) {
+                        appContext.grantUriPermission(
+                            pkg,
+                            contentUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+            }
+
+            activityContext.startActivity(installIntent)
+            return true
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No APK installer activity found", e)
+            val msg = "No se encontró un instalador de paquetes compatible en este dispositivo."
+            showUserToast(msg)
+            _state.value = AppUpdateUiState.Error(message = msg, release = release)
+            return false
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "FileProvider URI generation failed for APK: ${apkFile.absolutePath}", e)
+            val msg = "No se pudo preparar el archivo de actualización de forma segura. Intenta descargarla de nuevo."
+            showUserToast(msg)
+            _state.value = AppUpdateUiState.Error(message = msg, release = release)
+            return false
+        } catch (e: SecurityException) {
+            Log.e(TAG, "SecurityException launching APK installer", e)
+            val msg = "Android bloqueó el instalador por falta de permisos. Verifica 'Instalar apps desconocidas'."
+            showUserToast(msg)
+            if (release != null) {
+                _state.value = AppUpdateUiState.NeedsInstallPermission(release)
+            } else {
+                _state.value = AppUpdateUiState.Error(message = msg, release = null)
+            }
+            return false
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.e(TAG, "Failed to launch APK installer (${t.javaClass.simpleName})", t)
+            val msg = "No se pudo abrir el instalador de Android. Verifica los permisos e intenta nuevamente."
+            showUserToast(msg)
+            _state.value = AppUpdateUiState.Error(message = msg, release = release)
+            return false
         }
     }
 
@@ -355,6 +470,19 @@ class AppUpdateManager(
     companion object {
         fun isNewerVersion(remoteVersionCode: Long, currentVersionCode: Long): Boolean =
             remoteVersionCode > currentVersionCode
+
+        fun validateApkFileForInstall(apkFile: File): String? {
+            if (!apkFile.exists() || !apkFile.isFile) {
+                return "El archivo APK de actualización no se encontró en el dispositivo. Descárgalo de nuevo."
+            }
+            if (apkFile.length() <= 0L) {
+                return "El archivo APK descargado está vacío o incompleto. Intenta descargar de nuevo."
+            }
+            if (!apkFile.name.lowercase().endsWith(".apk")) {
+                return "El archivo descargado no tiene un formato APK válido."
+            }
+            return null
+        }
 
         fun isSafeHttpsUpdateUrl(rawUrl: String): Boolean {
             val clean = rawUrl.trim()

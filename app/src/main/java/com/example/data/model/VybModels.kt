@@ -216,6 +216,8 @@ data class PrivateUser(
     val buzzDailyDate: String? = null,
     val buzzDailyCount: Long = 0L,
     val savedPostIds: List<String> = emptyList(),
+    val chatWallpaperPreset: String? = null,
+    val chatWallpaperUrl: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -145,6 +145,7 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -277,7 +278,9 @@ import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
 import com.example.ui.components.COSTA_RICA_TIME_ZONE
 import com.example.ui.components.ChatListShimmerSkeleton
+import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.ChatWallpaperPattern
+import com.example.ui.components.ChatWallpaperPickerSheet
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.UserStatusBadge
@@ -328,6 +331,9 @@ fun ChatsScreen(
     privateAreaLabel: String?,
     currentUser: PublicUser,
     privateUser: PrivateUser?,
+    isSavingChatWallpaper: Boolean = false,
+    onSelectChatWallpaperPreset: (String) -> Unit = {},
+    onUploadChatWallpaperPhoto: (Uri) -> Unit = {},
     blockedUids: List<String> = privateUser?.blockedUids ?: emptyList(),
     onBlockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
     onUnblockUser: (uid: String) -> Unit = {},
@@ -401,6 +407,9 @@ fun ChatsScreen(
                         messagesState = messagesState,
                         currentUser = currentUser,
                         privateUser = privateUser,
+                        isSavingChatWallpaper = isSavingChatWallpaper,
+                        onSelectChatWallpaperPreset = onSelectChatWallpaperPreset,
+                        onUploadChatWallpaperPhoto = onUploadChatWallpaperPhoto,
                         chatViewModel = chatViewModel,
                         assistantViewModel = assistantViewModel,
                         aiModelChoice = aiModelChoice,
@@ -416,7 +425,11 @@ fun ChatsScreen(
                         showBackButton = false
                     )
                 } else {
-                    ChatWallpaperPattern()
+                    ChatWallpaperBackground(
+                        presetKey = privateUser?.chatWallpaperPreset,
+                        wallpaperUrl = privateUser?.chatWallpaperUrl,
+                        isDark = vybColors.isDark
+                    )
                     EmptyStateView(
                         title = "Selecciona un chat",
                         subtitle = "Elige una conversación de la lista o busca contactos para empezar a vibrar.",
@@ -465,6 +478,9 @@ fun ChatsScreen(
                     messagesState = messagesState,
                     currentUser = currentUser,
                     privateUser = privateUser,
+                    isSavingChatWallpaper = isSavingChatWallpaper,
+                    onSelectChatWallpaperPreset = onSelectChatWallpaperPreset,
+                    onUploadChatWallpaperPhoto = onUploadChatWallpaperPhoto,
                     chatViewModel = chatViewModel,
                     assistantViewModel = assistantViewModel,
                     aiModelChoice = aiModelChoice,
@@ -1147,7 +1163,7 @@ private fun ChatListView(
                                                         modifier = Modifier
                                                             .size(22.dp)
                                                             .clip(CircleShape)
-                                                            .background(VybGradientBrush),
+                                                            .background(vybColors.accentBrush),
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
@@ -1505,6 +1521,9 @@ private fun ChatRoomScreen(
     messagesState: UiState<List<ChatMessage>>,
     currentUser: PublicUser,
     privateUser: PrivateUser?,
+    isSavingChatWallpaper: Boolean = false,
+    onSelectChatWallpaperPreset: (String) -> Unit = {},
+    onUploadChatWallpaperPhoto: (Uri) -> Unit = {},
     chatViewModel: ChatViewModel,
     assistantViewModel: AssistantViewModel,
     aiModelChoice: AiModelChoice,
@@ -1567,7 +1586,15 @@ private fun ChatRoomScreen(
     var showContactShareDialog by remember { mutableStateOf(false) }
     var showPollCreateDialog by remember { mutableStateOf(false) }
     var showChatOptionsMenu by remember { mutableStateOf(false) }
+    var showChatWallpaperSheet by remember { mutableStateOf(false) }
     var showDeleteChatDialog by remember { mutableStateOf(false) }
+    val chatWallpaperPhotoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadChatWallpaperPhoto(uri)
+        }
+    }
     var showGroupMembersSheet by remember { mutableStateOf(false) }
     var activeLightboxMsgId by remember { mutableStateOf<String?>(null) }
     var pendingMediaUri by remember { mutableStateOf<Uri?>(null) }
@@ -2620,6 +2647,28 @@ private fun ChatRoomScreen(
                             },
                             modifier = Modifier.testTag("chat_menu_summary")
                         )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Fondo de chat",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            leadingIcon = {
+                                MenuIconBadge(
+                                    icon = Icons.Outlined.Wallpaper,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            onClick = {
+                                showChatOptionsMenu = false
+                                showChatWallpaperSheet = true
+                            },
+                            modifier = Modifier.testTag("chat_menu_wallpaper")
+                        )
                         if (canDeleteChat) {
                             HorizontalDivider(
                                 thickness = 0.75.dp,
@@ -2728,14 +2777,19 @@ private fun ChatRoomScreen(
             )
         }
 
-        // Messages list over True AMOLED #000000 backdrop with subtle 3% geometric wallpaper
+        // Messages list over customizable VYB global chat wallpaper (default VYB signature pattern)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(vybColors.chatCanvas)
         ) {
-            ChatWallpaperPattern(modifier = Modifier.fillMaxSize())
+            ChatWallpaperBackground(
+                presetKey = privateUser?.chatWallpaperPreset,
+                wallpaperUrl = privateUser?.chatWallpaperUrl,
+                isDark = vybColors.isDark,
+                modifier = Modifier.fillMaxSize()
+            )
 
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -3528,7 +3582,7 @@ private fun ChatRoomScreen(
                                             modifier = Modifier
                                                 .size(48.dp)
                                                 .clip(CircleShape)
-                                                .background(VybGradientBrush)
+                                                .background(vybColors.accentBrush)
                                                 .combinedClickable(
                                                     enabled = messageDraft.isNotBlank(),
                                                     onClick = { sendDraftWithOptionalUnlock(null) },
@@ -3548,7 +3602,7 @@ private fun ChatRoomScreen(
                                             modifier = Modifier
                                                 .size(48.dp)
                                                 .clip(CircleShape)
-                                                .background(VybGradientBrush)
+                                                .background(vybColors.accentBrush)
                                                 .combinedClickable(
                                                     onClick = {
                                                         showAttachmentSheet = false
@@ -3794,7 +3848,7 @@ private fun ChatRoomScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(VybGradientBrush)
+                                    .background(vybColors.accentBrush)
                                     .testTag("voice_send_button")
                             ) {
                                 if (isSendingAudio) {
@@ -4225,6 +4279,22 @@ private fun ChatRoomScreen(
                 }
             )
         }
+    }
+
+    // Global Chat Wallpaper Picker Sheet triggered from chat 3-dot menu
+    if (showChatWallpaperSheet) {
+        ChatWallpaperPickerSheet(
+            currentPresetKey = privateUser?.chatWallpaperPreset,
+            currentWallpaperUrl = privateUser?.chatWallpaperUrl,
+            isSaving = isSavingChatWallpaper,
+            onSelectPreset = onSelectChatWallpaperPreset,
+            onPickCustomPhoto = {
+                chatWallpaperPhotoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDismiss = { showChatWallpaperSheet = false }
+        )
     }
 
     // Material 3 bottom attachment sheet ('+' button)
@@ -5205,7 +5275,7 @@ private fun PendingMediaDraftBar(
                                 modifier = Modifier
                                     .size(50.dp)
                                     .clip(CircleShape)
-                                    .background(VybGradientBrush)
+                                    .background(LocalVybColors.current.accentBrush)
                                     .testTag("media_draft_send_button")
                             ) {
                                 if (isSending) {
@@ -5652,15 +5722,20 @@ private fun ChatMessageBubbleBody(
                 }
                 val aspectFloat = (msg.mediaAspectRatio ?: 1.15).toFloat().coerceIn(0.68f, 1.65f)
 
+                val incomingSurface = if (vybColors.isDark) {
+                    Color(0xFF13192A).copy(alpha = 0.96f)
+                } else {
+                    Color.White.copy(alpha = 0.96f)
+                }
                 Surface(
                     shape = bubbleShape,
-                    color = if (isMine) Color.Transparent else vybColors.incomingBubbleBg,
+                    color = if (isMine) Color.Transparent else incomingSurface,
                     border = BorderStroke(
-                        width = 0.5.dp,
+                        width = 0.85.dp,
                         color = if (isMine) vybColors.senderBubbleBorder else vybColors.incomingBubbleBorder
                     ),
-                    tonalElevation = if (isMine) 0.dp else 1.dp,
-                    shadowElevation = 0.dp,
+                    tonalElevation = if (isMine) 0.dp else 2.dp,
+                    shadowElevation = if (isMine) 1.dp else 2.dp,
                     modifier = Modifier
                         .widthIn(min = 210.dp, max = 300.dp)
                         .animateContentSize(
@@ -5668,7 +5743,7 @@ private fun ChatMessageBubbleBody(
                         )
                 ) {
                     Column(
-                        modifier = (if (isMine) Modifier.background(VybSenderBubbleBrush) else Modifier)
+                        modifier = (if (isMine) Modifier.background(vybColors.senderBubbleBrush) else Modifier)
                             .padding(3.dp)
                     ) {
                         if (!isMine && chat.chatType == "group" && !groupMeta.isGroupedWithPrevious) {
@@ -6097,18 +6172,20 @@ private fun ChatMessageBubbleBody(
                     bubbleInnerContent()
                 }
             } else {
+                val incomingTextBubbleBg = if (vybColors.isDark) {
+                    Color(0xFF13192A).copy(alpha = 0.96f)
+                } else {
+                    Color.White.copy(alpha = 0.96f)
+                }
                 Surface(
                     shape = bubbleShape,
-                    color = if (isMine) Color.Transparent else vybColors.incomingBubbleBg,
+                    color = if (isMine) Color.Transparent else incomingTextBubbleBg,
                     border = when {
-                        isMine -> BorderStroke(0.75.dp, vybColors.senderBubbleBorder)
-                        else -> BorderStroke(
-                            if (vybColors.isDark) 0.75.dp else 1.dp,
-                            vybColors.incomingBubbleBorder
-                        )
+                        isMine -> BorderStroke(0.85.dp, vybColors.senderBubbleBorder)
+                        else -> BorderStroke(1.dp, vybColors.incomingBubbleBorder)
                     },
                     tonalElevation = if (isMine) 0.dp else 2.dp,
-                    shadowElevation = if (isMine || vybColors.isDark) 0.dp else 2.dp,
+                    shadowElevation = if (isMine) 1.5.dp else 2.5.dp,
                     modifier = Modifier
                         .widthIn(max = 300.dp)
                         .animateContentSize(
@@ -6116,7 +6193,7 @@ private fun ChatMessageBubbleBody(
                         )
                 ) {
                     Box(
-                        modifier = if (isMine) Modifier.background(VybSenderBubbleBrush).padding(13.dp)
+                        modifier = if (isMine) Modifier.background(vybColors.senderBubbleBrush).padding(13.dp)
                         else Modifier.padding(13.dp)
                     ) {
                         bubbleInnerContent()

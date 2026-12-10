@@ -110,6 +110,8 @@ service cloud.firestore {
              (!('lastSeenVisibility' in data) || data.lastSeenVisibility in ['everyone', 'contacts', 'nobody']) &&
              (!('onlineStatusVisibility' in data) || data.onlineStatusVisibility in ['everyone', 'contacts', 'nobody']) &&
              (!('storiesVisibility' in data) || data.storiesVisibility in ['everyone', 'contacts', 'nobody']) &&
+             (!('chatWallpaperPreset' in data) || (data.chatWallpaperPreset is string && data.chatWallpaperPreset.size() <= 40)) &&
+             (!('chatWallpaperUrl' in data) || (data.chatWallpaperUrl is string && data.chatWallpaperUrl.size() <= 300000)) &&
              data.readReceipts is bool &&
              data.showOnlineStatus is bool &&
              data.soundEnabled is bool &&
@@ -146,7 +148,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('buzzDailyCount' in incoming()) || incoming().buzzDailyCount == 0) &&
                        isValidPrivateUser(incoming());
       allow update: if isSignedIn() &&
@@ -156,7 +158,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateUser(incoming()) &&
                        isValidDailyBuzzUpdate() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 

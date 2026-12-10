@@ -2650,6 +2650,53 @@ test("UnlockConfig: invisible ink, key-locked messages, unread transform, and re
   );
 });
 
+test("32. Private user chat wallpaper fields enforce owner-only access and size bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("users_private").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      readReceipts: true,
+      showOnlineStatus: true,
+      soundEnabled: true,
+      callAlertsEnabled: true,
+      sinpeAlertsEnabled: true,
+      chatWallpaperPreset: "vyb_signature",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner can switch to custom gallery wallpaper within bounds
+  await assertSucceeds(
+    aliceDb.collection("users_private").doc(ALICE_UID).update({
+      chatWallpaperPreset: "custom",
+      chatWallpaperUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Non-owner cannot read or modify another user's private chat wallpaper
+  await assertFails(bobDb.collection("users_private").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("users_private").doc(ALICE_UID).update({
+      chatWallpaperPreset: "cobalt_waves",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Oversized preset key (> 40 chars) is rejected
+  await assertFails(
+    aliceDb.collection("users_private").doc(ALICE_UID).update({
+      chatWallpaperPreset: "x".repeat(45),
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+
 
 
 

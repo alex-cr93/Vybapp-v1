@@ -1154,6 +1154,38 @@ class UserRepository(
         }
     }
 
+    suspend fun updateChatWallpaper(
+        preset: String? = null,
+        wallpaperUrl: String? = null,
+        clearWallpaperUrl: Boolean = false
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            preset?.trim()?.take(40)?.takeIf { it.isNotBlank() }?.let {
+                updates["chatWallpaperPreset"] = it
+            }
+            if (clearWallpaperUrl) {
+                updates["chatWallpaperUrl"] = FieldValue.delete()
+            } else if (wallpaperUrl != null) {
+                val safeWallpaper = wallpaperUrl.takeIf { it.isNotBlank() && it.length <= 300_000 }
+                    ?: return Result.failure(IllegalArgumentException("La imagen de fondo del chat es demasiado grande."))
+                updates["chatWallpaperUrl"] = safeWallpaper
+            }
+            db.collection("users_private").document(uid)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePresence(
         isOnline: Boolean,
         showOnlineStatus: Boolean,

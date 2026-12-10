@@ -61,6 +61,8 @@
         "buzzDailyDate": { "type": "string" },
         "buzzDailyCount": { "type": "integer" },
         "savedPostIds": { "type": "array" },
+        "chatWallpaperPreset": { "type": "string" },
+        "chatWallpaperUrl": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

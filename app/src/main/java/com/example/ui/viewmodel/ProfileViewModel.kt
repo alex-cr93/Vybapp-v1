@@ -434,6 +434,48 @@ class ProfileViewModel(
         }
     }
 
+    fun selectChatWallpaperPreset(presetKey: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = userRepository.updateChatWallpaper(
+                preset = presetKey,
+                clearWallpaperUrl = true
+            )
+            _isSaving.value = false
+            if (res.isSuccess) {
+                _actionMessage.value = "Fondo de chats actualizado."
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo guardar el fondo de chats."
+            }
+        }
+    }
+
+    fun uploadChatWallpaperPhoto(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            try {
+                val dataUri = MediaUtils.compressProfileBackgroundDataUri(context, uri)
+                if (dataUri == null) {
+                    _actionMessage.value = "No se pudo procesar la foto para el fondo de chats."
+                    return@launch
+                }
+                val res = userRepository.updateChatWallpaper(
+                    preset = "custom",
+                    wallpaperUrl = dataUri
+                )
+                if (res.isSuccess) {
+                    _actionMessage.value = "Fondo personalizado aplicado a todos tus chats."
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "No se pudo guardar el fondo de chats."
+                }
+            } finally {
+                _isSaving.value = false
+            }
+        }
+    }
+
     fun updateQuickStatus(status: String) {
         viewModelScope.launch {
             userRepository.updateQuickStatus(status)
