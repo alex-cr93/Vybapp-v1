@@ -1,6 +1,8 @@
 package com.example
 
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -160,5 +162,26 @@ class ResponsiveAndThemeRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithText("Selecciona un chat").assertIsDisplayed()
         composeRule.onNodeWithText("Buscar contactos").assertIsDisplayed().performClick()
         assertTrue(actionClicked)
+    }
+
+    @Test
+    fun `application theme inherits from AppCompat NoActionBar for update activities`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val attrs = context.obtainStyledAttributes(
+            R.style.Theme_MyApplication,
+            androidx.appcompat.R.styleable.AppCompatTheme
+        )
+        try {
+            assertTrue(
+                "Theme.MyApplication must define AppCompatTheme_windowActionBar so AppCompatActivity (e.g. Firebase App Distribution) does not crash",
+                attrs.hasValue(androidx.appcompat.R.styleable.AppCompatTheme_windowActionBar)
+            )
+            assertEquals(
+                false,
+                attrs.getBoolean(androidx.appcompat.R.styleable.AppCompatTheme_windowActionBar, true)
+            )
+        } finally {
+            attrs.recycle()
+        }
     }
 }
