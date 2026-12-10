@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -1100,10 +1101,9 @@ fun ProfileScreen(
                                     ) {
                                         rowPosts.forEach { post ->
                                             val liveAuthor = authorProfiles[post.authorId]
-                                            val authorStatus = liveAuthor?.quickStatus
-                                                ?: if (post.authorId == publicUser.userId) publicUser.quickStatus else null
+                                                ?: if (post.authorId == publicUser.userId) publicUser else null
+                                            val authorStatus = resolveVisibleUserStatus(liveAuthor)
                                             val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
-                                                ?: if (post.authorId == publicUser.userId) publicUser.avatarUrl?.takeIf { it.isNotBlank() } else null
                                             VybPostCard(
                                                 post = post,
                                                 currentUserId = publicUser.userId,
@@ -1139,10 +1139,9 @@ fun ProfileScreen(
                                     contentType = { "profile_post_card" }
                                 ) { post ->
                                     val liveAuthor = authorProfiles[post.authorId]
-                                    val authorStatus = liveAuthor?.quickStatus
-                                        ?: if (post.authorId == publicUser.userId) publicUser.quickStatus else null
+                                        ?: if (post.authorId == publicUser.userId) publicUser else null
+                                    val authorStatus = resolveVisibleUserStatus(liveAuthor)
                                     val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
-                                        ?: if (post.authorId == publicUser.userId) publicUser.avatarUrl?.takeIf { it.isNotBlank() } else null
                                     VybPostCard(
                                         post = post,
                                         currentUserId = publicUser.userId,
@@ -1540,7 +1539,7 @@ private fun EditProfileDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Palette,
+                                    imageVector = Icons.Rounded.Tune,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(20.dp)

@@ -58,8 +58,10 @@ import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -255,7 +257,14 @@ fun ProfileSettingsNavigator(
                 }
             }
         }
-        HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = if (vybColors.activeGradientPresetKey != "default") {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            } else {
+                vybColors.hairlineBorder
+            }
+        )
 
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -290,7 +299,11 @@ fun ProfileSettingsNavigator(
                                     color = MaterialTheme.colorScheme.surface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
-                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                    border = if (vybColors.activeGradientPresetKey != "default") {
+                                        BorderStroke(1.25.dp, vybColors.accentBrush)
+                                    } else {
+                                        BorderStroke(1.dp, vybColors.hairlineBorder)
+                                    },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -305,7 +318,7 @@ fun ProfileSettingsNavigator(
                                         SettingsRowDivider()
                                         SettingsMenuRow(
                                             icon = Icons.Filled.AutoAwesome,
-                                            iconTint = vybColors.steelBlue,
+                                            iconTint = MaterialTheme.colorScheme.secondary,
                                             title = "Asistente VYB",
                                             subtitle = aiModel.label,
                                             testTag = "settings_row_assistant",
@@ -314,7 +327,7 @@ fun ProfileSettingsNavigator(
                                         SettingsRowDivider()
                                         SettingsMenuRow(
                                             icon = Icons.Filled.Notifications,
-                                            iconTint = vybColors.sageGreen,
+                                            iconTint = MaterialTheme.colorScheme.tertiary,
                                             title = "Privacidad y Alertas",
                                             subtitle = "Última vez, en línea, historias y alertas",
                                             testTag = "settings_row_privacy_alerts",
@@ -337,7 +350,7 @@ fun ProfileSettingsNavigator(
                                         SettingsRowDivider()
                                         SettingsMenuRow(
                                             icon = Icons.AutoMirrored.Filled.ExitToApp,
-                                            iconTint = vybColors.secondaryText,
+                                            iconTint = MaterialTheme.colorScheme.primary,
                                             title = "Cuenta y Sesión",
                                             subtitle = "Métodos de acceso, contraseña y sesión",
                                             testTag = "settings_row_account",
@@ -347,56 +360,76 @@ fun ProfileSettingsNavigator(
                                 }
                             }
                             item(key = "settings_brand_footer") {
-                                Column(
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = vybColors.cardElevationDp,
+                                    shadowElevation = vybColors.cardElevationDp,
+                                    border = BorderStroke(1.25.dp, vybColors.accentBrush),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 20.dp, bottom = 8.dp)
-                                        .testTag("settings_brand_footer"),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(top = 6.dp, bottom = 8.dp)
+                                        .testTag("settings_brand_footer")
                                 ) {
-                                    VybLogoBadge(size = 42.dp)
-                                    Text(
-                                        text = "VYB — Conecta · Comparte · Vibra",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Versión ${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = vybColors.secondaryText,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    OutlinedButton(
-                                        onClick = onCheckForUpdates,
-                                        enabled = !isCheckingForUpdates,
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                    Column(
                                         modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("settings_check_updates_button")
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (isCheckingForUpdates) {
-                                            CircularProgressIndicator(
-                                                strokeWidth = 2.dp,
-                                                color = vybColors.steelBlue,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Filled.SystemUpdate,
-                                                contentDescription = null,
-                                                tint = vybColors.steelBlue,
-                                                modifier = Modifier.size(18.dp)
+                                        VybLogoBadge(size = 44.dp, useActiveTheme = true)
+                                        Text(
+                                            text = "VYB — Conecta · Comparte · Vibra",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Versión ${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = vybColors.secondaryText,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        OutlinedButton(
+                                            onClick = onCheckForUpdates,
+                                            enabled = !isCheckingForUpdates,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                                contentColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            border = BorderStroke(
+                                                1.25.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                            ),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("settings_check_updates_button")
+                                        ) {
+                                            if (isCheckingForUpdates) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.SystemUpdate,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = updateCheckStatusLabel?.takeIf { isCheckingForUpdates }
+                                                    ?: if (isCheckingForUpdates) "Buscando actualizaciones..." else "Buscar actualizaciones",
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = updateCheckStatusLabel?.takeIf { isCheckingForUpdates }
-                                                ?: if (isCheckingForUpdates) "Buscando actualizaciones..." else "Buscar actualizaciones"
-                                        )
                                     }
                                 }
                             }
@@ -417,7 +450,7 @@ fun ProfileSettingsNavigator(
                             item(key = "appearance_visual_personalization") {
                                 SettingsSubmenuCard(
                                     title = "Personalización visual",
-                                    icon = Icons.Filled.AutoAwesome
+                                    icon = Icons.Rounded.Tune
                                 ) {
                                     VisualPersonalizationPanel(
                                         publicUser = publicUser,
@@ -548,19 +581,20 @@ private fun SettingsMenuRow(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(iconTint.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
+        Surface(
+            shape = CircleShape,
+            color = iconTint.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, iconTint.copy(alpha = 0.28f)),
+            modifier = Modifier.size(40.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -583,7 +617,11 @@ private fun SettingsMenuRow(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = "Abrir $title",
-            tint = vybColors.secondaryText,
+            tint = if (vybColors.activeGradientPresetKey != "default") {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+            } else {
+                vybColors.secondaryText
+            },
             modifier = Modifier.size(22.dp)
         )
     }
@@ -1673,16 +1711,41 @@ private fun SettingsSubmenuCard(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+        border = if (vybColors.activeGradientPresetKey != "default") {
+            BorderStroke(1.15.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.42f else 0.30f))
+        } else {
+            BorderStroke(0.75.dp, vybColors.hairlineBorder)
+        },
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
-            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = if (vybColors.activeGradientPresetKey != "default") {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                } else {
+                    vybColors.hairlineBorder
+                }
+            )
             content()
         }
     }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -320,6 +321,22 @@ data class VybExtendedColors(
     val sinpeOnContainer: Color get() = sageOnContainer
     val accentBrush: Brush get() = Brush.linearGradient(accentColors)
     val senderBubbleBrush: Brush get() = Brush.linearGradient(senderBubbleColors)
+    val brandHeaderColors: List<Color>
+        get() = if (activeGradientPresetKey == "default") {
+            listOf(VybDeepIndigo, VybElectricBlue, VybDeepViolet)
+        } else {
+            val depthInk = Color(0xFF0A0E1B)
+            accentColors.map { stop -> lerp(stop, depthInk, 0.24f) }
+        }
+    val brandHeaderBrush: Brush get() = Brush.linearGradient(brandHeaderColors)
+    val customHeaderScrimBrush: Brush
+        get() = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xE8050914),
+                Color(0xD2050914),
+                Color(0xA6050914)
+            )
+        )
 }
 
 val LocalVybColors = staticCompositionLocalOf {

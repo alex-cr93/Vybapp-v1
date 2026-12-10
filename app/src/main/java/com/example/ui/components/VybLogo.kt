@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybDeepIndigo
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybMagenta
@@ -32,8 +33,16 @@ import com.example.ui.theme.VybViolet
 @Composable
 fun VybLogoBadge(
     size: Dp = 44.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useActiveTheme: Boolean = true
 ) {
+    val vybColors = LocalVybColors.current
+    val badgeGradientColors = if (useActiveTheme && vybColors.activeGradientPresetKey != "default") {
+        vybColors.accentColors
+    } else {
+        listOf(VybDeepIndigo, VybElectricBlue, VybViolet, VybMagenta)
+    }
+
     Canvas(
         modifier = modifier
             .size(size)
@@ -45,7 +54,7 @@ fun VybLogoBadge(
 
         drawRoundRect(
             brush = Brush.linearGradient(
-                colors = listOf(VybDeepIndigo, VybElectricBlue, VybViolet, VybMagenta),
+                colors = badgeGradientColors,
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             ),
@@ -54,15 +63,23 @@ fun VybLogoBadge(
             cornerRadius = CornerRadius(corner, corner)
         )
 
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.28f),
+            topLeft = Offset(1f, 1f),
+            size = Size((w - 2f).coerceAtLeast(0f), (h - 2f).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius(corner, corner),
+            style = Stroke(width = (w * 0.032f).coerceAtLeast(1.2f))
+        )
+
         drawVybStarAndOrbit(
             w = w,
             h = h,
             starBrush = Brush.linearGradient(listOf(Color.White, Color(0xFFF8FAFC))),
             orbitBrush = Brush.linearGradient(
-                listOf(Color.White.copy(alpha = 0.72f), Color.White)
+                listOf(Color.White.copy(alpha = 0.78f), Color.White)
             ),
             dotColor = Color.White,
-            sparkleColor = Color.White.copy(alpha = 0.92f)
+            sparkleColor = Color.White.copy(alpha = 0.95f)
         )
     }
 }

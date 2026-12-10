@@ -138,15 +138,23 @@ fun CallsScreen(
     val missedCount = remember(allCalls) { allCalls.count { it.status == "missed" } }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            color = if (vybColors.hasCustomBackground) {
-                MaterialTheme.colorScheme.background.copy(alpha = if (vybColors.isDark) 0.42f else 0.56f)
-            } else {
-                MaterialTheme.colorScheme.background
-            },
-            modifier = Modifier.fillMaxWidth()
+        val useCustomScrim = vybColors.hasCustomBackground
+        val headerTitleColor = if (useCustomScrim) Color.White else MaterialTheme.colorScheme.onBackground
+        val headerSubtitleColor = if (useCustomScrim) Color.White.copy(alpha = 0.88f) else vybColors.secondaryText
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (useCustomScrim) {
+                        Modifier.background(vybColors.customHeaderScrimBrush)
+                    } else {
+                        Modifier.background(MaterialTheme.colorScheme.background)
+                    }
+                )
+                .testTag("calls_header_container"),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier = Modifier
                     .widthIn(max = if (isExpanded) 1040.dp else 720.dp)
@@ -156,12 +164,13 @@ fun CallsScreen(
                 Text(
                     text = "Llamadas",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = headerTitleColor
                 )
                 Text(
                     text = "Llamadas de voz y video",
                     style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText
+                    color = headerSubtitleColor
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
@@ -184,7 +193,7 @@ fun CallsScreen(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(vybColors.missedAccent)
+                                            .background(if (useCustomScrim && isSelected) Color.White else vybColors.missedAccent)
                                     )
                                 }
                             } else null,
@@ -197,13 +206,42 @@ fun CallsScreen(
                                     softWrap = false
                                 )
                             },
-                            colors = if (filter == CallHistoryFilter.MISSED) {
-                                FilterChipDefaults.filterChipColors(
+                            colors = when {
+                                useCustomScrim && filter == CallHistoryFilter.MISSED -> FilterChipDefaults.filterChipColors(
+                                    containerColor = Color(0xCC0C1322),
+                                    labelColor = Color.White.copy(alpha = 0.92f),
+                                    selectedContainerColor = vybColors.missedAccent.copy(alpha = 0.90f),
+                                    selectedLabelColor = Color.White
+                                )
+                                useCustomScrim -> FilterChipDefaults.filterChipColors(
+                                    containerColor = Color(0xCC0C1322),
+                                    labelColor = Color.White.copy(alpha = 0.92f),
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
+                                    selectedLabelColor = Color.White
+                                )
+                                filter == CallHistoryFilter.MISSED -> FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = vybColors.missedAccent.copy(alpha = 0.14f),
                                     selectedLabelColor = vybColors.missedAccent
                                 )
+                                else -> FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            },
+                            border = if (useCustomScrim) {
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = Color.White.copy(alpha = 0.30f),
+                                    selectedBorderColor = Color.White.copy(alpha = 0.58f),
+                                    borderWidth = 1.dp,
+                                    selectedBorderWidth = 1.25.dp
+                                )
                             } else {
-                                FilterChipDefaults.filterChipColors()
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected
+                                )
                             },
                             modifier = Modifier.testTag(
                                 if (filter == CallHistoryFilter.ALL) "calls_filter_all" else "calls_filter_missed"
@@ -212,9 +250,11 @@ fun CallsScreen(
                     }
                 }
             }
-            }
         }
-        HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = if (useCustomScrim) Color.White.copy(alpha = 0.18f) else vybColors.hairlineBorder
+        )
 
         when (val state = historyState) {
             UiState.Loading -> {

@@ -18,9 +18,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.example.data.model.Post
 import com.example.data.model.ThemeMode
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VybGoogleCircleButton
+import com.example.ui.components.VybPostCard
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
@@ -183,5 +185,59 @@ class ResponsiveAndThemeRobolectricTest: BaseRobolectricTest() {
         } finally {
             attrs.recycle()
         }
+    }
+
+    @Test
+    fun `post card displays color status dot without text status capsule`() {
+        val samplePost = Post(
+            id = "p_status_1",
+            authorId = "u_1",
+            authorName = "Camila Vega",
+            authorUsername = "camilav",
+            text = "Probando el nuevo tema global de VYB",
+            createdAt = com.google.firebase.Timestamp.now()
+        )
+        composeRule.setContent {
+            VYBTheme(themeMode = ThemeMode.AMOLED, gradientPresetKey = "golden_hour") {
+                VybPostCard(
+                    post = samplePost,
+                    currentUserId = "u_other",
+                    authorStatus = "En foco",
+                    isBookmarked = false,
+                    onReact = {},
+                    onComment = {},
+                    onShare = {},
+                    onBookmark = {},
+                    onDeletePost = {},
+                    onTagClick = {},
+                    onMediaClick = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("post_author_avatar_p_status_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("avatar_status_dot", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("En foco").assertDoesNotExist()
+    }
+
+    @Test
+    fun `brand header colors adapt dynamically to active global theme preset`() {
+        var defaultHeaderColors: List<androidx.compose.ui.graphics.Color> = emptyList()
+        var goldenHeaderColors: List<androidx.compose.ui.graphics.Color> = emptyList()
+
+        composeRule.setContent {
+            VYBTheme(themeMode = ThemeMode.AMOLED, gradientPresetKey = "default") {
+                defaultHeaderColors = LocalVybColors.current.brandHeaderColors
+            }
+            VYBTheme(themeMode = ThemeMode.AMOLED, gradientPresetKey = "golden_hour") {
+                goldenHeaderColors = LocalVybColors.current.brandHeaderColors
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(defaultHeaderColors.size >= 2)
+        assertTrue(goldenHeaderColors.size >= 2)
+        assertNotEquals(defaultHeaderColors, goldenHeaderColors)
     }
 }

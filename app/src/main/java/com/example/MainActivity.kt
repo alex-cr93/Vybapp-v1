@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,9 +49,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1520,19 +1523,26 @@ private fun VybMainScaffold(
     val isInChatRoom = currentDest?.hasRoute<RouteChats>() == true && selectedChat != null
     val isOnProfileTab = currentDest?.hasRoute<RoutePerfil>() == true
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Global reactive theme background propagated across Inicio, Chats list, Llamadas, and Perfil
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Global reactive theme background constrained cleanly below system status bar insets
         com.example.ui.components.ProfileFullScreenBackground(
             backgroundPresetKey = publicUser.profileBackgroundPreset,
             backgroundUrl = publicUser.profileBackgroundUrl,
             isDark = vybColors.isDark,
-            modifier = Modifier.testTag("vyb_global_theme_background")
+            modifier = Modifier
+                .statusBarsPadding()
+                .testTag("vyb_global_theme_background")
         )
         // Subtle readability veil on Inicio, Chats list, and Llamadas so custom backgrounds never overwhelm content
         if (vybColors.hasCustomBackground && !isOnProfileTab && !isInChatRoom) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .statusBarsPadding()
                     .background(
                         if (vybColors.isDark) {
                             Color(0xFF04060D).copy(alpha = 0.28f)
@@ -1542,6 +1552,15 @@ private fun VybMainScaffold(
                     )
             )
         }
+        // Controlled solid status-bar strip preventing background images or headers from bleeding behind system clock/icons
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(MaterialTheme.colorScheme.background)
+                .align(Alignment.TopCenter)
+                .testTag("vyb_status_bar_shield")
+        )
         Scaffold(
             snackbarHost = { VybFloatingSnackbarHost(snackbarHostState) },
             containerColor = Color.Transparent,

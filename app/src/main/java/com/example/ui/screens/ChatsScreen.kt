@@ -48,6 +48,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -595,115 +596,138 @@ private fun ChatListView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Streamlined Header (harmonizes with global reactive theme background)
-        Surface(
-            color = if (vybColors.hasCustomBackground) {
-                MaterialTheme.colorScheme.background.copy(alpha = if (vybColors.isDark) 0.42f else 0.56f)
-            } else {
-                MaterialTheme.colorScheme.background
-            }
+        // Streamlined Header with high-contrast dark scrim protection over custom backgrounds
+        val useCustomScrim = vybColors.hasCustomBackground
+        val headerTitleColor = if (useCustomScrim) Color.White else MaterialTheme.colorScheme.onBackground
+        val searchBgColor = if (useCustomScrim) Color(0xDB0B1120) else MaterialTheme.colorScheme.surface
+        val searchBorderColor = if (useCustomScrim) Color.White.copy(alpha = 0.26f) else vybColors.hairlineBorder
+        val searchTextColor = if (useCustomScrim) Color.White else MaterialTheme.colorScheme.onSurface
+        val searchPlaceholderColor = if (useCustomScrim) Color.White.copy(alpha = 0.72f) else vybColors.secondaryText
+        val searchIconColor = if (useCustomScrim) Color.White.copy(alpha = 0.80f) else vybColors.secondaryText
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (useCustomScrim) {
+                        Modifier.background(vybColors.customHeaderScrimBrush)
+                    } else {
+                        Modifier.background(MaterialTheme.colorScheme.background)
+                    }
+                )
+                .testTag("chats_header_container"),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter
+            Column(
+                modifier = Modifier
+                    .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Column(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Chats",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = headerTitleColor
+                    )
+                    IconButton(
+                        onClick = { showContactsSheet = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .then(
+                                if (useCustomScrim) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("chats_contacts_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Contacts,
+                            contentDescription = "Contactos, solicitudes y grupos",
+                            tint = headerTitleColor
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                // Compact 44dp height, 12dp radius search bar
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = searchBgColor,
+                    border = BorderStroke(1.dp, searchBorderColor),
                     modifier = Modifier
-                        .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .height(44.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Chats",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(
-                            onClick = { showContactsSheet = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("chats_contacts_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Contacts,
-                                contentDescription = "Contactos, solicitudes y grupos",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    // Compact 44dp height, 12dp radius search bar
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = searchIconColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                tint = vybColors.secondaryText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Buscar nombre, @usuario o mensaje...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = vybColors.secondaryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { chatViewModel.setChatSearch(it) },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(VybElectricBlue),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("chats_search_input")
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Buscar nombre, @usuario o mensaje...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = searchPlaceholderColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { chatViewModel.setChatSearch("") },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Limpiar búsqueda",
-                                        tint = vybColors.secondaryText,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { chatViewModel.setChatSearch(it) },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = searchTextColor
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chats_search_input")
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { chatViewModel.setChatSearch("") },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Limpiar búsqueda",
+                                    tint = searchIconColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = vybColors.hairlineBorder)
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = if (useCustomScrim) Color.White.copy(alpha = 0.18f) else vybColors.hairlineBorder
+        )
 
         Box(
             modifier = Modifier

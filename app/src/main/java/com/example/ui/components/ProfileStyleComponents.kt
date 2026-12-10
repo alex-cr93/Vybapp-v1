@@ -37,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -48,6 +47,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1711,10 +1711,10 @@ fun VisualPersonalizationPanel(
                                         }
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Filled.AutoAwesome,
+                                            imageVector = Icons.Rounded.Tune,
                                             contentDescription = null,
                                             tint = if (palette.isGradientStyled) {
-                                                Color.White.copy(alpha = 0.72f)
+                                                Color.White.copy(alpha = 0.78f)
                                             } else {
                                                 MaterialTheme.colorScheme.primary
                                             },
@@ -1831,7 +1831,7 @@ fun ProfileCustomizationSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Palette,
+                                imageVector = Icons.Rounded.Tune,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp)

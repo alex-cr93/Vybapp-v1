@@ -157,7 +157,6 @@ import com.example.data.model.VybConstants
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FeedShimmerSkeleton
-import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.components.VybPrimaryGradientButton
@@ -165,6 +164,7 @@ import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.PostCommentsModalSheet
 import com.example.ui.components.VybPostCard
+import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.sharePostExternally
 import com.example.ui.components.statusRingColorFor
 import com.example.ui.theme.LocalVybColors
@@ -218,11 +218,11 @@ fun HomeFeedScreen(
     var lightboxMedia by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Fixed VYB brand header — deep cobalt blue to electric violet, excluded from dynamic user theme
+        // Global-theme-unified VYB brand header with guaranteed high-contrast typography and controls
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(com.example.ui.theme.VybFixedBrandHeaderBrush)
+                .background(vybColors.brandHeaderBrush)
                 .testTag("vyb_fixed_brand_header"),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -239,7 +239,7 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        VybLogoBadge(size = 38.dp)
+                        VybLogoBadge(size = 38.dp, useActiveTheme = true)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
@@ -251,15 +251,20 @@ fun HomeFeedScreen(
                             Text(
                                 text = "Conecta · Comparte · Vibra",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.84f)
+                                color = Color.White.copy(alpha = 0.88f)
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconButton(
                             onClick = { showSearchBar = !showSearchBar },
-                            modifier = Modifier.size(48.dp).testTag("feed_search_toggle")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.16f))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                .testTag("feed_search_toggle")
                         ) {
                             Icon(
                                 imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
@@ -272,8 +277,8 @@ fun HomeFeedScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.20f))
-                                .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
                                 .testTag("feed_create_post_button")
                         ) {
                             Icon(
@@ -590,12 +595,14 @@ fun HomeFeedScreen(
                                     ) {
                                         rowPosts.forEach { post ->
                                             val liveAuthor = authorProfiles[post.authorId]
+                                                ?: if (post.authorId == currentUser.userId) currentUser else null
                                             val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
+                                            val authorStatus = resolveVisibleUserStatus(liveAuthor)
                                             VybPostCard(
                                                 post = post,
                                                 currentUserId = currentUser.userId,
                                                 authorAvatarUrlOverride = authorAvatarOverride,
-                                                authorStatus = null,
+                                                authorStatus = authorStatus,
                                                 isBookmarked = post.id in bookmarks,
                                                 onReact = { reactionKey ->
                                                     feedViewModel.togglePostReaction(post, reactionKey)
@@ -627,12 +634,14 @@ fun HomeFeedScreen(
                                     contentType = { "post_card" }
                                 ) { post ->
                                     val liveAuthor = authorProfiles[post.authorId]
+                                        ?: if (post.authorId == currentUser.userId) currentUser else null
                                     val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
+                                    val authorStatus = resolveVisibleUserStatus(liveAuthor)
                                     VybPostCard(
                                         post = post,
                                         currentUserId = currentUser.userId,
                                         authorAvatarUrlOverride = authorAvatarOverride,
-                                        authorStatus = null,
+                                        authorStatus = authorStatus,
                                         isBookmarked = post.id in bookmarks,
                                         onReact = { reactionKey ->
                                             feedViewModel.togglePostReaction(post, reactionKey)

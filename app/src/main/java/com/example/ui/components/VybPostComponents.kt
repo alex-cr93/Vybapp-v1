@@ -206,29 +206,20 @@ fun VybPostCard(
                     VybAvatar(
                         avatarUrl = authorAvatarUrlOverride ?: post.authorAvatarUrl,
                         displayName = post.authorName,
-                        size = 44.dp
+                        size = 44.dp,
+                        statusText = authorStatus,
+                        showStatusDot = true,
+                        modifier = Modifier.testTag("post_author_avatar_${post.id}")
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = post.authorName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (!authorStatus.isNullOrBlank()) {
-                                UserStatusBadge(
-                                    status = authorStatus,
-                                    modifier = Modifier.testTag("post_author_status_${post.id}")
-                                )
-                            }
-                        }
+                        Text(
+                            text = post.authorName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "@${post.authorUsername} · ${formatRelativeTime(post.createdAt)}",
                             style = MaterialTheme.typography.bodySmall,

@@ -296,6 +296,7 @@ fun VybAvatar(
     showGradientRing: Boolean = false,
     isVerified: Boolean = false,
     statusText: String? = null,
+    showStatusDot: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -384,6 +385,23 @@ fun VybAvatar(
                     )
                 }
             }
+        }
+
+        if (showStatusDot && dynamicRingColor != null) {
+            val dotSize = (size * 0.28f).coerceIn(10.dp, 14.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(dotSize)
+                    .clip(CircleShape)
+                    .background(dynamicRingColor)
+                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                    .semantics {
+                        contentDescription = statusText?.takeIf { it.isNotBlank() }?.let { "Estado: $it" }
+                            ?: "Indicador de estado"
+                    }
+                    .testTag("avatar_status_dot")
+            )
         }
     }
 }
