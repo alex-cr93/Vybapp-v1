@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -34,6 +35,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -112,9 +114,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1521,19 +1525,26 @@ private fun VybMainScaffold(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, vybColors.hairlineBorder),
                             tonalElevation = vybColors.cardElevationDp,
-                            shadowElevation = 4.dp
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                                .height(58.dp)
                         ) {
-                            NavigationBar(
-                                containerColor = Color.Transparent,
-                                tonalElevation = 0.dp
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
                                 navItems.forEach { item ->
                                     val selected = when (item.route) {
@@ -1543,39 +1554,80 @@ private fun VybMainScaffold(
                                         RoutePerfil -> currentDest?.hasRoute<RoutePerfil>() == true
                                         else -> false
                                     }
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateToRoute(item.route) },
-                                        modifier = Modifier.testTag(item.testTag),
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                            unselectedIconColor = vybColors.secondaryText,
-                                            unselectedTextColor = vybColors.secondaryText
-                                        ),
-                                        icon = {
+                                    val iconTint by animateColorAsState(
+                                        targetValue = if (selected) MaterialTheme.colorScheme.primary else vybColors.secondaryText,
+                                        animationSpec = tween(160),
+                                        label = "nav_icon_${item.testTag}"
+                                    )
+                                    val pillBg by animateColorAsState(
+                                        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                        animationSpec = tween(180),
+                                        label = "nav_pill_${item.testTag}"
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .selectable(
+                                                selected = selected,
+                                                role = Role.Tab,
+                                                onClick = { navigateToRoute(item.route) }
+                                            )
+                                            .testTag(item.testTag),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(46.dp)
+                                                .height(26.dp)
+                                                .clip(RoundedCornerShape(13.dp))
+                                                .background(pillBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             val iconVec = if (selected) item.selectedIcon else item.unselectedIcon
                                             if (item.route == RouteChats && totalChatBadges > 0L) {
                                                 BadgedBox(
                                                     badge = {
-                                                        Badge { Text(totalChatBadges.coerceAtMost(99L).toString()) }
+                                                        Badge {
+                                                            Text(
+                                                                text = totalChatBadges.coerceAtMost(99L).toString(),
+                                                                fontSize = 9.sp
+                                                            )
+                                                        }
                                                     }
                                                 ) {
-                                                    Icon(iconVec, contentDescription = item.label)
+                                                    Icon(
+                                                        imageVector = iconVec,
+                                                        contentDescription = item.label,
+                                                        tint = iconTint,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 }
                                             } else {
-                                                Icon(iconVec, contentDescription = item.label)
+                                                Icon(
+                                                    imageVector = iconVec,
+                                                    contentDescription = item.label,
+                                                    tint = iconTint,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                             }
-                                        },
-                                        label = {
-                                            Text(
-                                                item.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
                                         }
-                                    )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 11.sp,
+                                                lineHeight = 13.sp
+                                            ),
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = iconTint,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -108,10 +108,15 @@ import com.example.data.repository.UserRepository
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.PostCommentsModalSheet
+import com.example.ui.components.ProfileBackgroundPreset
+import com.example.ui.components.ProfileFullScreenBackground
+import com.example.ui.components.ProfileGradientPreset
+import com.example.ui.components.ProfileMediaCoverBanner
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
+import com.example.ui.components.VybRoundedSquareAvatar
 import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatCostaRicaPhone
 import com.example.ui.components.sharePostExternally
@@ -180,6 +185,22 @@ fun ContactProfileSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val contactBgPreset = remember(liveProfile?.profileBackgroundPreset, liveProfile?.profileBackgroundUrl) {
+        val parsed = ProfileBackgroundPreset.fromKey(liveProfile?.profileBackgroundPreset)
+        if (parsed == ProfileBackgroundPreset.CUSTOM && liveProfile?.profileBackgroundUrl.isNullOrBlank()) {
+            ProfileBackgroundPreset.DEFAULT
+        } else parsed
+    }
+    val hasCustomContactBg = contactBgPreset != ProfileBackgroundPreset.DEFAULT
+    val contactGradientPreset = remember(liveProfile?.profileGradientPreset) {
+        ProfileGradientPreset.fromKey(liveProfile?.profileGradientPreset)
+    }
+    val contactCardBg = if (hasCustomContactBg) {
+        MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -189,77 +210,198 @@ fun ContactProfileSheet(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
         ) {
+            if (hasCustomContactBg) {
+                ProfileFullScreenBackground(
+                    backgroundPresetKey = liveProfile?.profileBackgroundPreset,
+                    backgroundUrl = liveProfile?.profileBackgroundUrl,
+                    isDark = vybColors.isDark,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
             LazyColumn(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .testTag("contact_profile_sheet"),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = contactCardBg),
+                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        VybAvatar(
-                            avatarUrl = avatarUrl,
-                            displayName = displayName,
-                            size = 82.dp,
-                            showGradientRing = true,
-                            statusText = quickStatus
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = displayName,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        if (username.isNotBlank()) {
-                            Text(
-                                text = "@$username",
-                                style = MaterialTheme.typography.bodyMedium.merge(VybMonoTabularStyle),
-                                color = vybColors.secondaryText
-                            )
-                        }
-                        if (quickStatus != null) {
-                            Spacer(Modifier.height(8.dp))
-                            UserStatusBadge(
-                                status = quickStatus,
-                                modifier = Modifier.testTag("contact_profile_status")
-                            )
-                        }
-                        if (bio != null) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = bio,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        if (locationLabel != null) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                ProfileMediaCoverBanner(
+                                    coverPhotoUrl = liveProfile?.coverPhotoUrl,
+                                    coverVideoMediaId = liveProfile?.coverVideoMediaId,
+                                    loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                    blendTargetColor = contactCardBg,
+                                    isDark = vybColors.isDark,
+                                    height = 148.dp,
+                                    topCornerRadius = 24.dp,
+                                    editable = false
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 98.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = contactCardBg,
+                                        modifier = Modifier.padding(2.dp)
+                                    ) {
+                                        VybRoundedSquareAvatar(
+                                            avatarUrl = avatarUrl,
+                                            displayName = displayName,
+                                            size = 86.dp,
+                                            cornerRadius = 22.dp,
+                                            showGradientRing = true,
+                                            statusText = quickStatus,
+                                            modifier = Modifier.padding(3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.LocationOn,
-                                    contentDescription = null,
-                                    tint = vybColors.secondaryText,
-                                    modifier = Modifier.size(15.dp)
-                                )
                                 Text(
-                                    text = locationLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (username.isNotBlank()) {
+                                    Text(
+                                        text = "@$username",
+                                        style = MaterialTheme.typography.bodyMedium.merge(VybMonoTabularStyle),
+                                        color = vybColors.secondaryText
+                                    )
+                                }
+                                if (quickStatus != null) {
+                                    UserStatusBadge(
+                                        status = quickStatus,
+                                        modifier = Modifier.testTag("contact_profile_status")
+                                    )
+                                }
+                                if (bio != null) {
+                                    Text(
+                                        text = bio,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                // Visited profile stats & location strip styled with user's gradient palette
+                                val usesGradient = contactGradientPreset.isGradientStyled
+                                val primaryInk = if (usesGradient) Color.White else MaterialTheme.colorScheme.onSurface
+                                val secondaryInk = if (usesGradient) Color.White.copy(alpha = 0.84f) else vybColors.secondaryText
+                                val tileBorder = if (usesGradient) {
+                                    BorderStroke(1.dp, contactGradientPreset.borderColor(vybColors.isDark))
+                                } else {
+                                    BorderStroke(1.dp, vybColors.hairlineBorder)
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (usesGradient) Color.Transparent else vybColors.nestedSurface,
+                                        border = tileBorder,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (usesGradient) {
+                                                        Modifier.background(contactGradientPreset.cardBrush(vybColors.isDark))
+                                                    } else Modifier
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            val postsDisplay = if (canViewContactPosts && contactPosts.isNotEmpty()) {
+                                                contactPosts.size
+                                            } else {
+                                                (liveProfile?.postsCount ?: 0L).toInt()
+                                            }
+                                            Text(
+                                                text = postsDisplay.toString(),
+                                                style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryInk
+                                            )
+                                            Text(
+                                                text = "Posts",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = secondaryInk,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (usesGradient) Color.Transparent else vybColors.nestedSurface,
+                                        border = tileBorder,
+                                        modifier = Modifier.weight(1.4f)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (usesGradient) {
+                                                        Modifier.background(contactGradientPreset.cardBrush(vybColors.isDark))
+                                                    } else Modifier
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.LocationOn,
+                                                    contentDescription = null,
+                                                    tint = if (usesGradient) Color.White else vybColors.sageGreen,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Ubicación",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = secondaryInk
+                                                )
+                                            }
+                                            Text(
+                                                text = locationLabel ?: "Costa Rica",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = primaryInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

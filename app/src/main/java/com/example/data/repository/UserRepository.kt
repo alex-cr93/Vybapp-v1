@@ -1,8 +1,11 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Base64
 import com.example.R
 import com.example.core.AuthCredentialHelper
+import com.example.core.EncodedMediaPayload
+import com.example.core.MediaUtils
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.data.model.DirectoryEntry
@@ -29,6 +32,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -1011,18 +1015,135 @@ class UserRepository(
         }
     }
 
-    suspend fun updateCoverPhoto(coverPhotoUrl: String): Result<Unit> {
+    suspend fun updateCoverPhoto(coverPhotoUrl: String): Result<Unit> =
+        updateCoverMedia(coverPhotoUrl = coverPhotoUrl, coverVideoMediaId = null)
+
+    suspend fun updateCoverMedia(
+        coverPhotoUrl: String?,
+        coverVideoMediaId: String?
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
-        val safeCover = coverPhotoUrl.takeIf { it.isNotBlank() && it.length <= 300_000 }
-            ?: return Result.failure(IllegalArgumentException("Imagen de portada inválida o demasiado grande."))
+        val safeCover = coverPhotoUrl?.takeIf { it.isNotBlank() && it.length <= 300_000 }
+        val safeVideoId = coverVideoMediaId?.trim()?.takeIf { it.isNotBlank() && it.length <= 128 }
+        if (safeCover == null && safeVideoId == null) {
+            return Result.failure(IllegalArgumentException("Portada inválida o demasiado grande."))
+        }
         return try {
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeCover != null) {
+                updates["coverPhotoUrl"] = safeCover
+            }
+            if (safeVideoId != null) {
+                updates["coverVideoMediaId"] = safeVideoId
+            } else {
+                updates["coverVideoMediaId"] = FieldValue.delete()
+            }
             db.collection("users_public").document(uid)
-                .update(
-                    mapOf(
-                        "coverPhotoUrl" to safeCover,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_public/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadPublicCoverVideo(
+        payload: EncodedMediaPayload,
+        onProgress: (Float) -> Unit = {}
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val mediaId = "cov_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        return try {
+            val bytes = payload.fullBytes
+            val chunkSize = MediaUtils.CHUNK_SIZE_BYTES
+            val totalChunks = ((bytes.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
+            val meta = mapOf(
+                "ownerId" to uid,
+                "mimeType" to payload.mimeType.take(80).ifBlank { "video/mp4" },
+                "totalChunks" to totalChunks,
+                "totalBytes" to bytes.size,
+                "scope" to "public",
+                "allowedUids" to listOf(uid),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("vybmedia_files").document(mediaId).set(meta).await()
+            for (i in 0 until totalChunks) {
+                val start = i * chunkSize
+                val end = minOf(start + chunkSize, bytes.size)
+                val slice = bytes.copyOfRange(start, end)
+                val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
+                val chunkDoc = mapOf(
+                    "ownerId" to uid,
+                    "scope" to "public",
+                    "allowedUids" to listOf(uid),
+                    "chunkIndex" to i,
+                    "dataBase64" to b64,
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
+                db.collection("vybmedia_files").document(mediaId)
+                    .collection("chunks").document("chunk_$i").set(chunkDoc).await()
+                onProgress((i + 1).toFloat() / totalChunks.toFloat())
+            }
+            Result.success(mediaId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "vybmedia_files/$mediaId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePublicMediaBestEffort(mediaId: String?) {
+        val cleanId = mediaId?.trim().orEmpty()
+        if (cleanId.isBlank()) return
+        try {
+            val metaRef = db.collection("vybmedia_files").document(cleanId)
+            val metaSnap = metaRef.get().await()
+            val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 60)
+            for (i in 0 until totalChunks) {
+                runCatching {
+                    metaRef.collection("chunks").document("chunk_$i").delete().await()
+                }
+            }
+            runCatching { metaRef.delete().await() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort cleanup
+        }
+    }
+
+    suspend fun updateProfileAppearance(
+        backgroundPreset: String? = null,
+        backgroundUrl: String? = null,
+        clearBackgroundUrl: Boolean = false,
+        gradientPreset: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            backgroundPreset?.trim()?.take(40)?.takeIf { it.isNotBlank() }?.let {
+                updates["profileBackgroundPreset"] = it
+            }
+            if (clearBackgroundUrl) {
+                updates["profileBackgroundUrl"] = FieldValue.delete()
+            } else if (backgroundUrl != null) {
+                val safeBg = backgroundUrl.takeIf { it.isNotBlank() && it.length <= 300_000 }
+                    ?: return Result.failure(IllegalArgumentException("La imagen de fondo es demasiado grande."))
+                updates["profileBackgroundUrl"] = safeBg
+            }
+            gradientPreset?.trim()?.take(40)?.takeIf { it.isNotBlank() }?.let {
+                updates["profileGradientPreset"] = it
+            }
+            db.collection("users_public").document(uid)
+                .update(updates)
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {

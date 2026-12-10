@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -136,6 +137,11 @@ import com.example.ui.components.CostaRicaPhoneVisualTransformation
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FeedShimmerSkeleton
 import com.example.ui.components.PostCommentsModalSheet
+import com.example.ui.components.ProfileBackgroundPreset
+import com.example.ui.components.ProfileCustomizationSheet
+import com.example.ui.components.ProfileFullScreenBackground
+import com.example.ui.components.ProfileGradientPreset
+import com.example.ui.components.ProfileMediaCoverBanner
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
@@ -179,6 +185,7 @@ fun ProfileScreen(
     val blockedPhones by profileViewModel.blockedPhones.collectAsStateWithLifecycle()
     val accountLinkingState by profileViewModel.accountLinkingState.collectAsStateWithLifecycle()
     val isSaving by profileViewModel.isSaving.collectAsStateWithLifecycle()
+    val coverUploadProgress by profileViewModel.coverUploadProgress.collectAsStateWithLifecycle()
 
     val myPostsState by feedViewModel.myPostsState.collectAsStateWithLifecycle()
     val savedPostsState by feedViewModel.savedPostsState.collectAsStateWithLifecycle()
@@ -189,6 +196,7 @@ fun ProfileScreen(
     var settingsPage by remember { mutableStateOf<ProfileSettingsPage?>(null) }
     var selectedContentTab by remember { mutableIntStateOf(0) } // 0 = Publicaciones, 1 = Guardados
     var showEditModal by remember { mutableStateOf(false) }
+    var showCustomizeSheet by remember { mutableStateOf(false) }
     var showMoodSheet by remember { mutableStateOf(false) }
     var showPasswordModal by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
@@ -212,7 +220,19 @@ fun ProfileScreen(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            profileViewModel.uploadCoverPhoto(context, uri)
+            profileViewModel.uploadCoverMedia(
+                context = context,
+                uri = uri,
+                previousVideoMediaId = publicUser.coverVideoMediaId
+            )
+        }
+    }
+
+    val backgroundPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            profileViewModel.uploadProfileBackgroundPhoto(context, uri)
         }
     }
 
@@ -290,18 +310,41 @@ fun ProfileScreen(
                 isExpanded = isExpanded
             )
         } else {
+            val activeBgPreset = remember(publicUser.profileBackgroundPreset, publicUser.profileBackgroundUrl) {
+                val parsed = ProfileBackgroundPreset.fromKey(publicUser.profileBackgroundPreset)
+                if (parsed == ProfileBackgroundPreset.CUSTOM && publicUser.profileBackgroundUrl.isNullOrBlank()) {
+                    ProfileBackgroundPreset.DEFAULT
+                } else parsed
+            }
+            val hasCustomBg = activeBgPreset != ProfileBackgroundPreset.DEFAULT
+            val gradientPreset = remember(publicUser.profileGradientPreset) {
+                ProfileGradientPreset.fromKey(publicUser.profileGradientPreset)
+            }
+            val identityCardBg = if (hasCustomBg) {
+                MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
+                // Hi5 Modern Customizable Profile Background + Readability Scrim
+                ProfileFullScreenBackground(
+                    backgroundPresetKey = publicUser.profileBackgroundPreset,
+                    backgroundUrl = publicUser.profileBackgroundUrl,
+                    isDark = vybColors.isDark
+                )
+
                 LazyColumn(
                     modifier = Modifier
                         .widthIn(max = if (isExpanded) 1040.dp else 640.dp)
                         .fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 110.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 100.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Structured Matte AMOLED Top Header
+                    // Structured Matte AMOLED Top Header with Direct "Personalizar" + Settings actions
                     item {
                         Row(
                             modifier = Modifier
@@ -310,7 +353,10 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = "Perfil",
                                     style = MaterialTheme.typography.headlineSmall,
@@ -319,70 +365,114 @@ fun ProfileScreen(
                                 Text(
                                     text = "@${publicUser.username}",
                                     style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                                    color = vybColors.secondaryText
+                                    color = vybColors.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, vybColors.hairlineBorder)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                IconButton(
-                                    onClick = { settingsPage = ProfileSettingsPage.LIST },
+                                Surface(
+                                    onClick = { showCustomizeSheet = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (hasCustomBg) {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("profile_settings_menu_button")
+                                        .heightIn(min = 48.dp)
+                                        .testTag("profile_customize_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "Configuración",
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Palette,
+                                            contentDescription = "Personalizar perfil",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Personalizar",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (hasCustomBg) {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(1.dp, vybColors.hairlineBorder)
+                                ) {
+                                    IconButton(
+                                        onClick = { settingsPage = ProfileSettingsPage.LIST },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("profile_settings_menu_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = "Configuración",
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Prominent Matte Charcoal Profile Identity Card with Rounded-Square Avatar & Dynamic Status Ring
+                    // Prominent Profile Identity Card with Looping Video/Photo Cover + Organic Fade/Blur & Avatar Overlap
                     item {
-                        val headerAccent = remember(publicUser.quickStatus) {
-                            statusRingColorFor(publicUser.quickStatus) ?: VybElectricBlue
-                        }
                         Card(
                             shape = RoundedCornerShape(26.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = CardDefaults.cardColors(containerColor = identityCardBg),
                             elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
                             border = BorderStroke(1.dp, vybColors.hairlineBorder),
                             modifier = Modifier.testTag("profile_identity_card")
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Full-bleed Cover Photo Banner + Overlapping Rounded-Square Avatar & Compact Edit Button
+                                // Full-bleed Photo/Video Cover Banner with Organic Blur/Fade + Overlapping Rounded-Square Avatar
                                 Box(modifier = Modifier.fillMaxWidth()) {
-                                    ProfileCoverBanner(
+                                    ProfileMediaCoverBanner(
                                         coverPhotoUrl = publicUser.coverPhotoUrl,
-                                        headerAccent = headerAccent,
+                                        coverVideoMediaId = publicUser.coverVideoMediaId,
+                                        loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                        blendTargetColor = identityCardBg,
                                         isDark = vybColors.isDark,
-                                        onChangeCover = {
+                                        height = 166.dp,
+                                        topCornerRadius = 26.dp,
+                                        uploadProgress = coverUploadProgress,
+                                        editable = true,
+                                        onEditClick = {
                                             coverPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                             )
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(138.dp)
+                                        }
                                     )
 
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 20.dp, end = 16.dp, top = 92.dp),
+                                            .padding(start = 20.dp, end = 16.dp, top = 112.dp),
                                         verticalAlignment = Alignment.Bottom,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Box(contentAlignment = Alignment.BottomEnd) {
                                             Surface(
                                                 shape = RoundedCornerShape(26.dp),
-                                                color = MaterialTheme.colorScheme.surface,
+                                                color = identityCardBg,
                                                 modifier = Modifier.padding(2.dp)
                                             ) {
                                                 VybRoundedSquareAvatar(
@@ -400,7 +490,7 @@ fun ProfileScreen(
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = Color.Transparent,
-                                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                                border = BorderStroke(2.dp, identityCardBg),
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(VybGradientBrush)
@@ -510,19 +600,34 @@ fun ProfileScreen(
                                         )
                                     }
 
-                                    // Organized 3-Column Stats & Location Strip
+                                    // Organized 3-Column Stats & Location Strip (supports Instagram-style Gradients)
+                                    val statsUsesGradient = gradientPreset.isGradientStyled
+                                    val statPrimaryInk = if (statsUsesGradient) Color.White else MaterialTheme.colorScheme.onSurface
+                                    val statSecondaryInk = if (statsUsesGradient) Color.White.copy(alpha = 0.84f) else vybColors.secondaryText
+                                    val statTileBorder = if (statsUsesGradient) {
+                                        BorderStroke(1.dp, gradientPreset.borderColor(vybColors.isDark))
+                                    } else {
+                                        BorderStroke(1.dp, vybColors.hairlineBorder)
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
-                                            color = vybColors.nestedSurface,
-                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
+                                            border = statTileBorder,
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (statsUsesGradient) {
+                                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
+                                                        } else Modifier
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 12.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 val resolvedPostsCount = (myPostsState as? UiState.Success)?.data?.size
@@ -530,13 +635,14 @@ fun ProfileScreen(
                                                 Text(
                                                     text = resolvedPostsCount.toString(),
                                                     style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = statPrimaryInk
                                                 )
                                                 Spacer(Modifier.height(2.dp))
                                                 Text(
                                                     text = "Posts",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = vybColors.secondaryText,
+                                                    color = statSecondaryInk,
                                                     maxLines = 1
                                                 )
                                             }
@@ -544,24 +650,32 @@ fun ProfileScreen(
 
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
-                                            color = vybColors.nestedSurface,
-                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
+                                            border = statTileBorder,
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (statsUsesGradient) {
+                                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
+                                                        } else Modifier
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 12.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 Text(
                                                     text = bookmarks.size.toString(),
                                                     style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = statPrimaryInk
                                                 )
                                                 Spacer(Modifier.height(2.dp))
                                                 Text(
                                                     text = "Guardados",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = vybColors.secondaryText,
+                                                    color = statSecondaryInk,
                                                     maxLines = 1
                                                 )
                                             }
@@ -569,12 +683,19 @@ fun ProfileScreen(
 
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
-                                            color = vybColors.nestedSurface,
-                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
+                                            border = statTileBorder,
                                             modifier = Modifier.weight(1.45f)
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (statsUsesGradient) {
+                                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
+                                                        } else Modifier
+                                                    )
+                                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
                                                 Row(
@@ -584,19 +705,20 @@ fun ProfileScreen(
                                                     Icon(
                                                         Icons.Filled.LocationOn,
                                                         contentDescription = null,
-                                                        tint = vybColors.sageGreen,
+                                                        tint = if (statsUsesGradient) Color.White else vybColors.sageGreen,
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
                                                         "Ubicación",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = vybColors.secondaryText
+                                                        color = statSecondaryInk
                                                     )
                                                 }
                                                 Text(
                                                     text = publicUser.locationLabel?.takeIf { it.isNotBlank() } ?: "Costa Rica",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.SemiBold,
+                                                    color = statPrimaryInk,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -608,17 +730,38 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Dedicated Quick Status Section Card (Updates Dynamic Avatar Ring in Real Time)
+                    // Dedicated Quick Status Section Card (Instagram-style Gradient Support + Crisp Contrast)
                     item {
+                        val statusUsesGradient = gradientPreset.isGradientStyled
+                        val statusTitleColor = if (statusUsesGradient) Color.White else MaterialTheme.colorScheme.onSurface
+                        val statusSubColor = if (statusUsesGradient) Color.White.copy(alpha = 0.84f) else vybColors.secondaryText
                         Card(
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                            modifier = Modifier.fillMaxWidth()
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (statusUsesGradient) {
+                                    Color.Transparent
+                                } else if (hasCustomBg) {
+                                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                }
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (statusUsesGradient) gradientPreset.borderColor(vybColors.isDark) else vybColors.hairlineBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_status_card")
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(
+                                        if (statusUsesGradient) {
+                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
+                                        } else Modifier
+                                    )
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -631,16 +774,20 @@ fun ProfileScreen(
                                         Text(
                                             text = "Tu estado ahora",
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = statusTitleColor
                                         )
                                         Text(
                                             text = "Actualiza el anillo de tu perfil",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = vybColors.secondaryText
+                                            color = statusSubColor
                                         )
                                     }
                                     TextButton(
                                         onClick = { showMoodSheet = true },
+                                        colors = ButtonDefaults.textButtonColors(
+                                            contentColor = if (statusUsesGradient) Color.White else MaterialTheme.colorScheme.primary
+                                        ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("profile_custom_mood_button")
@@ -651,7 +798,7 @@ fun ProfileScreen(
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Personalizar")
+                                        Text("Personalizar", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                                 LazyRow(
@@ -675,29 +822,42 @@ fun ProfileScreen(
                                                         .size(22.dp)
                                                         .clip(CircleShape)
                                                         .background(
-                                                            chipAccent.copy(alpha = if (isSelected) 0.24f else 0.14f)
+                                                            if (statusUsesGradient) {
+                                                                Color.White.copy(alpha = if (isSelected) 0.28f else 0.16f)
+                                                            } else {
+                                                                chipAccent.copy(alpha = if (isSelected) 0.24f else 0.14f)
+                                                            }
                                                         ),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = statusIcon,
                                                         contentDescription = null,
-                                                        tint = chipAccent,
+                                                        tint = if (statusUsesGradient) Color.White else chipAccent,
                                                         modifier = Modifier.size(13.dp)
                                                     )
                                                 }
                                             },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                containerColor = vybColors.nestedSurface,
-                                                selectedContainerColor = chipAccent.copy(alpha = if (vybColors.isDark) 0.20f else 0.14f),
-                                                labelColor = vybColors.secondaryText,
-                                                selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                                            ),
+                                            colors = if (statusUsesGradient) {
+                                                FilterChipDefaults.filterChipColors(
+                                                    containerColor = Color.Black.copy(alpha = 0.22f),
+                                                    selectedContainerColor = Color.White.copy(alpha = 0.26f),
+                                                    labelColor = Color.White.copy(alpha = 0.88f),
+                                                    selectedLabelColor = Color.White
+                                                )
+                                            } else {
+                                                FilterChipDefaults.filterChipColors(
+                                                    containerColor = vybColors.nestedSurface,
+                                                    selectedContainerColor = chipAccent.copy(alpha = if (vybColors.isDark) 0.20f else 0.14f),
+                                                    labelColor = vybColors.secondaryText,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            },
                                             border = FilterChipDefaults.filterChipBorder(
                                                 enabled = true,
                                                 selected = isSelected,
-                                                borderColor = vybColors.hairlineBorder,
-                                                selectedBorderColor = chipAccent.copy(alpha = 0.65f)
+                                                borderColor = if (statusUsesGradient) Color.White.copy(alpha = 0.24f) else vybColors.hairlineBorder,
+                                                selectedBorderColor = if (statusUsesGradient) Color.White.copy(alpha = 0.72f) else chipAccent.copy(alpha = 0.65f)
                                             ),
                                             label = {
                                                 Text(
@@ -716,12 +876,20 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Structured Activity Section Switcher: Publicaciones / Guardados
+                    // Structured Activity Section Switcher: Publicaciones / Guardados (supports Instagram-style Gradients)
                     item {
+                        val tabsUseGradient = gradientPreset.isGradientStyled
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            color = if (hasCustomBg) {
+                                MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (tabsUseGradient) gradientPreset.borderColor(vybColors.isDark) else vybColors.hairlineBorder
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 2.dp)
@@ -747,7 +915,13 @@ fun ProfileScreen(
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(postsBg)
+                                        .then(
+                                            if (selectedContentTab == 0 && tabsUseGradient) {
+                                                Modifier.background(gradientPreset.tabActiveBrush(vybColors.isDark))
+                                            } else {
+                                                Modifier.background(postsBg)
+                                            }
+                                        )
                                         .clickable { selectedContentTab = 0 }
                                         .testTag("profile_tab_posts"),
                                     contentAlignment = Alignment.Center
@@ -778,7 +952,13 @@ fun ProfileScreen(
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(savedBg)
+                                        .then(
+                                            if (selectedContentTab == 1 && tabsUseGradient) {
+                                                Modifier.background(gradientPreset.tabActiveBrush(vybColors.isDark))
+                                            } else {
+                                                Modifier.background(savedBg)
+                                            }
+                                        )
                                         .clickable { selectedContentTab = 1 }
                                         .testTag("profile_tab_saved"),
                                     contentAlignment = Alignment.Center
@@ -939,8 +1119,12 @@ fun ProfileScreen(
             },
             onPickCover = {
                 coverPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                 )
+            },
+            onOpenCustomizeStyle = {
+                showEditModal = false
+                showCustomizeSheet = true
             },
             onSave = { name, username, phone, email, loc, bio ->
                 val preservedVisibility = privateUser?.sinpeVisibility
@@ -962,6 +1146,34 @@ fun ProfileScreen(
                 )
             },
             onDismiss = { showEditModal = false }
+        )
+    }
+
+    if (showCustomizeSheet) {
+        ProfileCustomizationSheet(
+            publicUser = publicUser,
+            isSaving = isSaving,
+            coverUploadProgress = coverUploadProgress,
+            onSelectBackgroundPreset = { presetKey ->
+                profileViewModel.selectProfileBackgroundPreset(presetKey)
+            },
+            onPickCustomBackgroundImage = {
+                backgroundPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onPickCoverMedia = {
+                coverPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
+            },
+            onSelectGradientPreset = { presetKey ->
+                profileViewModel.selectProfileGradientPreset(presetKey)
+            },
+            onResetDefault = {
+                profileViewModel.resetProfileAppearance()
+            },
+            onDismiss = { showCustomizeSheet = false }
         )
     }
 
@@ -1082,6 +1294,7 @@ private fun EditProfileDialog(
     isSaving: Boolean,
     onPickAvatar: () -> Unit,
     onPickCover: () -> Unit,
+    onOpenCustomizeStyle: () -> Unit,
     onSave: (name: String, username: String, phone: String?, email: String?, loc: String?, bio: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1234,13 +1447,13 @@ private fun EditProfileDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Foto de portada",
+                                    text = "Portada (Foto o video)",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Se muestra en el encabezado de tu perfil",
+                                    text = "Imagen o video corto en bucle (máx. 10 s)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1262,6 +1475,63 @@ private fun EditProfileDialog(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Portada", style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                    }
+                }
+
+                // Direct Style & Hi5 Background / Gradient Studio entry inside Edit Profile
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Box(
+                                modifier = Modifier.size(40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Fondo y degradados",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Personaliza el fondo, portada y colores",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenCustomizeStyle,
+                            enabled = !isSaving,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .testTag("edit_profile_customize_button")
+                        ) {
+                            Text("Personalizar", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

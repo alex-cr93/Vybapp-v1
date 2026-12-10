@@ -78,6 +78,9 @@ class ProfileViewModel(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    private val _coverUploadProgress = MutableStateFlow<Float?>(null)
+    val coverUploadProgress: StateFlow<Float?> = _coverUploadProgress.asStateFlow()
+
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
@@ -282,21 +285,151 @@ class ProfileViewModel(
         }
     }
 
-    fun uploadCoverPhoto(context: Context, uri: Uri) {
+    fun uploadCoverPhoto(context: Context, uri: Uri, previousVideoMediaId: String? = null) {
+        uploadCoverMedia(context = context, uri = uri, previousVideoMediaId = previousVideoMediaId)
+    }
+
+    fun uploadCoverMedia(context: Context, uri: Uri, previousVideoMediaId: String? = null) {
         viewModelScope.launch {
             _isSaving.value = true
-            val dataUri = MediaUtils.compressCoverPhotoDataUri(context, uri)
-            if (dataUri == null) {
+            _coverUploadProgress.value = 0.05f
+            try {
+                val info = MediaUtils.inspectMediaUri(context, uri)
+                if (info.isVideo) {
+                    val prepared = MediaUtils.prepareCoverVideoPayload(
+                        context = context,
+                        uri = uri,
+                        onProgress = { p -> _coverUploadProgress.value = (p * 0.65f).coerceIn(0.05f, 0.68f) }
+                    )
+                    if (prepared.isFailure) {
+                        _actionMessage.value = prepared.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo optimizar el video de portada."
+                        return@launch
+                    }
+                    val payload = prepared.getOrThrow()
+                    val uploadRes = userRepository.uploadPublicCoverVideo(
+                        payload = payload,
+                        onProgress = { p -> _coverUploadProgress.value = 0.68f + p * 0.28f }
+                    )
+                    if (uploadRes.isFailure) {
+                        _actionMessage.value = uploadRes.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo subir el video de portada."
+                        return@launch
+                    }
+                    val newVideoId = uploadRes.getOrThrow()
+                    val saveRes = userRepository.updateCoverMedia(
+                        coverPhotoUrl = payload.previewDataUri,
+                        coverVideoMediaId = newVideoId
+                    )
+                    if (saveRes.isSuccess) {
+                        if (!previousVideoMediaId.isNullOrBlank() && previousVideoMediaId != newVideoId) {
+                            userRepository.deletePublicMediaBestEffort(previousVideoMediaId)
+                        }
+                        _actionMessage.value = "Video de portada actualizado (bucle hasta 10 s)."
+                    } else {
+                        userRepository.deletePublicMediaBestEffort(newVideoId)
+                        _actionMessage.value = saveRes.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo guardar el video de portada."
+                    }
+                } else {
+                    _coverUploadProgress.value = 0.35f
+                    val dataUri = MediaUtils.compressCoverPhotoDataUri(context, uri)
+                    if (dataUri == null) {
+                        _actionMessage.value = "No se pudo procesar la foto de portada."
+                        return@launch
+                    }
+                    _coverUploadProgress.value = 0.80f
+                    val res = userRepository.updateCoverMedia(
+                        coverPhotoUrl = dataUri,
+                        coverVideoMediaId = null
+                    )
+                    if (res.isSuccess) {
+                        if (!previousVideoMediaId.isNullOrBlank()) {
+                            userRepository.deletePublicMediaBestEffort(previousVideoMediaId)
+                        }
+                        _actionMessage.value = "Portada actualizada correctamente."
+                    } else {
+                        _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo actualizar la portada."
+                    }
+                }
+            } finally {
+                _coverUploadProgress.value = null
                 _isSaving.value = false
-                _actionMessage.value = "No se pudo procesar la foto de portada."
-                return@launch
             }
-            val res = userRepository.updateCoverPhoto(dataUri)
+        }
+    }
+
+    fun selectProfileBackgroundPreset(presetKey: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = userRepository.updateProfileAppearance(
+                backgroundPreset = presetKey,
+                clearBackgroundUrl = true
+            )
             _isSaving.value = false
             if (res.isSuccess) {
-                _actionMessage.value = "Portada actualizada correctamente."
+                _actionMessage.value = "Fondo de perfil actualizado."
             } else {
-                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo actualizar la portada."
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo guardar el fondo de perfil."
+            }
+        }
+    }
+
+    fun uploadProfileBackgroundPhoto(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            try {
+                val dataUri = MediaUtils.compressProfileBackgroundDataUri(context, uri)
+                if (dataUri == null) {
+                    _actionMessage.value = "No se pudo procesar la imagen de fondo."
+                    return@launch
+                }
+                val res = userRepository.updateProfileAppearance(
+                    backgroundPreset = "custom",
+                    backgroundUrl = dataUri
+                )
+                if (res.isSuccess) {
+                    _actionMessage.value = "Fondo personalizado guardado en tu perfil."
+                } else {
+                    _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                        ?: "No se pudo guardar el fondo personalizado."
+                }
+            } finally {
+                _isSaving.value = false
+            }
+        }
+    }
+
+    fun selectProfileGradientPreset(presetKey: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = userRepository.updateProfileAppearance(gradientPreset = presetKey)
+            _isSaving.value = false
+            if (res.isSuccess) {
+                _actionMessage.value = "Paleta de degradados aplicada."
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo guardar la paleta de degradados."
+            }
+        }
+    }
+
+    fun resetProfileAppearance() {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = userRepository.updateProfileAppearance(
+                backgroundPreset = "default",
+                clearBackgroundUrl = true,
+                gradientPreset = "default"
+            )
+            _isSaving.value = false
+            if (res.isSuccess) {
+                _actionMessage.value = "Estilo clásico de VYB restaurado."
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo restaurar el estilo del perfil."
             }
         }
     }

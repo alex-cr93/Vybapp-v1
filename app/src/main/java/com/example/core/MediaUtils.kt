@@ -74,6 +74,13 @@ object MediaUtils {
     const val DIRECT_VIDEO_PASSTHROUGH_BYTES = 7L * 1024L * 1024L
     const val MAX_PREVIEW_DATA_URI_CHARS = 180_000 // Safely below 300,000 rule limit
     const val MAX_AVATAR_DATA_URI_CHARS = 160_000 // Safely below 200,000 rule limit
+    const val MAX_PROFILE_BG_DATA_URI_CHARS = 260_000 // Safely below 300,000 rule limit
+    const val MAX_COVER_VIDEO_DURATION_MS = 10_000L // 10s smooth looping cover video cap
+    const val MAX_COVER_VIDEO_BYTES = 5 * 1024 * 1024 // 5 MB fast-loading target for profile covers
+
+    fun clampCoverVideoDurationMs(durationMs: Long): Long =
+        if (durationMs <= 0L) MAX_COVER_VIDEO_DURATION_MS
+        else durationMs.coerceIn(1_000L, MAX_COVER_VIDEO_DURATION_MS)
 
     fun createTempCameraUri(context: Context): Uri {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
@@ -362,6 +369,12 @@ object MediaUtils {
             encoded
         }
 
+    suspend fun compressProfileBackgroundDataUri(context: Context, uri: Uri): String? =
+        withContext(Dispatchers.IO) {
+            val bitmap = decodeBitmapFromUri(context, uri, maxDim = 1080) ?: return@withContext null
+            encodeBoundedDataUri(bitmap, maxBase64DataUriChars = MAX_PROFILE_BG_DATA_URI_CHARS, startMaxDim = 960)
+        }
+
     suspend fun loadComposerPreviewBitmap(context: Context, uri: Uri): Bitmap? =
         withContext(Dispatchers.IO) {
             val info = inspectMediaUri(context, uri)
@@ -488,6 +501,7 @@ object MediaUtils {
         targetShortSide: Int,
         targetBitrate: Int,
         hdrMode: Int,
+        clipEndPositionMs: Long? = null,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine { cont ->
@@ -530,7 +544,16 @@ object MediaUtils {
             }
 
             try {
-                val mediaItem = MediaItem.fromUri(inputUri)
+                val mediaItemBuilder = MediaItem.Builder().setUri(inputUri)
+                if (clipEndPositionMs != null && clipEndPositionMs > 0L) {
+                    mediaItemBuilder.setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(0L)
+                            .setEndPositionMs(clipEndPositionMs)
+                            .build()
+                    )
+                }
+                val mediaItem = mediaItemBuilder.build()
                 val videoEffects = listOf(
                     Presentation.createForShortSide(targetShortSide)
                 )
@@ -630,6 +653,142 @@ object MediaUtils {
         }
 
         return firstPass
+    }
+
+    @OptIn(UnstableApi::class)
+    suspend fun prepareCoverVideoPayload(
+        context: Context,
+        uri: Uri,
+        maxDurationMs: Long = MAX_COVER_VIDEO_DURATION_MS,
+        onProgress: (Float) -> Unit = {}
+    ): Result<EncodedMediaPayload> = withContext(Dispatchers.IO) {
+        var tempInputFile: File? = null
+        var tempOutputFile: File? = null
+        try {
+            onProgress(0.05f)
+            val info = inspectMediaUri(context, uri)
+            val inspection = inspectVideoDetails(context, uri, info.mimeType, info.sizeBytes)
+            val clampedDurationMs = clampCoverVideoDurationMs(inspection.durationMs).coerceAtMost(maxDurationMs)
+            val needsTrim = inspection.durationMs > clampedDurationMs + 350L
+
+            val thumbBitmap = extractVideoThumbnailBitmap(context, uri)
+            val posterUri = thumbBitmap?.let { bmp ->
+                val targetAspect = 16f / 9f
+                val cropped = if (bmp.width > 0 && bmp.height > 0 && bmp.width.toFloat() / bmp.height.toFloat() < 1.35f) {
+                    val desiredH = (bmp.width / targetAspect).toInt().coerceIn(1, bmp.height)
+                    val top = ((bmp.height - desiredH) / 2).coerceAtLeast(0)
+                    runCatching { Bitmap.createBitmap(bmp, 0, top, bmp.width, desiredH) }.getOrDefault(bmp)
+                } else {
+                    bmp
+                }
+                val encoded = encodeBoundedDataUri(cropped, maxBase64DataUriChars = 220_000, startMaxDim = 840)
+                if (cropped !== bmp) runCatching { cropped.recycle() }
+                encoded
+            }
+
+            // Fast passthrough if already a compact short MP4 (<= 2.2 MB, <= 10s, standard AVC SDR)
+            val canPassthrough = !needsTrim &&
+                !inspection.needsTranscoding &&
+                info.sizeBytes in 1L..(2_200_000L)
+
+            val finalBytes: ByteArray = if (canPassthrough) {
+                onProgress(0.85f)
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: return@withContext Result.failure(IllegalStateException("No se pudo leer el video de portada."))
+            } else {
+                val workDir = File(context.cacheDir, "media_work").apply { mkdirs() }
+                val outputFile = File(workDir, "vyb_cover_${UUID.randomUUID().toString().take(12)}.mp4")
+                tempOutputFile = outputFile
+
+                suspend fun runCompactTranscode(source: Uri): Result<File> {
+                    val primary = transcodeVideoOnce(
+                        context = context,
+                        inputUri = source,
+                        outputFile = outputFile,
+                        targetShortSide = 480,
+                        targetBitrate = 850_000,
+                        hdrMode = Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL,
+                        clipEndPositionMs = if (needsTrim) clampedDurationMs else null,
+                        onProgress = { p -> onProgress(0.10f + p * 0.78f) }
+                    )
+                    if (primary.isSuccess && outputFile.exists() && outputFile.length() in 1L..MAX_COVER_VIDEO_BYTES.toLong()) {
+                        return primary
+                    }
+                    outputFile.delete()
+                    val fallback = transcodeVideoOnce(
+                        context = context,
+                        inputUri = source,
+                        outputFile = outputFile,
+                        targetShortSide = 360,
+                        targetBitrate = 520_000,
+                        hdrMode = if (primary.isFailure) {
+                            Composition.HDR_MODE_EXPERIMENTAL_FORCE_INTERPRET_HDR_AS_SDR
+                        } else {
+                            Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
+                        },
+                        clipEndPositionMs = if (needsTrim) clampedDurationMs else null,
+                        onProgress = { p -> onProgress(0.10f + p * 0.78f) }
+                    )
+                    return if (fallback.isSuccess && outputFile.exists() && outputFile.length() in 1L..MAX_COVER_VIDEO_BYTES.toLong()) {
+                        fallback
+                    } else {
+                        outputFile.delete()
+                        Result.failure(
+                            fallback.exceptionOrNull()
+                                ?: primary.exceptionOrNull()
+                                ?: IllegalStateException("No se pudo optimizar el video de portada a 10 segundos.")
+                        )
+                    }
+                }
+
+                val firstAttempt = runCompactTranscode(uri)
+                val outFile = if (firstAttempt.isSuccess) {
+                    firstAttempt.getOrThrow()
+                } else {
+                    val ext = resolveExtension(info.mimeType, info.displayName)
+                    tempInputFile = copyUriToTempFile(context, uri, ext)
+                    val secondAttempt = tempInputFile?.let { runCompactTranscode(Uri.fromFile(it)) }
+                    if (secondAttempt != null && secondAttempt.isSuccess) {
+                        secondAttempt.getOrThrow()
+                    } else {
+                        val safeCopy = tempInputFile
+                        if (!needsTrim && safeCopy != null && safeCopy.length() in 1L..MAX_COVER_VIDEO_BYTES.toLong()) {
+                            safeCopy
+                        } else {
+                            val err = secondAttempt?.exceptionOrNull()?.localizedMessage
+                                ?: firstAttempt.exceptionOrNull()?.localizedMessage
+                                ?: "No se pudo procesar el video de portada."
+                            return@withContext Result.failure(IllegalStateException(err))
+                        }
+                    }
+                }
+                outFile.readBytes()
+            }
+
+            if (finalBytes.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("El video de portada quedó vacío."))
+            }
+            if (finalBytes.size > MAX_COVER_VIDEO_BYTES) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("El video de portada supera 5 MB. Prueba con un clip más ligero.")
+                )
+            }
+            onProgress(1f)
+            Result.success(
+                EncodedMediaPayload(
+                    mimeType = "video/mp4",
+                    previewDataUri = posterUri,
+                    fullBytes = finalBytes,
+                    aspectRatio = inspection.aspectRatio,
+                    isVideo = true
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { tempInputFile?.delete() }
+            runCatching { tempOutputFile?.delete() }
+        }
     }
 
     suspend fun prepareMediaPayload(

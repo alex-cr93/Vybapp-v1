@@ -87,16 +87,33 @@ test("Public & private user profiles enforce PII isolation and ownership", async
   await assertFails(bobDb.collection("users_private").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users_public").doc(ALICE_UID).update({ displayName: "Hack", updatedAt: pastDate() }));
 
-  // Owner can set/update coverPhotoUrl; non-owner cannot mutate coverPhotoUrl
+  // Owner can set/update coverPhotoUrl, coverVideoMediaId, background, and gradient palette; non-owner cannot
   await assertSucceeds(
     aliceDb.collection("users_public").doc(ALICE_UID).update({
       coverPhotoUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      coverVideoMediaId: "cover_vid_123456",
+      profileBackgroundPreset: "aurora_mist",
+      profileGradientPreset: "sunset_coral",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      profileBackgroundPreset: "custom",
+      profileBackgroundUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users_public").doc(ALICE_UID).update({
+      profileBackgroundPreset: "x".repeat(45),
       updatedAt: pastDate(),
     })
   );
   await assertFails(
     bobDb.collection("users_public").doc(ALICE_UID).update({
       coverPhotoUrl: "data:image/jpeg;base64,HACK",
+      profileGradientPreset: "sunset_coral",
       updatedAt: pastDate(),
     })
   );
