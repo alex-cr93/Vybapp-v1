@@ -1,14 +1,8 @@
 name: Deploy VYB FCM Cloud Functions
 
+# En pausa mientras el proyecto esté en plan gratuito (Spark).
+# Se mantiene listo para desplegar manualmente cuando actives el plan Blaze.
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - "functions/**"
-      - "firebase.json"
-      - ".github/workflows/deploy-functions.yml"
   workflow_dispatch:
 
 jobs:

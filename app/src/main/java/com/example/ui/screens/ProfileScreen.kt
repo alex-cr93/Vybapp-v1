@@ -185,6 +185,7 @@ fun ProfileScreen(
     val themeMode by profileViewModel.themeMode.collectAsStateWithLifecycle()
     val aiModel by profileViewModel.aiModelChoice.collectAsStateWithLifecycle()
     val privateLocationEnabled by profileViewModel.privateLocationEnabled.collectAsStateWithLifecycle()
+    val instantBackgroundAlertsEnabled by profileViewModel.instantBackgroundAlertsEnabled.collectAsStateWithLifecycle()
     val privateLocation by profileViewModel.privateLocation.collectAsStateWithLifecycle()
     val blockedProfiles by profileViewModel.blockedProfiles.collectAsStateWithLifecycle()
     val blockedPhones by profileViewModel.blockedPhones.collectAsStateWithLifecycle()
@@ -353,6 +354,10 @@ fun ProfileScreen(
                 onSelectAiModel = { profileViewModel.setAiModelChoice(it) },
                 onUpdatePrivacySettings = { r, s, snd, c, splitAlerts ->
                     profileViewModel.updatePrivacySettings(r, s, snd, c, splitAlerts)
+                },
+                instantBackgroundAlertsEnabled = instantBackgroundAlertsEnabled,
+                onToggleInstantBackgroundAlerts = { enabled ->
+                    profileViewModel.setInstantBackgroundAlertsEnabled(context, enabled)
                 },
                 onUpdateGranularPrivacy = { lastSeen, onlineStatus, stories ->
                     profileViewModel.updateGranularPrivacyVisibility(lastSeen, onlineStatus, stories)

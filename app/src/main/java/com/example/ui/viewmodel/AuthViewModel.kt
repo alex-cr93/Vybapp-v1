@@ -15,6 +15,7 @@ import com.example.core.AuthCredentialHelper
 import com.example.core.PasswordSaveOutcome
 import com.example.core.PreferencesStore
 import com.example.core.SavedPasswordResult
+import com.example.core.VybInstantAlertsService
 import com.example.data.repository.UserRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -631,6 +632,7 @@ class AuthViewModel(
                     if (t is VirtualMachineError) throw t
                     Log.w(TAG, "Failed to clear credential state: ${t.javaClass.simpleName}")
                 } finally {
+                    runCatching { VybInstantAlertsService.stop(context) }
                     runCatching { auth.signOut() }
                     _uiState.update {
                         it.copy(

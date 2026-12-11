@@ -16,6 +16,7 @@ import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.PasswordSaveOutcome
 import com.example.core.PreferencesStore
+import com.example.core.VybInstantAlertsService
 import com.example.data.model.AiModelChoice
 import com.example.data.model.LiveLocationScope
 import com.example.data.model.PrivacyVisibility
@@ -150,6 +151,9 @@ class ProfileViewModel(
     val privateLocationEnabled: StateFlow<Boolean> = preferencesStore.privateLocationEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
+    val instantBackgroundAlertsEnabled: StateFlow<Boolean> = preferencesStore.instantBackgroundAlertsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
     val blockedPhones: StateFlow<List<String>> = privateProfileState
         .map { it?.blockedPhones.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -189,6 +193,22 @@ class ProfileViewModel(
 
     fun setAiModelChoice(choice: AiModelChoice) {
         viewModelScope.launch { preferencesStore.setAiModel(choice) }
+    }
+
+    fun setInstantBackgroundAlertsEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setInstantBackgroundAlertsEnabled(enabled)
+            VybInstantAlertsService.syncServiceState(
+                context = context,
+                enabled = enabled,
+                isAppInForeground = true
+            )
+            _actionMessage.value = if (enabled) {
+                "Conexión instantánea en segundo plano activada."
+            } else {
+                "Conexión instantánea en segundo plano en pausa."
+            }
+        }
     }
 
     fun refreshPrivateLocation(context: Context) {

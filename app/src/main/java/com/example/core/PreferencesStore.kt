@@ -44,6 +44,7 @@ class PreferencesStore(private val context: Context) {
         val CALL_ALERTS_ENABLED = booleanPreferencesKey("call_alerts_enabled")
         val UNREAD_BADGE_COUNT = intPreferencesKey("unread_badge_count")
         val SEND_LONG_PRESS_TOOLTIP_DISMISSED = booleanPreferencesKey("send_long_press_tooltip_dismissed")
+        val INSTANT_BG_ALERTS_ENABLED = booleanPreferencesKey("instant_bg_alerts_enabled")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -98,6 +99,10 @@ class PreferencesStore(private val context: Context) {
 
     val sendLongPressTooltipDismissed: Flow<Boolean> = safeData.map { prefs ->
         prefs[Keys.SEND_LONG_PRESS_TOOLTIP_DISMISSED] ?: false
+    }
+
+    val instantBackgroundAlertsEnabled: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.INSTANT_BG_ALERTS_ENABLED] ?: true
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -342,5 +347,15 @@ class PreferencesStore(private val context: Context) {
         context.vybDataStore.edit { prefs ->
             prefs[Keys.SEND_LONG_PRESS_TOOLTIP_DISMISSED] = true
         }
+    }
+
+    suspend fun setInstantBackgroundAlertsEnabled(enabled: Boolean) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.INSTANT_BG_ALERTS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun isInstantBackgroundAlertsEnabled(): Boolean {
+        return safeData.first()[Keys.INSTANT_BG_ALERTS_ENABLED] ?: true
     }
 }

@@ -185,6 +185,8 @@ fun ProfileSettingsNavigator(
         callAlerts: Boolean,
         billSplitAlerts: Boolean
     ) -> Unit,
+    instantBackgroundAlertsEnabled: Boolean = true,
+    onToggleInstantBackgroundAlerts: (Boolean) -> Unit = {},
     onUpdateGranularPrivacy: (
         lastSeenVisibility: PrivacyVisibility,
         onlineStatusVisibility: PrivacyVisibility,
@@ -515,7 +517,9 @@ fun ProfileSettingsNavigator(
                                     )
                                     PrivacyAndAlertsSubmenuContent(
                                         privateUser = privateUser,
-                                        onUpdatePrivacySettings = onUpdatePrivacySettings
+                                        onUpdatePrivacySettings = onUpdatePrivacySettings,
+                                        instantBackgroundAlertsEnabled = instantBackgroundAlertsEnabled,
+                                        onToggleInstantBackgroundAlerts = onToggleInstantBackgroundAlerts
                                     )
                                     LiveLocationPrivacySubmenuContent(
                                         privateUser = privateUser,
@@ -791,7 +795,9 @@ private fun PrivacyVisibilitySelectorSection(
 @Composable
 private fun PrivacyAndAlertsSubmenuContent(
     privateUser: PrivateUser?,
-    onUpdatePrivacySettings: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit
+    onUpdatePrivacySettings: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    instantBackgroundAlertsEnabled: Boolean = true,
+    onToggleInstantBackgroundAlerts: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -818,6 +824,9 @@ private fun PrivacyAndAlertsSubmenuContent(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotifPerm = granted || NotificationHelper.hasNotificationPermission(context)
+        if (hasNotifPerm && instantBackgroundAlertsEnabled) {
+            onToggleInstantBackgroundAlerts(true)
+        }
     }
 
     SettingsSubmenuCard(
@@ -879,6 +888,79 @@ private fun PrivacyAndAlertsSubmenuContent(
                             Text("Permitir notificaciones push")
                         }
                     }
+                }
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = vybColors.nestedSurface,
+            border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_instant_bg_alerts_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Conexión instantánea",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = when {
+                                    !hasNotifPerm -> MaterialTheme.colorScheme.errorContainer
+                                    instantBackgroundAlertsEnabled -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        !hasNotifPerm -> "Sin permiso"
+                                        instantBackgroundAlertsEnabled -> "Activa"
+                                        else -> "En pausa"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        !hasNotifPerm -> MaterialTheme.colorScheme.onErrorContainer
+                                        instantBackgroundAlertsEnabled -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Recibe mensajes, llamadas y solicitudes al instante sin servidores externos. Muestra un aviso silencioso mientras está activa.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = vybColors.secondaryText
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = instantBackgroundAlertsEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                                pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            onToggleInstantBackgroundAlerts(enabled)
+                        },
+                        modifier = Modifier.testTag("privacy_switch_instant_bg_alerts")
+                    )
                 }
             }
         }

@@ -154,6 +154,7 @@ import com.example.core.PermissionHelper
 import com.example.core.PreferencesStore
 import com.example.core.PushNotificationRegistrar
 import com.example.core.StartupCrashGuard
+import com.example.core.VybInstantAlertsService
 import com.example.core.configureAppCheck
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -970,6 +971,15 @@ private fun VybMainScaffold(
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
     val cachedFcmToken by preferencesStore.fcmToken.collectAsStateWithLifecycle(initialValue = null)
+    val instantBgAlertsEnabled by preferencesStore.instantBackgroundAlertsEnabled.collectAsStateWithLifecycle(initialValue = true)
+
+    LaunchedEffect(publicUser.userId, instantBgAlertsEnabled, isAppInForeground) {
+        VybInstantAlertsService.syncServiceState(
+            context = context,
+            enabled = instantBgAlertsEnabled,
+            isAppInForeground = isAppInForeground
+        )
+    }
 
     DisposableEffect(callSoundManager) {
         onDispose { callSoundManager.stopAll() }
@@ -1061,6 +1071,11 @@ private fun VybMainScaffold(
             if (granted) {
                 PermissionHelper.recordGranted(context, Manifest.permission.POST_NOTIFICATIONS)
                 PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+                VybInstantAlertsService.syncServiceState(
+                    context = context,
+                    enabled = instantBgAlertsEnabled,
+                    isAppInForeground = isAppInForeground
+                )
             }
         }
     }

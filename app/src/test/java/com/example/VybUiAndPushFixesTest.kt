@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.NotificationHelper
+import com.example.core.PreferencesStore
+import com.example.core.VybInstantAlertsService
 import com.example.ui.components.computeWaveformSeekFraction
 import com.example.ui.components.generateVoiceWaveformAmplitudes
 import com.example.ui.components.resolveFeedCapsuleReaction
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -141,5 +144,30 @@ class VybUiAndPushFixesTest {
                 channel.importance
             )
         }
+
+        val statusChannel = nm.getNotificationChannel(NotificationHelper.CHANNEL_CONNECTION_STATUS)
+        assertNotNull("Expected silent instant connection channel to be registered", statusChannel)
+        assertEquals(
+            "Instant connection status channel must stay silent (IMPORTANCE_MIN)",
+            NotificationManager.IMPORTANCE_MIN,
+            statusChannel.importance
+        )
+        assertFalse(statusChannel.canShowBadge())
+    }
+
+    @Test
+    fun instantBackgroundAlerts_guardAndPreferencePersistCorrectly() = runBlocking {
+        assertTrue(VybInstantAlertsService.shouldRunService(enabled = true, hasAuthenticatedUser = true, hasNotificationPermission = true))
+        assertFalse(VybInstantAlertsService.shouldRunService(enabled = false, hasAuthenticatedUser = true, hasNotificationPermission = true))
+        assertFalse(VybInstantAlertsService.shouldRunService(enabled = true, hasAuthenticatedUser = false, hasNotificationPermission = true))
+        assertFalse(VybInstantAlertsService.shouldRunService(enabled = true, hasAuthenticatedUser = true, hasNotificationPermission = false))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferencesStore(context)
+        assertTrue(prefs.isInstantBackgroundAlertsEnabled())
+        prefs.setInstantBackgroundAlertsEnabled(false)
+        assertFalse(prefs.isInstantBackgroundAlertsEnabled())
+        prefs.setInstantBackgroundAlertsEnabled(true)
+        assertTrue(prefs.isInstantBackgroundAlertsEnabled())
     }
 }

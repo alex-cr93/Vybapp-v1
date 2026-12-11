@@ -43,6 +43,8 @@ object NotificationHelper {
     const val CHANNEL_CALL = "vyb_calls_ring_v2_channel"
     const val CHANNEL_SINPE = "vyb_sinpe_channel"
     const val CHANNEL_REQUEST = "vyb_request_channel"
+    const val CHANNEL_CONNECTION_STATUS = "vyb_connection_status_channel"
+    const val NOTIFICATION_ID_INSTANT_SERVICE = 41001
 
     const val EXTRA_TARGET_CHAT_ID = "vyb_extra_target_chat_id"
     const val EXTRA_OPEN_REQUESTS = "vyb_extra_open_requests"
@@ -196,10 +198,56 @@ object NotificationHelper {
                         setShowBadge(true)
                         if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
                         lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                    },
+                    NotificationChannel(
+                        CHANNEL_CONNECTION_STATUS,
+                        "Conexión instantánea VYB",
+                        NotificationManager.IMPORTANCE_MIN
+                    ).apply {
+                        description = "Mantiene la recepción instantánea de mensajes, llamadas y solicitudes en segundo plano sin sonido"
+                        enableLights(false)
+                        enableVibration(false)
+                        setSound(null, null)
+                        setShowBadge(false)
+                        lockscreenVisibility = Notification.VISIBILITY_SECRET
                     }
                 )
             )
         }
+    }
+
+    fun buildInstantConnectionNotification(
+        context: Context,
+        pausePendingIntent: PendingIntent
+    ): Notification {
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID_INSTANT_SERVICE,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_CONNECTION_STATUS)
+            .setSmallIcon(R.drawable.ic_vyb_notification)
+            .setContentTitle("VYB conectado")
+            .setContentText("Escuchando mensajes, llamadas y solicitudes")
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setContentIntent(openPendingIntent)
+            .addAction(
+                R.drawable.ic_vyb_notification,
+                "Pausar",
+                pausePendingIntent
+            )
+            .build()
     }
 
     fun showNotification(
