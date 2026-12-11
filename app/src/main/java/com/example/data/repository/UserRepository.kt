@@ -1296,13 +1296,32 @@ class UserRepository(
         return try {
             val docRef = db.collection("users_private").document(uid)
             val snap = docRef.get().await()
-            if (snap.exists() && snap.getString("fcmToken") != clean) {
-                docRef.update(
-                    mapOf(
-                        "fcmToken" to clean,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            if (snap.exists()) {
+                if (snap.getString("fcmToken") != clean) {
+                    docRef.update(
+                        mapOf(
+                            "fcmToken" to clean,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else {
+                val now = FieldValue.serverTimestamp()
+                val initialDoc = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "fcmToken" to clean,
+                    "readReceipts" to true,
+                    "showOnlineStatus" to true,
+                    "soundEnabled" to true,
+                    "callAlertsEnabled" to true,
+                    "sinpeAlertsEnabled" to true,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+                auth.currentUser?.email?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    initialDoc["email"] = it.take(120)
+                }
+                docRef.set(initialDoc).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

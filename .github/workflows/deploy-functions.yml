@@ -1,6 +1,14 @@
 name: Deploy VYB FCM Cloud Functions
 
 on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "functions/**"
+      - "firebase.json"
+      - ".github/workflows/deploy-functions.yml"
   workflow_dispatch:
 
 jobs:
@@ -21,25 +29,55 @@ jobs:
         working-directory: functions
         run: npm install --no-audit --no-fund
 
+      - name: Validate Functions syntax and unit tests
+        working-directory: functions
+        run: |
+          node --check index.js
+          node --check pushHelpers.js
+          npm test
+
       - name: Install Firebase CLI
         run: npm install -g firebase-tools
 
-      - name: Deploy Cloud Functions to Firebase
+      - name: Deploy Cloud Functions to Firebase (Service Account or Token)
         env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
           set -euo pipefail
           PROJECT_ID="${FIREBASE_PROJECT_ID:-}"
-          if [ -z "$PROJECT_ID" ] && [ -f app/google-services.json ]; then
+          SA_FILE="${RUNNER_TEMP}/firebase-service-account.json"
+
+          if [ -n "${FIREBASE_SERVICE_ACCOUNT}" ]; then
+            printf '%s' "${FIREBASE_SERVICE_ACCOUNT}" > "${SA_FILE}"
+            chmod 600 "${SA_FILE}"
+            export GOOGLE_APPLICATION_CREDENTIALS="${SA_FILE}"
+            if [ -z "${PROJECT_ID}" ]; then
+              PROJECT_ID=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("project_id", ""))' "${SA_FILE}")
+            fi
+          fi
+
+          if [ -z "${PROJECT_ID}" ] && [ -f app/google-services.json ]; then
             PROJECT_ID=$(python3 -c 'import json; print(json.load(open("app/google-services.json"))["project_info"]["project_id"])')
           fi
-          if [ -z "$PROJECT_ID" ]; then
-            echo "::error::No se pudo detectar FIREBASE_PROJECT_ID."
+
+          if [ -z "${PROJECT_ID}" ]; then
+            echo "::error::No se pudo detectar FIREBASE_PROJECT_ID. Configura FIREBASE_SERVICE_ACCOUNT o FIREBASE_PROJECT_ID en GitHub Secrets."
             exit 1
           fi
-          if [ -z "$FIREBASE_TOKEN" ]; then
-            echo "::error::Configura el secreto FIREBASE_TOKEN (obtenido con 'firebase login:ci') en GitHub Secrets para desplegar Cloud Functions."
+
+          if [ -n "${FIREBASE_SERVICE_ACCOUNT}" ]; then
+            echo "Desplegando Cloud Functions en proyecto '${PROJECT_ID}' usando Cuenta de Servicio (sin PC)..."
+            firebase deploy --only functions --project "${PROJECT_ID}" --non-interactive --force
+          elif [ -n "${FIREBASE_TOKEN}" ]; then
+            echo "Desplegando Cloud Functions en proyecto '${PROJECT_ID}' usando FIREBASE_TOKEN..."
+            firebase deploy --only functions --project "${PROJECT_ID}" --token "${FIREBASE_TOKEN}" --non-interactive --force
+          else
+            echo "::error::Configura FIREBASE_SERVICE_ACCOUNT (JSON descargado desde Consola Firebase > Cuentas de servicio) o FIREBASE_TOKEN en GitHub Secrets."
             exit 1
           fi
-          firebase deploy --only functions --project "$PROJECT_ID" --token "$FIREBASE_TOKEN" --non-interactive
+
+      - name: Clean up temporary credentials
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/firebase-service-account.json"

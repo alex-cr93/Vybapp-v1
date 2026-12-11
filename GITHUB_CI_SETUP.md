@@ -34,7 +34,8 @@ Ve a **GitHub → Tu repositorio → Settings → Secrets and variables → Acti
 - **`MAPS_API_KEY`**: clave de Google Maps para mapas en vivo.
 - **`RECAPTCHA_SITE_KEY`**: opcional si usas reCAPTCHA Enterprise en Release (si no está definido, Release usa **Play Integrity** automáticamente al registrar el SHA-256 en Firebase App Check).
 - **`FIREBASE_APPCHECK_DEBUG_TOKEN`**: solo necesario si ejecutas manualmente una compilación `debug` puntual desde `workflow_dispatch`.
-- **`FIREBASE_TOKEN`**: token para desplegar las Cloud Functions de notificaciones FCM (`.github/workflows/deploy-functions.yml`).
+- **`FIREBASE_SERVICE_ACCOUNT`** *(recomendado, sin necesidad de computadora)*: para desplegar automáticamente las Cloud Functions de notificaciones push instantáneas (`.github/workflows/deploy-functions.yml`). Desde el navegador del teléfono abre **Firebase Console → Configuración del proyecto → Cuentas de servicio → Generar nueva clave privada**, abre el archivo `.json` descargado, copia todo su contenido y pégalo en GitHub Secrets como `FIREBASE_SERVICE_ACCOUNT`.
+- **`FIREBASE_TOKEN`** *(respaldo opcional)*: alternativa clásica si prefieres desplegar Cloud Functions con token de Firebase CLI en lugar de `FIREBASE_SERVICE_ACCOUNT`.
 
 ---
 

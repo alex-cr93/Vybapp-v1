@@ -1,6 +1,9 @@
 package com.example
 
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
 import com.example.core.NotificationHelper
 import com.example.ui.components.computeWaveformSeekFraction
 import com.example.ui.components.generateVoiceWaveformAmplitudes
@@ -114,5 +117,29 @@ class VybUiAndPushFixesTest {
         val reqTarget = NotificationHelper.extractNavTarget(reqIntent)
         assertNotNull(reqTarget)
         assertTrue(reqTarget?.openRequestsTab == true)
+    }
+
+    @Test
+    fun ensureChannels_registersAllHighImportanceNotificationChannels() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        NotificationHelper.ensureChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val expectedIds = listOf(
+            NotificationHelper.CHANNEL_CHAT,
+            NotificationHelper.CHANNEL_BUZZ,
+            NotificationHelper.CHANNEL_CALL,
+            NotificationHelper.CHANNEL_SINPE,
+            NotificationHelper.CHANNEL_REQUEST
+        )
+        expectedIds.forEach { channelId ->
+            val channel = nm.getNotificationChannel(channelId)
+            assertNotNull("Expected notification channel $channelId to be registered", channel)
+            assertEquals(
+                "Channel $channelId must use IMPORTANCE_HIGH for instant wake delivery",
+                NotificationManager.IMPORTANCE_HIGH,
+                channel.importance
+            )
+        }
     }
 }

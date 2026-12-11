@@ -1,9 +1,12 @@
 {
   "name": "vyb-push-functions",
-  "description": "Cloud Functions v2 for high-priority FCM push notifications on VYB chat messages",
+  "description": "Cloud Functions v2 (Node.js 20) for instant high-priority FCM push notifications in VYB",
   "main": "index.js",
   "engines": {
     "node": "20"
+  },
+  "scripts": {
+    "test": "node --test"
   },
   "dependencies": {
     "firebase-admin": "^12.6.0",

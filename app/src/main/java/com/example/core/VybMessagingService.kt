@@ -122,10 +122,10 @@ class VybMessagingService : FirebaseMessagingService() {
         runBlocking(Dispatchers.IO) {
             val prefs = PreferencesStore(appContext)
             val mutedChatIds = runCatching {
-                withTimeoutOrNull(2_000L) { prefs.getMutedChatIds() }
+                withTimeoutOrNull(400L) { prefs.getMutedChatIds() }
             }.getOrNull().orEmpty()
             val (soundEnabled, callAlertsEnabled) = runCatching {
-                withTimeoutOrNull(2_000L) { prefs.getAlertPreferences() }
+                withTimeoutOrNull(400L) { prefs.getAlertPreferences() }
             }.getOrNull() ?: (true to true)
 
             val allowedByPrefs = when (channelType) {
@@ -142,7 +142,7 @@ class VybMessagingService : FirebaseMessagingService() {
 
             if (allowedByPrefs && NotificationHelper.hasNotificationPermission(appContext)) {
                 val shouldNotify = runCatching {
-                    withTimeoutOrNull(1_500L) { prefs.markEventNotifiedIfNew(eventKey) }
+                    withTimeoutOrNull(350L) { prefs.markEventNotifiedIfNew(eventKey) }
                 }.getOrNull() ?: true
 
                 if (shouldNotify) {
@@ -150,10 +150,10 @@ class VybMessagingService : FirebaseMessagingService() {
                     val resolvedUnreadCount = if (channelType == "call") {
                         1
                     } else if (serverUnread != null) {
-                        runCatching { withTimeoutOrNull(1_000L) { prefs.setUnreadBadgeCount(serverUnread) } }
+                        runCatching { withTimeoutOrNull(250L) { prefs.setUnreadBadgeCount(serverUnread) } }
                         serverUnread
                     } else {
-                        runCatching { withTimeoutOrNull(1_000L) { prefs.incrementUnreadBadgeCount() } }
+                        runCatching { withTimeoutOrNull(250L) { prefs.incrementUnreadBadgeCount() } }
                             .getOrNull() ?: 1
                     }
                     NotificationHelper.showNotification(
@@ -169,12 +169,15 @@ class VybMessagingService : FirebaseMessagingService() {
                     )
                 }
             }
+        }
 
-            if (targetChatId != null &&
-                channelType in setOf("chat", "sinpe", "buzz") &&
-                currentUid != null
-            ) {
-                withTimeoutOrNull(4_000L) {
+        // Fire-and-forget delivery ACK off the notification hot path so onMessageReceived never blocks on network I/O
+        if (targetChatId != null &&
+            channelType in setOf("chat", "sinpe", "buzz") &&
+            currentUid != null
+        ) {
+            serviceScope.launch {
+                withTimeoutOrNull(3_000L) {
                     runCatching {
                         ChatRepository(appContext).acknowledgeChatDelivered(
                             chatId = targetChatId,
