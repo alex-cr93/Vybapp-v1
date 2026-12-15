@@ -98,6 +98,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -808,19 +809,34 @@ fun ThemeSelectorRow(
                 ThemeMode.LIGHT -> Icons.Filled.LightMode
                 ThemeMode.AMOLED -> Icons.Filled.DarkMode
             }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer else vybColors.nestedSurface,
-                border = BorderStroke(
-                    width = if (selected) 1.5.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary else vybColors.hairlineBorder
-                ),
+            val shape = RoundedCornerShape(14.dp)
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(shape)
+                    .then(
+                        if (selected) {
+                            Modifier
+                                .background(vybColors.horizontalAccentBrush)
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.28f),
+                                    shape = shape
+                                )
+                        } else {
+                            Modifier
+                                .background(vybColors.nestedSurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = vybColors.hairlineBorder,
+                                    shape = shape
+                                )
+                        }
+                    )
                     .clickable { onSelect(mode) }
-                    .testTag("theme_option_${mode.name.lowercase()}")
+                    .testTag("theme_option_${mode.name.lowercase()}"),
+                contentAlignment = Alignment.Center
             ) {
                 Row(
                     modifier = Modifier
@@ -833,16 +849,43 @@ fun ThemeSelectorRow(
                         imageVector = icon,
                         contentDescription = mode.label,
                         modifier = Modifier.size(16.dp),
-                        tint = if (selected) MaterialTheme.colorScheme.primary else vybColors.secondaryText
+                        tint = if (selected) Color.White else vybColors.secondaryText
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = mode.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        softWrap = false,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                    )
+                    Spacer(Modifier.width(5.dp))
+                    if (mode == ThemeMode.AMOLED && selected) {
+                        Column(
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Oscuro",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.sp
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -1139,7 +1182,13 @@ fun ZoomableMediaLightbox(
                         }
                     }
                     DisposableEffect(exoPlayer) {
-                        onDispose { exoPlayer.release() }
+                        onDispose {
+                            runCatching {
+                                exoPlayer.stop()
+                                exoPlayer.clearVideoSurface()
+                                exoPlayer.release()
+                            }
+                        }
                     }
                     AndroidView(
                         factory = { ctx ->
@@ -1148,6 +1197,7 @@ fun ZoomableMediaLightbox(
                                 useController = true
                             }
                         },
+                        onRelease = { pv -> pv.player = null },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (loadFailed) {

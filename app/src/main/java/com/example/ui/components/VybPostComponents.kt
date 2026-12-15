@@ -217,6 +217,7 @@ fun VybPostCard(
                             text = post.authorName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -278,7 +279,11 @@ fun VybPostCard(
 
             if (post.text.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
-                Text(text = post.text, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = post.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
 
             if (post.hashtags.isNotEmpty()) {
@@ -340,35 +345,38 @@ fun VybPostCard(
             HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
             Spacer(Modifier.height(10.dp))
 
-            val reactionActiveBrush = remember(vybColors.isDark) {
+            val primaryAccent = MaterialTheme.colorScheme.primary
+            val secondaryAccent = MaterialTheme.colorScheme.secondary
+            val tertiaryAccent = MaterialTheme.colorScheme.tertiary
+            val reactionActiveBrush = remember(vybColors.isDark, primaryAccent, secondaryAccent) {
                 Brush.linearGradient(
                     colors = listOf(
-                        VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.34f else 0.18f),
-                        VybViolet.copy(alpha = if (vybColors.isDark) 0.34f else 0.18f)
+                        primaryAccent.copy(alpha = if (vybColors.isDark) 0.34f else 0.18f),
+                        secondaryAccent.copy(alpha = if (vybColors.isDark) 0.34f else 0.18f)
                     )
                 )
             }
-            val reactionIdleBrush = remember(vybColors.isDark) {
+            val reactionIdleBrush = remember(vybColors.isDark, primaryAccent, secondaryAccent) {
                 Brush.linearGradient(
                     colors = listOf(
-                        VybViolet.copy(alpha = if (vybColors.isDark) 0.16f else 0.08f),
-                        VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.14f else 0.08f)
+                        secondaryAccent.copy(alpha = if (vybColors.isDark) 0.15f else 0.08f),
+                        primaryAccent.copy(alpha = if (vybColors.isDark) 0.13f else 0.07f)
                     )
                 )
             }
-            val commentPillBrush = remember(vybColors.isDark) {
+            val commentPillBrush = remember(vybColors.isDark, primaryAccent, secondaryAccent) {
                 Brush.linearGradient(
                     colors = listOf(
-                        VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.22f else 0.11f),
-                        VybViolet.copy(alpha = if (vybColors.isDark) 0.16f else 0.08f)
+                        primaryAccent.copy(alpha = if (vybColors.isDark) 0.22f else 0.11f),
+                        secondaryAccent.copy(alpha = if (vybColors.isDark) 0.15f else 0.08f)
                     )
                 )
             }
-            val sharePillBrush = remember(vybColors.isDark) {
+            val sharePillBrush = remember(vybColors.isDark, secondaryAccent, tertiaryAccent) {
                 Brush.linearGradient(
                     colors = listOf(
-                        VybSkyBlue.copy(alpha = if (vybColors.isDark) 0.20f else 0.11f),
-                        VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.16f else 0.08f)
+                        tertiaryAccent.copy(alpha = if (vybColors.isDark) 0.20f else 0.11f),
+                        secondaryAccent.copy(alpha = if (vybColors.isDark) 0.16f else 0.08f)
                     )
                 )
             }
@@ -447,8 +455,8 @@ fun VybPostCard(
                     countText = "${post.commentsCount}",
                     contentDescription = "Comentarios",
                     backgroundBrush = commentPillBrush,
-                    borderColor = VybElectricBlue.copy(alpha = 0.34f),
-                    contentTint = if (vybColors.isDark) VybSkyBlue else VybElectricBlue,
+                    borderColor = primaryAccent.copy(alpha = 0.34f),
+                    contentTint = primaryAccent,
                     emphasisPop = false,
                     onClick = onComment,
                     modifier = Modifier
@@ -461,8 +469,8 @@ fun VybPostCard(
                     countText = "${post.shareCount}",
                     contentDescription = "Compartir",
                     backgroundBrush = sharePillBrush,
-                    borderColor = VybSkyBlue.copy(alpha = 0.34f),
-                    contentTint = if (vybColors.isDark) Color(0xFFC4B5FD) else VybViolet,
+                    borderColor = secondaryAccent.copy(alpha = 0.34f),
+                    contentTint = secondaryAccent,
                     emphasisPop = false,
                     onClick = onShare,
                     modifier = Modifier

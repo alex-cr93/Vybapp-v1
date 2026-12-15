@@ -12,10 +12,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.PreferencesStore
+import com.example.core.ReleaseAppCheckProvider
 import com.example.core.VybPermissionGroup
 import com.example.core.VybPermissionsHelper
 import com.example.core.VybPermissionsSnapshot
+import com.example.core.nextReleaseAppCheckProvider
+import com.example.data.model.AiModelChoice
 import com.example.data.model.ChatMessage
+import com.example.data.repository.AiRepository
 import com.example.ui.screens.PermissionsOnboardingScreen
 import com.example.ui.viewmodel.AssistantViewModel
 import org.junit.Assert.assertEquals
@@ -161,5 +165,44 @@ class PermissionsAndAiHardeningRobolectricTest : BaseRobolectricTest() {
         assertEquals("Ana María: Hola mundo !", lines[0])
         assertTrue(lines[1].startsWith("Usuario: "))
         assertEquals("Usuario: " + "A".repeat(500), lines[1])
+    }
+
+    @Test
+    fun `ai models and release app check fallback behave reliably`() {
+        assertEquals("gemini-3.5-flash-lite", AiModelChoice.LITE.modelId)
+        assertEquals("gemini-4-hydrogen", AiModelChoice.LITE.fallbackModelId)
+        assertEquals("gemini-4-hydrogen", AiModelChoice.STANDARD.modelId)
+        assertEquals("gemini-3.5-flash-lite", AiModelChoice.STANDARD.fallbackModelId)
+
+        assertEquals(
+            ReleaseAppCheckProvider.PLAY_INTEGRITY,
+            nextReleaseAppCheckProvider(ReleaseAppCheckProvider.RECAPTCHA, hasRecaptchaSiteKey = true)
+        )
+        assertEquals(
+            ReleaseAppCheckProvider.RECAPTCHA,
+            nextReleaseAppCheckProvider(ReleaseAppCheckProvider.PLAY_INTEGRITY, hasRecaptchaSiteKey = true)
+        )
+        assertNull(
+            nextReleaseAppCheckProvider(ReleaseAppCheckProvider.PLAY_INTEGRITY, hasRecaptchaSiteKey = false)
+        )
+
+        val releaseRepo = AiRepository(isDebugBuild = false)
+        val debugRepo = AiRepository(isDebugBuild = true)
+        val appCheckErr = RuntimeException("FirebaseAppCheck token attestation failed")
+        assertTrue(releaseRepo.isAppCheckFailure(appCheckErr))
+        val releaseMsg = releaseRepo.formatAiError(appCheckErr)
+        assertFalse(releaseMsg.contains("compila en Release", ignoreCase = true))
+        assertFalse(releaseMsg.contains("token de depuración", ignoreCase = true))
+        assertTrue(releaseMsg.contains("SHA-256", ignoreCase = true))
+
+        val debugMsg = debugRepo.formatAiError(appCheckErr)
+        assertTrue(debugMsg.contains("token de depuración", ignoreCase = true))
+
+        val parsed = releaseRepo.parseJsonObjectPayload(
+            "```json\n{\"formal\":\"Buenas tardes\",\"casual\":\"Hola!\",\"directo\":\"Listo\"}\n```"
+        )
+        assertEquals("Buenas tardes", parsed.getString("formal"))
+        assertEquals("Hola!", parsed.getString("casual"))
+        assertEquals("Listo", parsed.getString("directo"))
     }
 }

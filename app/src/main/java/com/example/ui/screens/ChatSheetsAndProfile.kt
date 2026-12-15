@@ -447,7 +447,10 @@ fun ContactProfileSheet(
                                     onOpenDirectChat(contactUid, displayName, avatarUrl)
                                 },
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = VybElectricBlue),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -922,7 +925,7 @@ fun ContactsAndGroupSheet(
                                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                                             color = MaterialTheme.colorScheme.onSurface
                                         ),
-                                        cursorBrush = SolidColor(VybElectricBlue),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                         keyboardActions = KeyboardActions(
                                             onSearch = {
@@ -959,13 +962,16 @@ fun ContactsAndGroupSheet(
                             onClick = { chatViewModel.lookupUserExact(searchInput) },
                             enabled = searchInput.isNotBlank(),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = VybElectricBlue),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             modifier = Modifier
                                 .height(46.dp)
                                 .testTag("directory_search_button")
                         ) {
-                            Text("Buscar", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Buscar", fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -995,14 +1001,15 @@ fun ContactsAndGroupSheet(
                                     Icon(
                                         imageVector = Icons.Filled.PhoneAndroid,
                                         contentDescription = null,
-                                        tint = VybElectricBlue,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Column {
                                         Text(
                                             text = "Contactos de tu teléfono",
                                             style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = if (hasLoadedDeviceContacts) {
@@ -1028,7 +1035,7 @@ fun ContactsAndGroupSheet(
                                 ) {
                                     Text(
                                         text = if (isLoadingDeviceContacts) "Leyendo..." else if (hasLoadedDeviceContacts) "Actualizar" else "Explorar",
-                                        color = VybElectricBlue,
+                                        color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -1139,7 +1146,7 @@ fun ContactsAndGroupSheet(
                                                             .size(48.dp)
                                                             .testTag("directory_save_contact_button")
                                                     ) {
-                                                        Icon(Icons.Filled.PersonAdd, contentDescription = "Guardar contacto", tint = VybElectricBlue)
+                                                        Icon(Icons.Filled.PersonAdd, contentDescription = "Guardar contacto", tint = MaterialTheme.colorScheme.primary)
                                                     }
                                                 }
                                             }
@@ -1406,7 +1413,7 @@ fun ContactsAndGroupSheet(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = vybColors.nestedSurface,
-                                    border = BorderStroke(1.dp, VybElectricBlue.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(

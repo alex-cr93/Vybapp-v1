@@ -170,4 +170,123 @@ class VybUiAndPushFixesTest {
         prefs.setInstantBackgroundAlertsEnabled(true)
         assertTrue(prefs.isInstantBackgroundAlertsEnabled())
     }
+
+    @Test
+    fun bipPerChatLimitAndProcessedDeduplication_preventHistoricalVibration() {
+        val nowMs = 1_765_440_000_000L
+        val todayKey = com.example.ui.viewmodel.ChatViewModel.currentDateKey(nowMs)
+        val chatFresh = com.example.data.model.Chat(
+            id = "chat_a",
+            participantUids = listOf("u1", "u2")
+        )
+        assertEquals(
+            3,
+            com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCountForChat(
+                chat = chatFresh,
+                currentUid = "u1",
+                nowMillis = nowMs
+            )
+        )
+        val chatMaxed = chatFresh.copy(
+            buzzCounts = mapOf("u1" to 3L),
+            buzzDates = mapOf("u1" to todayKey)
+        )
+        assertEquals(
+            0,
+            com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCountForChat(
+                chat = chatMaxed,
+                currentUid = "u1",
+                nowMillis = nowMs
+            )
+        )
+        val chatYesterdayMaxed = chatFresh.copy(
+            buzzCounts = mapOf("u1" to 3L),
+            buzzDates = mapOf("u1" to "2020-01-01")
+        )
+        assertEquals(
+            3,
+            com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCountForChat(
+                chat = chatYesterdayMaxed,
+                currentUid = "u1",
+                nowMillis = nowMs
+            )
+        )
+
+        val freshIncomingBuzz = com.example.data.model.ChatMessage(
+            id = "b_fresh",
+            chatId = "chat_a",
+            senderId = "u2",
+            messageType = "buzz",
+            text = "Bip",
+            buzzProcessedBy = listOf("u2"),
+            createdAt = com.google.firebase.Timestamp(java.util.Date(nowMs - 5_000L))
+        )
+        assertTrue(
+            com.example.ui.viewmodel.ChatViewModel.shouldTriggerBuzzAlert(
+                message = freshIncomingBuzz,
+                currentUid = "u1",
+                nowMillis = nowMs
+            )
+        )
+        // Once processed in Firestore, reopening the chat must NEVER vibrate again
+        assertFalse(
+            com.example.ui.viewmodel.ChatViewModel.shouldTriggerBuzzAlert(
+                message = freshIncomingBuzz.copy(buzzProcessedBy = listOf("u2", "u1")),
+                currentUid = "u1",
+                nowMillis = nowMs
+            )
+        )
+        // Old historical buzz from days ago must NEVER vibrate even if legacy doc lacked buzzProcessedBy
+        val oldHistoricalBuzz = freshIncomingBuzz.copy(
+            id = "b_old",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(nowMs - 86_400_000L * 5))
+        )
+        assertFalse(
+            com.example.ui.viewmodel.ChatViewModel.shouldTriggerBuzzAlert(
+                message = oldHistoricalBuzz,
+                currentUid = "u1",
+                nowMillis = nowMs
+            )
+        )
+    }
+
+    @Test
+    fun onboardingPrefs_persistsFirstLaunchCompletionViaSharedPreferences() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.ui.components.VybOnboardingPrefs.reset(context)
+        assertFalse(com.example.ui.components.VybOnboardingPrefs.isCompleted(context))
+
+        com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
+        assertTrue(com.example.ui.components.VybOnboardingPrefs.isCompleted(context))
+        assertTrue(
+            com.example.ui.components.VybOnboardingCards.any { card ->
+                card.body.contains("3 Bips", ignoreCase = true)
+            }
+        )
+    }
+
+    @Test
+    fun incomingCallFullScreenIntent_andAutoAcceptExtractionWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val lockscreenIntent = NotificationHelper.buildIncomingCallIntent(
+            context = context,
+            callId = "call_999",
+            callerName = "Alex",
+            callerAvatar = null,
+            callType = "video",
+            isGroupCall = false,
+            groupTitle = null
+        )
+        assertEquals(IncomingCallActivity::class.java.name, lockscreenIntent.component?.className)
+        assertEquals("call_999", lockscreenIntent.getStringExtra(NotificationHelper.EXTRA_CALL_ID))
+        assertEquals("video", lockscreenIntent.getStringExtra(NotificationHelper.EXTRA_CALL_TYPE))
+
+        val acceptMainIntent = Intent(context, MainActivity::class.java).apply {
+            putExtra(NotificationHelper.EXTRA_ACCEPT_CALL_ID, "call_999")
+        }
+        val target = NotificationHelper.extractNavTarget(acceptMainIntent)
+        assertNotNull(target)
+        assertTrue(target?.openCallsTab == true)
+        assertEquals("call_999", target?.acceptCallId)
+    }
 }

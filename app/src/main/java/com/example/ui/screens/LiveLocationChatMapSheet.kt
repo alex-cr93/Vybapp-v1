@@ -1006,7 +1006,7 @@ fun LiveLocationChatMapSheet(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(VybGradientBrush),
+                                .background(vybColors.accentBrush),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1175,7 +1175,7 @@ private fun UserAvatarMapMarker(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
-                        .background(VybGradientBrush),
+                        .background(vybColors.accentBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

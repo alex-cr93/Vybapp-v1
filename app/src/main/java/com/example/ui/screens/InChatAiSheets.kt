@@ -109,8 +109,6 @@ import com.example.ui.components.GoogleAiLinkGateCard
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.formatColones
 import com.example.ui.theme.LocalVybColors
-import com.example.ui.theme.VybElectricBlue
-import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.AssistantViewModel
 
@@ -1071,7 +1069,7 @@ fun InChatAiSheet(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(VybGradientBrush)
+                                        .background(vybColors.accentBrush)
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Consultar", tint = Color.White)
                                 }
@@ -1128,8 +1126,8 @@ fun InChatAiSheet(
                                                             onDismiss()
                                                         },
                                                         colors = ButtonDefaults.buttonColors(
-                                                            containerColor = VybElectricBlue,
-                                                            contentColor = Color.White
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
                                                         ),
                                                         shape = RoundedCornerShape(12.dp),
                                                         modifier = Modifier

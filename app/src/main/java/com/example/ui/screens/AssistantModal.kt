@@ -148,7 +148,7 @@ enum class AssistantToolTab(val label: String) {
     RECEIPT("Dividir cuenta")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AssistantModal(
     assistantViewModel: AssistantViewModel,
@@ -281,6 +281,8 @@ fun AssistantModal(
             }
         }
 
+        val primaryGlow = MaterialTheme.colorScheme.primary
+        val secondaryGlow = MaterialTheme.colorScheme.secondary
         Surface(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier
@@ -289,7 +291,7 @@ fun AssistantModal(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.14f else 0.06f),
+                                primaryGlow.copy(alpha = if (vybColors.isDark) 0.14f else 0.06f),
                                 Color.Transparent
                             ),
                             center = Offset(size.width * 0.85f, size.height * 0.08f),
@@ -301,7 +303,7 @@ fun AssistantModal(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                VybViolet.copy(alpha = if (vybColors.isDark) 0.12f else 0.05f),
+                                secondaryGlow.copy(alpha = if (vybColors.isDark) 0.12f else 0.05f),
                                 Color.Transparent
                             ),
                             center = Offset(size.width * 0.12f, size.height * 0.72f),
@@ -407,7 +409,7 @@ fun AssistantModal(
                                 Icon(
                                     imageVector = Icons.Filled.LocationOn,
                                     contentDescription = "Zona privada",
-                                    tint = VybElectricBlue,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
@@ -445,7 +447,7 @@ fun AssistantModal(
                                 Icon(
                                     imageVector = Icons.Filled.AutoAwesome,
                                     contentDescription = null,
-                                    tint = VybElectricBlue,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -600,7 +602,7 @@ fun AssistantModal(
                                                     Box(
                                                         modifier = if (entry.isUser) {
                                                             Modifier
-                                                                .background(VybGradientBrush)
+                                                                .background(vybColors.senderBubbleBrush)
                                                                 .padding(14.dp)
                                                         } else {
                                                             Modifier.padding(14.dp)
@@ -772,54 +774,44 @@ fun AssistantModal(
                                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Box {
-                                                IconButton(
-                                                    onClick = { showAttachMenu = true },
-                                                    modifier = Modifier
-                                                        .size(48.dp)
-                                                        .testTag("assistant_attach_image")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.AddAPhoto,
-                                                        contentDescription = "Tomar o subir foto de factura",
-                                                        tint = VybElectricBlue
-                                                    )
-                                                }
-                                                DropdownMenu(
-                                                    expanded = showAttachMenu,
+                                            IconButton(
+                                                onClick = { showAttachMenu = true },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("assistant_attach_image")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AddAPhoto,
+                                                    contentDescription = "Tomar o subir foto de factura",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            if (showAttachMenu) {
+                                                com.example.ui.components.VybActionBottomSheet(
                                                     onDismissRequest = { showAttachMenu = false }
                                                 ) {
-                                                    DropdownMenuItem(
-                                                        leadingIcon = {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.CameraAlt,
-                                                                contentDescription = null,
-                                                                tint = VybElectricBlue
-                                                            )
-                                                        },
-                                                        text = { Text("Tomar foto de factura") },
+                                                    com.example.ui.components.VybSheetCategoryLabel(title = "Adjuntar al asistente")
+                                                    com.example.ui.components.VybSheetActionRow(
+                                                        icon = Icons.Filled.CameraAlt,
+                                                        label = "Tomar foto de factura",
+                                                        iconTint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.testTag("assistant_camera_option"),
                                                         onClick = {
                                                             showAttachMenu = false
                                                             requestCameraCapture(forReceiptTab = false)
-                                                        },
-                                                        modifier = Modifier.testTag("assistant_camera_option")
+                                                        }
                                                     )
-                                                    DropdownMenuItem(
-                                                        leadingIcon = {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.AddPhotoAlternate,
-                                                                contentDescription = null,
-                                                                tint = vybColors.sinpeEmerald
-                                                            )
-                                                        },
-                                                        text = { Text("Subir imagen o factura") },
+                                                    com.example.ui.components.VybSheetActionRow(
+                                                        icon = Icons.Filled.AddPhotoAlternate,
+                                                        label = "Subir imagen o factura",
+                                                        iconTint = vybColors.sinpeEmerald,
+                                                        modifier = Modifier.testTag("assistant_gallery_option"),
                                                         onClick = {
                                                             showAttachMenu = false
                                                             chatImagePicker.launch(
                                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                                             )
-                                                        },
-                                                        modifier = Modifier.testTag("assistant_gallery_option")
+                                                        }
                                                     )
                                                 }
                                             }
@@ -853,7 +845,7 @@ fun AssistantModal(
                                                     .size(48.dp)
                                                     .graphicsLayer { alpha = if (canSend) 1f else 0.42f }
                                                     .clip(CircleShape)
-                                                    .background(VybGradientBrush)
+                                                    .background(vybColors.accentBrush)
                                                     .testTag("assistant_send_button")
                                             ) {
                                                 Icon(
@@ -1371,7 +1363,7 @@ private fun AssistantHeroWelcomeCard(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(VybGradientBrush),
+                        .background(vybColors.accentBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1400,7 +1392,7 @@ private fun AssistantHeroWelcomeCard(
                     icon = Icons.Filled.Summarize,
                     title = "Resumir conversaciones",
                     subtitle = "Saca los acuerdos, puntos clave y tareas de cualquier chat.",
-                    accentColor = VybElectricBlue,
+                    accentColor = MaterialTheme.colorScheme.primary,
                     onClick = onOpenSummary,
                     testTag = "assistant_card_summary"
                 )
@@ -1408,7 +1400,7 @@ private fun AssistantHeroWelcomeCard(
                     icon = Icons.Filled.Tune,
                     title = "Mejorar el tono de tus mensajes",
                     subtitle = "Cambia un borrador a estilo formal, cercano o directo.",
-                    accentColor = VybViolet,
+                    accentColor = MaterialTheme.colorScheme.secondary,
                     onClick = onOpenTone,
                     testTag = "assistant_card_tone"
                 )

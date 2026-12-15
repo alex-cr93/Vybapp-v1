@@ -7,6 +7,7 @@ import androidx.core.app.RemoteInput
 import com.example.R
 import com.example.data.model.Chat
 import com.example.data.model.PublicUser
+import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.FeedRepository
 import com.google.firebase.Firebase
@@ -22,7 +23,14 @@ import kotlinx.coroutines.tasks.await
 class NotificationReplyReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != NotificationHelper.ACTION_DIRECT_REPLY) return
+        when (intent?.action) {
+            NotificationHelper.ACTION_DECLINE_CALL -> {
+                handleDeclineCall(context, intent)
+                return
+            }
+            NotificationHelper.ACTION_DIRECT_REPLY -> Unit
+            else -> return
+        }
         val replyText = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(NotificationHelper.KEY_TEXT_REPLY)
             ?.toString()
@@ -110,6 +118,32 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                     replyText = replyText,
                     failedReason = "Sin conexión para enviar tu respuesta."
                 )
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun handleDeclineCall(context: Context, intent: Intent) {
+        val callId = intent.getStringExtra(NotificationHelper.EXTRA_CALL_ID)
+            ?.takeIf { it.isNotBlank() } ?: return
+        val isGroup = intent.getBooleanExtra(NotificationHelper.EXTRA_IS_GROUP_CALL, false)
+        val notificationId = intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, callId.hashCode())
+        val appContext = context.applicationContext
+        NotificationHelper.cancelNotification(appContext, notificationId)
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                if (StartupCrashGuard.ensureFirebaseInitialized(appContext) is FirebaseInitStatus.Ready) {
+                    val repo = CallRepository(appContext)
+                    if (isGroup) {
+                        repo.declineGroupCall(callId)
+                    } else {
+                        repo.updateCallStatus(callId, "rejected", 0L)
+                    }
+                }
+            } catch (_: Exception) {
+                // Best-effort decline from notification action
             } finally {
                 pendingResult.finish()
             }

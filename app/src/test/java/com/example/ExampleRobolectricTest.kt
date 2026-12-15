@@ -161,20 +161,20 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
 
         val standard = com.example.data.model.AiModelChoice.STANDARD
         assertEquals("Estándar", standard.label)
-        assertEquals("gemini-3.8-flash", standard.modelId)
+        assertEquals("gemini-4-hydrogen", standard.modelId)
         assertEquals("gemini-3.5-flash-lite", standard.fallbackModelId)
 
         val lite = com.example.data.model.AiModelChoice.LITE
         assertEquals("Ligero", lite.label)
         assertEquals("gemini-3.5-flash-lite", lite.modelId)
-        assertEquals("gemini-3.8-flash", lite.fallbackModelId)
+        assertEquals("gemini-4-hydrogen", lite.fallbackModelId)
 
         // User-facing labels and descriptions must never expose internal engine names
         com.example.data.model.AiModelChoice.entries.forEach { choice ->
             val combined = "${choice.label} ${choice.subtitle}"
             org.junit.Assert.assertFalse(combined.contains("Gemini", ignoreCase = true))
             org.junit.Assert.assertFalse(combined.contains("Flash", ignoreCase = true))
-            org.junit.Assert.assertFalse(combined.contains("3.8"))
+            org.junit.Assert.assertFalse(combined.contains("hydrogen", ignoreCase = true))
             org.junit.Assert.assertFalse(combined.contains("3.5"))
         }
 
@@ -316,18 +316,18 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
             org.junit.Assert.assertFalse(combined.contains("3.5"))
         }
 
-        // Buzz 2-per-day global cap, daily reset, cleared chat watermark, and bomb media checks
-        assertEquals(2L, com.example.data.model.VybConstants.MAX_BUZZ_PER_DAY)
-        assertEquals(2L, com.example.ui.viewmodel.ChatViewModel.MAX_BUZZ_PER_DAY)
+        // Buzz 3-per-day cap, daily reset, cleared chat watermark, and bomb media checks
+        assertEquals(3L, com.example.data.model.VybConstants.MAX_BUZZ_PER_DAY)
+        assertEquals(3L, com.example.ui.viewmodel.ChatViewModel.MAX_BUZZ_PER_DAY)
         val todayKey = com.example.ui.viewmodel.ChatViewModel.currentDateKey()
         val freshPrivate = com.example.data.model.PrivateUser(userId = "u1")
-        assertEquals(2, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(freshPrivate))
+        assertEquals(3, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(freshPrivate))
         val oneUsedToday = freshPrivate.copy(buzzDailyDate = todayKey, buzzDailyCount = 1L)
-        assertEquals(1, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(oneUsedToday))
-        val maxedToday = freshPrivate.copy(buzzDailyDate = todayKey, buzzDailyCount = 2L)
+        assertEquals(2, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(oneUsedToday))
+        val maxedToday = freshPrivate.copy(buzzDailyDate = todayKey, buzzDailyCount = 3L)
         assertEquals(0, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(maxedToday))
-        val yesterdayMaxed = freshPrivate.copy(buzzDailyDate = "2020-01-01", buzzDailyCount = 2L)
-        assertEquals(2, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(yesterdayMaxed))
+        val yesterdayMaxed = freshPrivate.copy(buzzDailyDate = "2020-01-01", buzzDailyCount = 3L)
+        assertEquals(3, com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(yesterdayMaxed))
 
         val clearedTs = com.google.firebase.Timestamp(1_700_000_500L, 0)
         val earlierMsgTs = com.google.firebase.Timestamp(1_700_000_400L, 0)
@@ -606,7 +606,7 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
         // Synchronized daily buzz count reconciles privateUser, real messages today, and optimistic state
         val stalePrivate = com.example.data.model.PrivateUser(userId = "u1", buzzDailyDate = "2026-11-20", buzzDailyCount = 0L)
         assertEquals(
-            1,
+            2,
             com.example.ui.viewmodel.ChatViewModel.remainingDailyBuzzCount(
                 privateUser = stalePrivate,
                 messages = timeline,
@@ -621,7 +621,7 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
                 privateUser = stalePrivate,
                 messages = timeline,
                 currentUid = "u1",
-                optimisticUsedToday = 2,
+                optimisticUsedToday = 3,
                 nowMillis = nowMillis
             )
         )

@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Icon
@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,8 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVybColors
 
 /**
- * Unified VYB Material 3 floating alert pill for system feedback across both
- * Light Mode and AMOLED Dark Mode, replacing inconsistent raw snackbars.
+ * Unified VYB Material 3 floating alert pill synchronized with the active theme gradient
+ * across AMOLED Dark Mode (subtle luminous gradient border) and Light Mode (clean white card).
  */
 @Composable
 fun VybFloatingSnackbarHost(
@@ -66,25 +67,33 @@ private fun VybFloatingAlertPill(data: SnackbarData) {
         lower.contains("permiso") ||
         lower.contains("inválid")
     val isSuccess = !isError && (
-        lower.contains("actualiz") ||
+        lower.contains("aplicad") ||
+            lower.contains("actualiz") ||
             lower.contains("guardad") ||
             lower.contains("copiad") ||
             lower.contains("enviad") ||
             lower.contains("publicad") ||
             lower.contains("activad") ||
+            lower.contains("restaurad") ||
+            lower.contains("cambiad") ||
             lower.contains("listo") ||
             lower.contains("eliminad")
         )
 
-    val accentColor = when {
-        isError -> MaterialTheme.colorScheme.error
-        isSuccess -> vybColors.sageGreen
-        else -> MaterialTheme.colorScheme.primary
+    val containerBg = if (vybColors.isDark) {
+        Color(0xFF14141E)
+    } else {
+        Color.White
     }
-    val icon = when {
-        isError -> Icons.Filled.ErrorOutline
-        isSuccess -> Icons.Filled.CheckCircle
-        else -> Icons.Filled.Info
+    val contentInk = if (vybColors.isDark) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        Color(0xFF111827)
+    }
+    val pillBorder = when {
+        isError -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f))
+        vybColors.isDark -> BorderStroke(1.25.dp, vybColors.horizontalAccentBrush)
+        else -> BorderStroke(1.dp, vybColors.hairlineBorder)
     }
 
     Box(
@@ -92,28 +101,11 @@ private fun VybFloatingAlertPill(data: SnackbarData) {
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = if (vybColors.isDark) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.inverseSurface
-            },
-            contentColor = if (vybColors.isDark) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.inverseOnSurface
-            },
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isError) {
-                    accentColor.copy(alpha = 0.45f)
-                } else if (vybColors.isDark) {
-                    vybColors.hairlineBorder
-                } else {
-                    MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.14f)
-                }
-            ),
-            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(18.dp),
+            color = containerBg,
+            contentColor = contentInk,
+            border = pillBorder,
+            shadowElevation = if (vybColors.isDark) 12.dp else 8.dp,
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
@@ -126,25 +118,43 @@ private fun VybFloatingAlertPill(data: SnackbarData) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
+                if (isError) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(vybColors.accentBrush),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSuccess) Icons.Filled.Check else Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
+                    color = contentInk,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -157,11 +167,7 @@ private fun VybFloatingAlertPill(data: SnackbarData) {
                             text = actionLabel,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (vybColors.isDark) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.inversePrimary
-                            }
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }

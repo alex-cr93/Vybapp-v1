@@ -2,6 +2,8 @@ package com.example.data.repository
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.BuildConfig
+import com.example.core.trySwitchReleaseAppCheckProvider
 import com.example.data.model.AiModelChoice
 import com.example.data.model.ScannedReceipt
 import com.example.data.model.StructuredChatSummary
@@ -47,13 +49,25 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "too many requests",
     "deadline exceeded"
 )
+private val APP_CHECK_ERROR_PHRASES = listOf(
+    "app check",
+    "appcheck",
+    "attestation",
+    "recaptcha",
+    "play integrity",
+    "playintegrity",
+    "placeholder token"
+)
 
 data class AssistantStreamChunk(
     val accumulatedText: String,
     val usedFallback: Boolean
 )
 
-class AiRepository {
+class AiRepository(
+    private val releaseAppCheckFallback: suspend () -> Boolean = { trySwitchReleaseAppCheckProvider() },
+    private val isDebugBuild: Boolean = BuildConfig.DEBUG
+) {
 
     private val chatModels = ConcurrentHashMap<String, GenerativeModel>()
 
@@ -72,17 +86,40 @@ class AiRepository {
         if (modelId.contains("flash-lite", ignoreCase = true)) {
             ThinkingLevel.MINIMAL
         } else {
-            // gemini-3.8-flash / gemini-4-hydrogen reject MINIMAL with HTTP 400; LOW minimizes latency safely.
+            // gemini-4-hydrogen rejects MINIMAL with HTTP 400; LOW minimizes latency safely.
             ThinkingLevel.LOW
         }
+
+    private fun collectErrorMessageChain(error: Throwable?): String {
+        if (error == null) return ""
+        val parts = mutableListOf<String>()
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 4) {
+            val msg = current.localizedMessage ?: current.message
+            if (!msg.isNullOrBlank() && parts.none { it.equals(msg, ignoreCase = true) }) {
+                parts.add(msg)
+            }
+            current = current.cause
+            depth++
+        }
+        return parts.joinToString(" | ")
+    }
+
+    internal fun isAppCheckFailure(error: Throwable?): Boolean {
+        val combined = collectErrorMessageChain(error).lowercase()
+        if (combined.isBlank()) return false
+        return APP_CHECK_ERROR_PHRASES.any { phrase -> phrase in combined } ||
+            ("403" in combined && ("firebaseappcheck" in combined || "token" in combined || "forbidden" in combined))
+    }
 
     private fun isTransientAiFailure(e: Throwable): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
+        val message = collectErrorMessageChain(e).lowercase()
         if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            if (isAppCheckFailure(e) || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
                 return false
             }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
@@ -133,8 +170,11 @@ class AiRepository {
 
         val candidates = listOf(modelChoice.modelId, modelChoice.fallbackModelId).distinct()
         var lastError: Throwable? = null
+        var attemptedReleaseProviderFallback = false
 
-        for ((index, modelId) in candidates.withIndex()) {
+        var index = 0
+        while (index < candidates.size) {
+            val modelId = candidates[index]
             val isFallback = index > 0
             val attemptTimeout = if (isFallback) FALLBACK_TIMEOUT_MS else PRIMARY_TIMEOUT_MS
             val accumulated = StringBuilder()
@@ -174,36 +214,47 @@ class AiRepository {
                     return@flow
                 }
                 lastError = IllegalStateException("El asistente no generó texto en este intento.")
+                index++
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 Log.w(TAG, "Assistant timed out on candidate index=$index after ${attemptTimeout}ms", e)
                 lastError = IllegalStateException("La respuesta tardó más de lo esperado.")
+                index++
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Assistant failed on candidate index=$index: ${e.message}", e)
+                if (!isDebugBuild && !attemptedReleaseProviderFallback && isAppCheckFailure(e)) {
+                    attemptedReleaseProviderFallback = true
+                    chatModels.clear()
+                    if (releaseAppCheckFallback()) {
+                        continue
+                    }
+                }
                 if (!isTransientAiFailure(e)) {
                     throw IllegalStateException(formatAiError(e), e)
                 }
                 lastError = e
+                index++
             }
         }
 
         throw IllegalStateException(formatAiError(lastError))
     }
 
-    private fun formatAiError(error: Throwable?): String {
-        val raw = error?.localizedMessage ?: error?.message ?: ""
-        Log.e(TAG, "Formatting AI error (${error?.javaClass?.simpleName}): $raw", error)
+    internal fun formatAiError(error: Throwable?): String {
+        val raw = collectErrorMessageChain(error)
+        runCatching { Log.e(TAG, "Formatting AI error (${error?.javaClass?.simpleName}): $raw", error) }
+        val isAppCheck = isAppCheckFailure(error)
         return when {
             raw.contains("404", ignoreCase = true) || raw.contains("not found", ignoreCase = true) ->
-                "El asistente no respondió ahora. Inténtalo de nuevo en unos segundos."
-            raw.contains("AppCheck", ignoreCase = true) ||
-                raw.contains("app check", ignoreCase = true) ||
-                raw.contains("App Check", ignoreCase = true) ||
-                raw.contains("attestation", ignoreCase = true) ||
-                raw.contains("403", ignoreCase = true) ->
-                "No se pudo verificar la seguridad de la solicitud (App Check). Verifica el token de depuración o compila en Release."
+                "El servicio de IA no respondió ahora. Inténtalo de nuevo en unos segundos."
+            isAppCheck && isDebugBuild ->
+                "No se pudo verificar App Check en modo depuración. Copia el token de depuración abajo y regístralo en Firebase Console → App Check."
+            isAppCheck && !isDebugBuild ->
+                "No se pudo verificar la seguridad de esta compilación (App Check). Comprueba tu conexión o verifica en Firebase Console que el SHA-256 de tu firma Release esté registrado en App Check."
+            raw.contains("403", ignoreCase = true) ->
+                "El servicio de Gemini IA rechazó la solicitud (403). Revisa tu conexión e inténtalo nuevamente en unos momentos."
             raw.contains("429", ignoreCase = true) || raw.contains("quota", ignoreCase = true) || raw.contains("resource exhausted", ignoreCase = true) ->
                 "El asistente está recibiendo muchas consultas en este momento. Intenta en unos segundos."
             raw.contains("Unable to resolve host", ignoreCase = true) ||
@@ -211,7 +262,7 @@ class AiRepository {
                 raw.contains("timeout", ignoreCase = true) ||
                 raw.contains("tardó", ignoreCase = true) ->
                 "La conexión está lenta o inestable. Revisa tu red e intenta otra vez."
-            raw.contains("gemini", ignoreCase = true) || raw.contains("flash", ignoreCase = true) ->
+            raw.contains("gemini", ignoreCase = true) || raw.contains("flash", ignoreCase = true) || raw.contains("hydrogen", ignoreCase = true) ->
                 "No se pudo completar la respuesta en este momento. Inténtalo de nuevo."
             raw.isNotBlank() -> raw
             else -> "No se pudo obtener respuesta del asistente. Inténtalo de nuevo."
@@ -224,7 +275,10 @@ class AiRepository {
     ): Result<T> {
         val candidates = listOf(modelChoice.modelId, modelChoice.fallbackModelId).distinct()
         var lastError: Throwable? = null
-        for ((index, modelId) in candidates.withIndex()) {
+        var attemptedReleaseProviderFallback = false
+        var index = 0
+        while (index < candidates.size) {
+            val modelId = candidates[index]
             val attemptTimeout = if (index > 0) FALLBACK_TIMEOUT_MS else PRIMARY_TIMEOUT_MS
             try {
                 val res = withTimeout(attemptTimeout) { block(modelId) }
@@ -233,14 +287,23 @@ class AiRepository {
                 currentCoroutineContext().ensureActive()
                 Log.w(TAG, "AI tool timed out on candidate index=$index after ${attemptTimeout}ms", e)
                 lastError = IllegalStateException("La solicitud tardó más de lo esperado.")
+                index++
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "AI tool failed on candidate index=$index: ${e.message}", e)
+                if (!isDebugBuild && !attemptedReleaseProviderFallback && isAppCheckFailure(e)) {
+                    attemptedReleaseProviderFallback = true
+                    chatModels.clear()
+                    if (releaseAppCheckFallback()) {
+                        continue
+                    }
+                }
                 if (!isTransientAiFailure(e)) {
                     return Result.failure(IllegalStateException(formatAiError(e), e))
                 }
                 lastError = e
+                index++
             }
         }
         return Result.failure(IllegalStateException(formatAiError(lastError)))
@@ -254,7 +317,26 @@ class AiRepository {
                 buffer.append(delta)
             }
         }
-        return buffer.toString().trim()
+        val streamed = buffer.toString().trim()
+        if (streamed.isNotEmpty()) return streamed
+        return model.generateContent(prompt).text.orEmpty().trim()
+    }
+
+    internal fun parseJsonObjectPayload(raw: String): JSONObject {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        val candidate = if (start >= 0 && end > start) {
+            cleaned.substring(start, end + 1)
+        } else {
+            cleaned
+        }
+        return JSONObject(candidate)
     }
 
     suspend fun summarizeConversation(
@@ -298,16 +380,16 @@ class AiRepository {
                 }
             )
             if (raw.isBlank()) throw IllegalStateException("No se recibió contenido para resumir.")
-            val json = JSONObject(raw)
+            val json = parseJsonObjectPayload(raw)
             val topic = json.optString("temaPrincipal", "").trim().take(80)
-            val main = json.optString("loPrincipal", "Sin resumen disponible.")
+            val main = json.optString("loPrincipal", "Sin resumen disponible.").ifBlank { "Sin resumen disponible." }
             val decisionsArr = json.optJSONArray("decisionesTomadas")
             val decisions = if (decisionsArr != null) {
-                (0 until decisionsArr.length()).map { decisionsArr.getString(it) }
+                (0 until decisionsArr.length()).mapNotNull { decisionsArr.optString(it).takeIf { s -> s.isNotBlank() } }
             } else emptyList()
             val tasksArr = json.optJSONArray("tareasPendientes")
             val tasks = if (tasksArr != null) {
-                (0 until tasksArr.length()).map { tasksArr.getString(it) }
+                (0 until tasksArr.length()).mapNotNull { tasksArr.optString(it).takeIf { s -> s.isNotBlank() } }
             } else emptyList()
 
             StructuredChatSummary(
@@ -351,11 +433,14 @@ class AiRepository {
                 }
             )
             if (raw.isBlank()) throw IllegalStateException("No se generaron opciones de tono.")
-            val json = JSONObject(raw)
+            val json = parseJsonObjectPayload(raw)
+            val formal = json.optString("formal", "").trim().ifBlank { draft }
+            val casual = json.optString("casual", "").trim().ifBlank { draft }
+            val direct = json.optString("directo", "").trim().ifBlank { draft }
             ToneVariants(
-                formal = json.getString("formal"),
-                casual = json.getString("casual"),
-                direct = json.getString("directo")
+                formal = formal,
+                casual = casual,
+                direct = direct
             )
         }
     }
@@ -398,7 +483,7 @@ class AiRepository {
                 }
             )
             if (raw.isBlank()) throw IllegalStateException("No se pudo interpretar la imagen del recibo.")
-            val json = JSONObject(raw)
+            val json = parseJsonObjectPayload(raw)
             ScannedReceipt(
                 merchant = json.optString("comercio", "Factura").ifBlank { "Factura" },
                 concept = json.optString("concepto", "Cuenta compartida").ifBlank { "Cuenta compartida" },

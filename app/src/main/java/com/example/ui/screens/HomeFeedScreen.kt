@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.School
@@ -164,6 +165,7 @@ import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.PostCommentsModalSheet
 import com.example.ui.components.VybPostCard
+import com.example.ui.components.vybCoachmarkTarget
 import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.sharePostExternally
 import com.example.ui.components.statusRingColorFor
@@ -217,12 +219,21 @@ fun HomeFeedScreen(
     var pendingDeleteComment by remember { mutableStateOf<Pair<String, com.example.data.model.PostComment>?>(null) }
     var lightboxMedia by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Global-theme-unified VYB brand header with guaranteed high-contrast typography and controls
+        // VYB brand header harmonized with active Light / AMOLED mode & global theme
+        val headerBgBrush = if (vybColors.hasCustomBackground) {
+            vybColors.customHeaderScrimBrush
+        } else {
+            vybColors.headerSurfaceBrush
+        }
+        val headerInk = MaterialTheme.colorScheme.onBackground
+        val headerSubInk = vybColors.secondaryText
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(vybColors.brandHeaderBrush)
+                .background(headerBgBrush)
                 .testTag("vyb_fixed_brand_header"),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -239,52 +250,54 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        VybLogoBadge(size = 38.dp, useActiveTheme = true)
-                        Spacer(Modifier.width(10.dp))
+                        VybLogoBadge(size = 42.dp, useActiveTheme = false)
+                        Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = "VYB",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                fontWeight = FontWeight.ExtraBold,
+                                color = headerInk
                             )
                             Text(
                                 text = "Conecta · Comparte · Vibra",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.88f)
+                                color = headerSubInk
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         IconButton(
                             onClick = { showSearchBar = !showSearchBar },
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.16f))
-                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                .background(vybColors.tileSurface)
+                                .border(1.dp, vybColors.hairlineBorder, CircleShape)
                                 .testTag("feed_search_toggle")
                         ) {
                             Icon(
                                 imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
                                 contentDescription = "Buscar publicaciones",
-                                tint = Color.White
+                                tint = headerInk
                             )
                         }
                         IconButton(
-                            onClick = { showCreatePostModal = true },
+                            onClick = { showCreateStoryModal = true },
                             modifier = Modifier
                                 .size(48.dp)
+                                .vybCoachmarkTarget("home_camera_story")
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f))
-                                .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
-                                .testTag("feed_create_post_button")
+                                .background(vybColors.accentBrush)
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                                .testTag("feed_create_story_camera_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Crear publicación",
-                                tint = Color.White
+                                imageVector = Icons.Filled.PhotoCamera,
+                                contentDescription = "Subir foto o historia",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -361,87 +374,106 @@ fun HomeFeedScreen(
             ) {
                 // Horizontal Stories Bar
                 item(key = "stories_bar", contentType = "stories_bar") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    Surface(
+                        color = if (vybColors.hasCustomBackground) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.84f else 0.90f)
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        item(key = "add_story_tile", contentType = "add_story") {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(72.dp)
-                                    .clickable { showCreateStoryModal = true }
-                                    .testTag("add_story_button")
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(modifier = Modifier.size(64.dp)) {
-                                    VybAvatar(
-                                        avatarUrl = currentUser.avatarUrl,
-                                        displayName = currentUser.displayName,
-                                        size = 64.dp,
-                                        showGradientRing = true
-                                    )
-                                    Box(
+                                item(key = "add_story_tile", contentType = "add_story") {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier
-                                            .size(22.dp)
-                                            .align(Alignment.BottomEnd)
-                                            .clip(CircleShape)
-                                            .background(vybColors.accentBrush)
-                                            .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .width(74.dp)
+                                            .clickable { showCreateStoryModal = true }
+                                            .testTag("add_story_button")
                                     ) {
-                                        Icon(
-                                            Icons.Filled.Add,
-                                            contentDescription = "Subir historia",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
+                                        Box(modifier = Modifier.size(64.dp)) {
+                                            VybAvatar(
+                                                avatarUrl = currentUser.avatarUrl,
+                                                displayName = currentUser.displayName,
+                                                size = 64.dp,
+                                                showGradientRing = true
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(vybColors.accentBrush)
+                                                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Add,
+                                                    contentDescription = "Subir historia",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Tu historia",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Tu historia",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
 
-                        itemsIndexed(
-                            items = activeStories,
-                            key = { _, s -> s.id },
-                            contentType = { _, _ -> "story_item" }
-                        ) { idx, story ->
-                            val isUnseen = currentUser.userId !in story.viewerUids
-                            val liveAuthor = authorProfiles[story.authorId]
-                            val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
-                            val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(72.dp)
-                                    .clickable {
-                                        feedViewModel.markStoryViewed(story)
-                                        activeStoryIndex = idx
+                                itemsIndexed(
+                                    items = activeStories,
+                                    key = { _, s -> s.id },
+                                    contentType = { _, _ -> "story_item" }
+                                ) { idx, story ->
+                                    val isUnseen = currentUser.userId !in story.viewerUids
+                                    val liveAuthor = authorProfiles[story.authorId]
+                                    val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
+                                    val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(74.dp)
+                                            .clickable {
+                                                feedViewModel.markStoryViewed(story)
+                                                activeStoryIndex = idx
+                                            }
+                                    ) {
+                                        VybAvatar(
+                                            avatarUrl = resolvedAvatar,
+                                            displayName = resolvedName,
+                                            size = 64.dp,
+                                            showGradientRing = isUnseen
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = resolvedName.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isUnseen) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isUnseen) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                vybColors.secondaryText
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                            ) {
-                                VybAvatar(
-                                    avatarUrl = resolvedAvatar,
-                                    displayName = resolvedName,
-                                    size = 64.dp,
-                                    showGradientRing = isUnseen
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = resolvedName.substringBefore(" "),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                }
                             }
+                            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
                         }
                     }
-                    HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
                 }
 
                 // Quick Wall Composer
@@ -459,6 +491,7 @@ fun HomeFeedScreen(
                                 .widthIn(max = 720.dp)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .vybCoachmarkTarget("home_post_composer")
                         ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -667,6 +700,7 @@ fun HomeFeedScreen(
             }
         }
     }
+    }
 
     if (showCreatePostModal) {
         val mentionCandidates = remember(authorProfiles, currentUser) {
@@ -787,52 +821,38 @@ fun HomeFeedScreen(
     }
 
     pendingDeletePost?.let { postToDelete ->
-        AlertDialog(
-            onDismissRequest = { pendingDeletePost = null },
-            title = { Text("Eliminar publicación") },
-            text = { Text("¿Deseas eliminar esta publicación por completo? Sus comentarios también se borrarán.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeletePost = null
-                        if (activeCommentsPost?.id == postToDelete.id) {
-                            activeCommentsPost = null
-                            feedViewModel.openComments(null)
-                        }
-                        feedViewModel.deletePost(postToDelete)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("confirm_delete_post_button")
-                ) {
-                    Text("Eliminar", color = Color.White)
+        com.example.ui.components.VybConfirmDialog(
+            title = "Eliminar publicación",
+            message = "¿Deseas eliminar esta publicación por completo? Sus comentarios también se borrarán.",
+            confirmText = "Eliminar",
+            icon = Icons.Filled.DeleteOutline,
+            isDestructive = true,
+            confirmTestTag = "confirm_delete_post_button",
+            onConfirm = {
+                pendingDeletePost = null
+                if (activeCommentsPost?.id == postToDelete.id) {
+                    activeCommentsPost = null
+                    feedViewModel.openComments(null)
                 }
+                feedViewModel.deletePost(postToDelete)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletePost = null }) { Text("Cancelar") }
-            }
+            onDismiss = { pendingDeletePost = null }
         )
     }
 
     pendingDeleteComment?.let { (postId, commentToDelete) ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteComment = null },
-            title = { Text("Eliminar comentario") },
-            text = { Text("¿Deseas eliminar este comentario?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeleteComment = null
-                        feedViewModel.deleteComment(postId, commentToDelete)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("confirm_delete_comment_button")
-                ) {
-                    Text("Eliminar", color = Color.White)
-                }
+        com.example.ui.components.VybConfirmDialog(
+            title = "Eliminar comentario",
+            message = "¿Deseas eliminar este comentario?",
+            confirmText = "Eliminar",
+            icon = Icons.Filled.DeleteOutline,
+            isDestructive = true,
+            confirmTestTag = "confirm_delete_comment_button",
+            onConfirm = {
+                pendingDeleteComment = null
+                feedViewModel.deleteComment(postId, commentToDelete)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteComment = null }) { Text("Cancelar") }
-            }
+            onDismiss = { pendingDeleteComment = null }
         )
     }
 }
@@ -1054,11 +1074,16 @@ private fun StoryViewerDialog(
                             exo.addListener(listener)
                             onDispose {
                                 exo.removeListener(listener)
-                                exo.release()
+                                runCatching {
+                                    exo.stop()
+                                    exo.clearVideoSurface()
+                                    exo.release()
+                                }
                             }
                         }
                         AndroidView(
                             factory = { ctx -> PlayerView(ctx).apply { player = exo; useController = false } },
+                            onRelease = { pv -> pv.player = null },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -1095,13 +1120,22 @@ private fun StoryViewerDialog(
                     }
                 }
 
-            // Progress bars & author header
+            // Progress bars & author header with smooth dark gradient scrim for bright photos
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.76f),
+                                Color.Black.copy(alpha = 0.40f),
+                                Color.Transparent
+                            )
+                        )
+                    )
                     .statusBarsPadding()
-                    .padding(top = 10.dp, start = 14.dp, end = 14.dp)
+                    .padding(top = 10.dp, bottom = 22.dp, start = 14.dp, end = 14.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     stories.forEachIndexed { idx, _ ->
@@ -1113,7 +1147,7 @@ private fun StoryViewerDialog(
                         LinearProgressIndicator(
                             progress = { p },
                             color = Color.White,
-                            trackColor = Color.White.copy(alpha = 0.3f),
+                            trackColor = Color.White.copy(alpha = 0.34f),
                             modifier = Modifier.weight(1f).height(3.dp).clip(CircleShape)
                         )
                     }
@@ -1138,6 +1172,7 @@ private fun StoryViewerDialog(
                             Text(
                                 text = resolvedAuthorName,
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1146,13 +1181,13 @@ private fun StoryViewerDialog(
                                 Text(
                                     text = formatRelativeTime(story.createdAt),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.8f)
+                                    color = Color.White.copy(alpha = 0.88f)
                                 )
                                 if (!story.locationLabel.isNullOrBlank()) {
                                     Text(
                                         text = " · ${story.locationLabel}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.8f),
+                                        color = Color.White.copy(alpha = 0.88f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1166,8 +1201,8 @@ private fun StoryViewerDialog(
                             onClick = { if (isMyStory) showViewersSheet = true },
                             enabled = isMyStory,
                             shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = if (isMyStory) 0.48f else 0.28f),
-                            border = if (isMyStory) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)) else null,
+                            color = Color.Black.copy(alpha = if (isMyStory) 0.56f else 0.36f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = if (isMyStory) 0.32f else 0.18f)),
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
                                 .testTag("story_viewers_button")
@@ -1179,7 +1214,7 @@ private fun StoryViewerDialog(
                                 Icon(
                                     Icons.Filled.Visibility,
                                     contentDescription = if (isMyStory) "Ver quién vio la historia" else "Vistas",
-                                    tint = Color.White.copy(alpha = 0.92f),
+                                    tint = Color.White.copy(alpha = 0.94f),
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(5.dp))
@@ -1191,61 +1226,50 @@ private fun StoryViewerDialog(
                             }
                         }
                         if (isMyStory) {
-                            Box {
-                                IconButton(
-                                    onClick = { showMoreMenu = true },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("story_more_menu_button")
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("story_more_menu_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "Opciones de la historia",
+                                    tint = Color.White
+                                )
+                            }
+                            if (showMoreMenu) {
+                                com.example.ui.components.VybActionBottomSheet(
+                                    onDismissRequest = { showMoreMenu = false }
                                 ) {
-                                    Icon(
-                                        Icons.Filled.MoreVert,
-                                        contentDescription = "Opciones de la historia",
-                                        tint = Color.White
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showMoreMenu,
-                                    onDismissRequest = { showMoreMenu = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                ) {
+                                    com.example.ui.components.VybSheetCategoryLabel(title = "Opciones de historia")
                                     if (canEditCaption) {
-                                        DropdownMenuItem(
-                                            text = { Text("Editar comentario/texto") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Edit,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            },
+                                        com.example.ui.components.VybSheetActionRow(
+                                            icon = Icons.Filled.Edit,
+                                            label = "Editar comentario o texto",
+                                            iconTint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.testTag("story_edit_caption_option"),
                                             onClick = {
                                                 showMoreMenu = false
                                                 editCaptionDraft = story.caption.orEmpty()
                                                 showEditCaptionDialog = true
-                                            },
-                                            modifier = Modifier.testTag("story_edit_caption_option")
+                                            }
                                         )
+                                        com.example.ui.components.VybSheetSectionDivider()
                                     }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Eliminar historia",
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.DeleteOutline,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        },
+                                    com.example.ui.components.VybSheetCategoryLabel(
+                                        title = "Gestión de la historia",
+                                        isDanger = false
+                                    )
+                                    com.example.ui.components.VybSheetActionRow(
+                                        icon = Icons.Filled.DeleteOutline,
+                                        label = "Eliminar historia",
+                                        isDestructive = true,
+                                        modifier = Modifier.testTag("story_delete_button"),
                                         onClick = {
                                             showMoreMenu = false
                                             showDeleteConfirm = true
-                                        },
-                                        modifier = Modifier.testTag("story_delete_button")
+                                        }
                                     )
                                 }
                             }
@@ -1254,15 +1278,23 @@ private fun StoryViewerDialog(
                 }
             }
 
-            // Caption + Direct Reply Bar
+            // Caption + Direct Reply Bar with smooth bottom scrim
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.58f),
+                                Color.Black.copy(alpha = 0.84f)
+                            )
+                        )
+                    )
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(16.dp)
+                    .padding(top = 24.dp, bottom = 16.dp, start = 16.dp, end = 16.dp)
             ) {
                 if (!story.caption.isNullOrBlank()) {
                     Text(
@@ -1306,7 +1338,7 @@ private fun StoryViewerDialog(
                             enabled = replyText.isNotBlank(),
                             modifier = Modifier
                                 .size(48.dp)
-                                .background(VybGradientBrush, CircleShape)
+                                .background(LocalVybColors.current.accentBrush, CircleShape)
                                 .testTag("story_reply_send_button")
                         ) {
                             Icon(
@@ -1503,26 +1535,18 @@ private fun StoryViewerDialog(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Eliminar historia") },
-            text = { Text("¿Deseas eliminar esta historia? Dejará de ser visible para tus contactos.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDeleteStory(story)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("story_confirm_delete_button")
-                ) {
-                    Text("Eliminar", color = MaterialTheme.colorScheme.onError)
-                }
+        com.example.ui.components.VybConfirmDialog(
+            title = "Eliminar historia",
+            message = "¿Deseas eliminar esta historia? Dejará de ser visible para tus contactos.",
+            confirmText = "Eliminar",
+            icon = Icons.Filled.DeleteOutline,
+            isDestructive = true,
+            confirmTestTag = "story_confirm_delete_button",
+            onConfirm = {
+                showDeleteConfirm = false
+                onDeleteStory(story)
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
-            }
+            onDismiss = { showDeleteConfirm = false }
         )
     }
 }

@@ -67,7 +67,8 @@ object GoogleAiAccessHelper {
 
     fun isGoogleLinked(): Boolean {
         val user = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return false
-        return user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
+        return user.providerId == GoogleAuthProvider.PROVIDER_ID ||
+            user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
     }
 
     tailrec fun Context.findActivity(): Activity? = when (this) {

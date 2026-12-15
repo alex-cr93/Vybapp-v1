@@ -795,7 +795,7 @@ test("11. Hashed auth_aliases allow exact SHA-256 get for login resolution while
   );
 });
 
-test("12. Chat buzzCounts enforce 2-buzz cap per participant and allow buzz messages", async () => {
+test("12. Chat buzzCounts enforce 3-buzz daily cap per participant with daily reset and buzzProcessedBy tracking", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate();
@@ -814,11 +814,12 @@ test("12. Chat buzzCounts enforce 2-buzz cap per participant and allow buzz mess
     })
   );
 
-  // Alice sends buzz #1 and #2
+  // Alice sends buzz #1, #2, and #3 on Day 1
   await assertSucceeds(
     aliceDb.collection("chats").doc("chat_buzz").update({
       buzzCounts: { [ALICE_UID]: 1 },
-      lastMessageText: "⚡ ¡Zumbido!",
+      buzzDates: { [ALICE_UID]: "2026-11-19" },
+      lastMessageText: "⚡ ¡Bip!",
       lastMessageSenderId: ALICE_UID,
       lastMessageAt: pastDate(),
       unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 1 },
@@ -832,32 +833,69 @@ test("12. Chat buzzCounts enforce 2-buzz cap per participant and allow buzz mess
       senderId: ALICE_UID,
       senderName: "Alicia",
       messageType: "buzz",
-      text: "⚡ ¡Zumbido!",
+      text: "⚡ ¡Bip!",
+      buzzProcessedBy: [ALICE_UID],
       createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+  // Bob marks the buzz message as processed (once), and cannot remove Alice or spoof Charlie
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_buzz").collection("messages").doc("msg_buzz_1").update({
+      buzzProcessedBy: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_buzz").collection("messages").doc("msg_buzz_1").update({
+      buzzProcessedBy: [ALICE_UID, BOB_UID, CHARLIE_UID],
       updatedAt: pastDate(),
     })
   );
   await assertSucceeds(
     aliceDb.collection("chats").doc("chat_buzz").update({
       buzzCounts: { [ALICE_UID]: 2 },
-      lastMessageText: "⚡ ¡Zumbido!",
+      buzzDates: { [ALICE_UID]: "2026-11-19" },
+      lastMessageText: "⚡ ¡Bip!",
       lastMessageSenderId: ALICE_UID,
       lastMessageAt: pastDate(),
       unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 2 },
       updatedAt: pastDate(),
     })
   );
-
-  // Alice cannot exceed 2 buzzes or reset her own counter
-  await assertFails(
+  await assertSucceeds(
     aliceDb.collection("chats").doc("chat_buzz").update({
       buzzCounts: { [ALICE_UID]: 3 },
+      buzzDates: { [ALICE_UID]: "2026-11-19" },
+      lastMessageText: "⚡ ¡Bip!",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: pastDate(),
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 3 },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Alice cannot exceed 3 buzzes on the same day or reset her own counter on the same day
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_buzz").update({
+      buzzCounts: { [ALICE_UID]: 4 },
+      buzzDates: { [ALICE_UID]: "2026-11-19" },
       updatedAt: pastDate(),
     })
   );
   await assertFails(
     aliceDb.collection("chats").doc("chat_buzz").update({
-      buzzCounts: { [ALICE_UID]: 0 },
+      buzzCounts: { [ALICE_UID]: 1 },
+      buzzDates: { [ALICE_UID]: "2026-11-19" },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Day 2: Alice can reset to 1 on a new date in this chat
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_buzz").update({
+      buzzCounts: { [ALICE_UID]: 1 },
+      buzzDates: { [ALICE_UID]: "2026-11-20" },
       updatedAt: pastDate(),
     })
   );
@@ -865,19 +903,21 @@ test("12. Chat buzzCounts enforce 2-buzz cap per participant and allow buzz mess
   // Bob cannot tamper with Alice's buzz count, only increment his own
   await assertFails(
     bobDb.collection("chats").doc("chat_buzz").update({
-      buzzCounts: { [ALICE_UID]: 1, [BOB_UID]: 1 },
+      buzzCounts: { [ALICE_UID]: 2, [BOB_UID]: 1 },
+      buzzDates: { [ALICE_UID]: "2026-11-20", [BOB_UID]: "2026-11-20" },
       updatedAt: pastDate(),
     })
   );
   await assertSucceeds(
     bobDb.collection("chats").doc("chat_buzz").update({
-      buzzCounts: { [ALICE_UID]: 2, [BOB_UID]: 1 },
+      buzzCounts: { [ALICE_UID]: 1, [BOB_UID]: 1 },
+      buzzDates: { [ALICE_UID]: "2026-11-20", [BOB_UID]: "2026-11-20" },
       updatedAt: pastDate(),
     })
   );
 });
 
-test("13. Global daily buzz limit (2/day on users_private) enforces same-day cap and resets next day", async () => {
+test("13. Global daily buzz limit (3/day on users_private) enforces same-day cap and resets next day", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const ts = pastDate();
 
@@ -894,7 +934,7 @@ test("13. Global daily buzz limit (2/day on users_private) enforces same-day cap
     })
   );
 
-  // Day 1: buzz 1 and 2 succeed; buzz 3 is denied
+  // Day 1: buzz 1, 2, and 3 succeed; buzz 4 is denied
   await assertSucceeds(
     aliceDb.collection("users_private").doc(ALICE_UID).update({
       buzzDailyDate: "2026-11-19",
@@ -909,10 +949,17 @@ test("13. Global daily buzz limit (2/day on users_private) enforces same-day cap
       updatedAt: pastDate(),
     })
   );
-  await assertFails(
+  await assertSucceeds(
     aliceDb.collection("users_private").doc(ALICE_UID).update({
       buzzDailyDate: "2026-11-19",
       buzzDailyCount: 3,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users_private").doc(ALICE_UID).update({
+      buzzDailyDate: "2026-11-19",
+      buzzDailyCount: 4,
       updatedAt: pastDate(),
     })
   );

@@ -166,8 +166,8 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithTag("settings_row_appearance").assertIsDisplayed()
         composeRule.onAllNodesWithTag("settings_row_location").assertCountEquals(0)
         composeRule.onAllNodesWithTag("settings_row_sinpe_privacy").assertCountEquals(0)
-        composeRule.onNodeWithTag("settings_row_assistant").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_row_privacy_alerts").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_row_assistant").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_row_privacy_alerts").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_row_blocked").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_row_account").performScrollTo().assertIsDisplayed()
 

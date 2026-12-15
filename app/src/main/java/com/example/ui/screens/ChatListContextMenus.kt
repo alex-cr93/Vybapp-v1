@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -57,7 +58,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Chat
 import com.example.data.model.PublicUser
+import com.example.ui.components.VybActionBottomSheet
 import com.example.ui.components.VybAvatar
+import com.example.ui.components.VybSheetActionRow
+import com.example.ui.components.VybSheetCategoryLabel
+import com.example.ui.components.VybSheetSectionDivider
+import com.example.ui.components.VybSheetToggleRow
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.viewmodel.ChatViewModel
 
@@ -81,179 +87,127 @@ fun ChatListContextMenuSheet(
     onTogglePin: () -> Unit = {},
     onToggleMute: () -> Unit = {}
 ) {
+    val vybColors = LocalVybColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isGroup = chat.chatType == "group"
     val isGroupCreator = isGroup && (chat.createdBy.isBlank() || chat.createdBy == currentUser.userId)
+    val isBuzzLocked = remainingBuzzes <= 0
 
-    ModalBottomSheet(
+    VybActionBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag("chat_context_menu_sheet"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .testTag("chat_context_menu_sheet")
         ) {
-            // Clean Contact Header Card (no verified badge)
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth()
+            // Contact / Group Header Row (matches Dark Premium + Neon contextual header)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    VybAvatar(avatarUrl = peerAvatar, displayName = chatTitle, size = 48.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = chatTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isGroup) {
-                                "Grupo · ${chat.participantUids.size} participantes"
-                            } else {
-                                "Opciones de conversación"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                VybAvatar(avatarUrl = peerAvatar, displayName = chatTitle, size = 48.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = chatTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isGroup) {
+                            "Grupo · ${chat.participantUids.size} participantes"
+                        } else {
+                            "Opciones de conversación"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vybColors.secondaryText
+                    )
                 }
             }
 
-            ChatContextActionItem(
+            VybSheetSectionDivider()
+
+            VybSheetCategoryLabel(title = "Conversación")
+
+            VybSheetActionRow(
                 icon = Icons.AutoMirrored.Filled.Chat,
-                title = "Abrir chat",
-                subtitle = "Entrar directamente a la conversación",
+                label = "Abrir chat",
                 iconTint = MaterialTheme.colorScheme.primary,
-                iconContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                testTag = "chat_ctx_open",
+                modifier = Modifier.testTag("chat_ctx_open"),
                 onClick = {
                     onDismiss()
                     onOpenChat()
                 }
             )
 
-            ChatContextActionItem(
-                icon = Icons.Filled.Bolt,
-                title = "Enviar un Bip",
-                subtitle = if (remainingBuzzes > 0) {
-                    "Disponibles hoy: $remainingBuzzes/2"
-                } else {
-                    "Ya usaste tus 2 bips diarios"
-                },
-                iconTint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                iconContainerColor = if (remainingBuzzes > 0) {
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-                enabled = remainingBuzzes > 0,
-                testTag = "chat_ctx_buzz",
+            VybSheetActionRow(
+                icon = if (!isBuzzLocked) Icons.Filled.Bolt else Icons.Filled.Lock,
+                label = "Bip",
+                subtitle = if (isBuzzLocked) "Bloqueado por hoy" else null,
+                iconTint = if (!isBuzzLocked) MaterialTheme.colorScheme.secondary else vybColors.secondaryText,
+                enabled = !isBuzzLocked,
+                modifier = Modifier.testTag("chat_ctx_buzz"),
                 onClick = {
                     onDismiss()
                     onSendBuzz()
                 }
             )
 
-            ChatContextActionItem(
-                icon = Icons.Filled.PushPin,
-                title = if (isPinned) "Desfijar conversación" else "Fijar conversación",
-                subtitle = if (isPinned) {
-                    "Volver al orden cronológico normal"
-                } else {
-                    "Mantener este chat siempre arriba"
+            VybSheetSectionDivider()
+
+            VybSheetCategoryLabel(title = "Preferencias")
+
+            VybSheetToggleRow(
+                icon = if (isMuted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                label = "Silenciar notificaciones",
+                checked = isMuted,
+                onCheckedChange = {
+                    onToggleMute()
                 },
+                modifier = Modifier.testTag("chat_ctx_mute")
+            )
+
+            VybSheetActionRow(
+                icon = Icons.Filled.PushPin,
+                label = if (isPinned) "Desfijar chat" else "Fijar chat",
                 iconTint = MaterialTheme.colorScheme.primary,
-                iconContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                testTag = "chat_ctx_pin",
+                modifier = Modifier.testTag("chat_ctx_pin"),
                 onClick = {
                     onDismiss()
                     onTogglePin()
                 }
             )
 
-            ChatContextActionItem(
-                icon = if (isMuted) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
-                title = if (isMuted) "Activar notificaciones" else "Silenciar",
-                subtitle = if (isMuted) {
-                    "Volver a recibir avisos de este chat"
-                } else {
-                    "Silenciar alertas sonoras de esta conversación"
-                },
-                iconTint = MaterialTheme.colorScheme.tertiary,
-                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-                testTag = "chat_ctx_mute",
-                onClick = {
-                    onDismiss()
-                    onToggleMute()
-                }
-            )
+            VybSheetSectionDivider()
 
-            ChatContextActionItem(
-                icon = Icons.Filled.Block,
-                title = "Bloquear",
-                subtitle = if (isGroup) {
-                    "Elegir un integrante o bloquear por @usuario / +506"
-                } else {
-                    "Bloquear contacto o número +506"
-                },
-                iconTint = MaterialTheme.colorScheme.error,
-                iconContainerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                testTag = "chat_ctx_block",
-                onClick = {
-                    onDismiss()
-                    onRequestBlock()
-                }
-            )
-
-            HorizontalDivider(
-                thickness = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(vertical = 2.dp)
-            )
+            VybSheetCategoryLabel(title = "Gestión de la conversación", isDanger = false)
 
             if (isGroup) {
-                ChatContextActionItem(
+                VybSheetActionRow(
                     icon = Icons.AutoMirrored.Filled.ExitToApp,
-                    title = "Salir del grupo",
-                    subtitle = "Dejarás de recibir mensajes y ubicación",
-                    iconTint = MaterialTheme.colorScheme.onErrorContainer,
-                    iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                    label = "Salir del grupo",
                     isDestructive = true,
-                    testTag = "chat_ctx_leave_group",
+                    modifier = Modifier.testTag("chat_ctx_leave_group"),
                     onClick = {
                         onDismiss()
                         onRequestLeaveGroup()
                     }
                 )
                 if (isGroupCreator) {
-                    ChatContextActionItem(
+                    VybSheetActionRow(
                         icon = Icons.Filled.DeleteForever,
-                        title = "Eliminar grupo",
-                        subtitle = "Borra el grupo para todos los integrantes",
-                        iconTint = MaterialTheme.colorScheme.onErrorContainer,
-                        iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        label = "Eliminar grupo",
                         isDestructive = true,
-                        testTag = "chat_ctx_delete_group",
+                        modifier = Modifier.testTag("chat_ctx_delete_group"),
                         onClick = {
                             onDismiss()
                             onRequestDeleteGroup()
@@ -261,103 +215,30 @@ fun ChatListContextMenuSheet(
                     )
                 }
             } else {
-                ChatContextActionItem(
+                VybSheetActionRow(
                     icon = Icons.Filled.DeleteOutline,
-                    title = "Eliminar",
-                    subtitle = "Eliminar conversación de tu cuenta",
-                    iconTint = MaterialTheme.colorScheme.onErrorContainer,
-                    iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                    label = "Eliminar chat",
                     isDestructive = true,
-                    testTag = "chat_ctx_delete",
+                    modifier = Modifier.testTag("chat_ctx_delete"),
                     onClick = {
                         onDismiss()
                         onRequestDeleteDirectChat()
                     }
                 )
             }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
 
-@Composable
-private fun ChatContextActionItem(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    iconTint: Color,
-    iconContainerColor: Color,
-    testTag: String,
-    enabled: Boolean = true,
-    isDestructive: Boolean = false,
-    onClick: () -> Unit
-) {
-    val containerColor = if (isDestructive) {
-        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val borderColor = if (isDestructive) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-    }
-    val titleColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-        isDestructive -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val subtitleColor = if (isDestructive) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        border = BorderStroke(0.75.dp, borderColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = iconContainerColor,
-                modifier = Modifier.size(38.dp)
-            ) {
-                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = iconTint,
-                        modifier = Modifier.size(20.dp)
-                    )
+            VybSheetActionRow(
+                icon = Icons.Filled.Block,
+                label = "Bloquear usuario",
+                isDestructive = true,
+                modifier = Modifier.testTag("chat_ctx_block"),
+                onClick = {
+                    onDismiss()
+                    onRequestBlock()
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = titleColor
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = subtitleColor
-                )
-            }
+            )
+
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -387,7 +268,16 @@ fun ChatListBlockContactDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Bloquear contacto o número") },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = vybColors.sheetSurface,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = "Bloquear contacto o número",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -410,6 +300,11 @@ fun ChatListBlockContactDialog(
                             onDismiss()
                         },
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isBlocked) vybColors.sinpeEmerald.copy(alpha = 0.5f)
+                            else vybColors.destructiveRed.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -418,13 +313,14 @@ fun ChatListBlockContactDialog(
                         Icon(
                             imageVector = if (isBlocked) Icons.Filled.CheckCircle else Icons.Filled.Block,
                             contentDescription = null,
-                            tint = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error,
+                            tint = if (isBlocked) vybColors.sinpeEmerald else vybColors.destructiveRed,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (isBlocked) "Desbloquear a $peerName" else "Bloquear a $peerName",
-                            color = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error
+                            color = if (isBlocked) vybColors.sinpeEmerald else vybColors.destructiveRed,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 } else if (otherUids.isNotEmpty()) {
@@ -437,8 +333,8 @@ fun ChatListBlockContactDialog(
                         val name = peerProfiles[uid]?.displayName ?: chat.participantNames[uid] ?: "Usuario VYB"
                         val isBlocked = uid in blockedUids
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = vybColors.nestedSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            color = vybColors.tileSurface,
                             border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -465,7 +361,8 @@ fun ChatListBlockContactDialog(
                                 ) {
                                     Text(
                                         text = if (isBlocked) "Desbloquear" else "Bloquear",
-                                        color = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error
+                                        color = if (isBlocked) vybColors.sinpeEmerald else vybColors.destructiveRed,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
@@ -514,14 +411,18 @@ fun ChatListBlockContactDialog(
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = vybColors.destructiveRed),
                 modifier = Modifier.testTag("chat_ctx_block_identifier_submit")
             ) {
-                Text("Bloquear número / @", color = Color.White)
+                Text("Bloquear número / @", color = Color.White, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cerrar") }
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar", color = vybColors.secondaryText)
+            }
         }
     )
 }
+

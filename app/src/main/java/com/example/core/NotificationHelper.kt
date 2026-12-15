@@ -1,6 +1,7 @@
 package com.example.core
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,6 +20,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import com.example.IncomingCallActivity
 import com.example.MainActivity
 import com.example.R
 import com.example.data.model.CallSession
@@ -26,7 +28,8 @@ import com.example.data.model.CallSession
 data class NotificationNavTarget(
     val targetChatId: String? = null,
     val openRequestsTab: Boolean = false,
-    val openCallsTab: Boolean = false
+    val openCallsTab: Boolean = false,
+    val acceptCallId: String? = null
 )
 
 object ActiveChatTracker {
@@ -43,7 +46,8 @@ object NotificationHelper {
     const val CHANNEL_CALL = "vyb_calls_ring_v2_channel"
     const val CHANNEL_SINPE = "vyb_sinpe_channel"
     const val CHANNEL_REQUEST = "vyb_request_channel"
-    const val CHANNEL_CONNECTION_STATUS = "vyb_connection_status_channel"
+    private const val LEGACY_CHANNEL_CONNECTION_STATUS = "vyb_connection_status_channel"
+    const val CHANNEL_CONNECTION_STATUS = "vyb_connection_status_silent_v2"
     const val NOTIFICATION_ID_INSTANT_SERVICE = 41001
 
     const val EXTRA_TARGET_CHAT_ID = "vyb_extra_target_chat_id"
@@ -52,7 +56,15 @@ object NotificationHelper {
     const val EXTRA_NOTIFICATION_ID = "vyb_extra_notification_id"
     const val EXTRA_CHAT_TITLE = "vyb_extra_chat_title"
     const val EXTRA_ORIGINAL_BODY = "vyb_extra_original_body"
+    const val EXTRA_CALL_ID = "vyb_extra_call_id"
+    const val EXTRA_CALLER_NAME = "vyb_extra_caller_name"
+    const val EXTRA_CALLER_AVATAR = "vyb_extra_caller_avatar"
+    const val EXTRA_CALL_TYPE = "vyb_extra_call_type"
+    const val EXTRA_IS_GROUP_CALL = "vyb_extra_is_group_call"
+    const val EXTRA_GROUP_TITLE = "vyb_extra_group_title"
+    const val EXTRA_ACCEPT_CALL_ID = "vyb_extra_accept_call_id"
     const val ACTION_DIRECT_REPLY = "com.example.ACTION_NOTIFICATION_REPLY"
+    const val ACTION_DECLINE_CALL = "com.example.ACTION_NOTIFICATION_DECLINE_CALL"
     const val KEY_TEXT_REPLY = "vyb_key_text_reply"
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -113,11 +125,55 @@ object NotificationHelper {
         }
     }
 
+    fun isDeviceLockedOrScreenOff(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val screenOff = pm != null && !pm.isInteractive
+        val locked = km != null && km.isKeyguardLocked
+        return screenOff || locked
+    }
+
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        return runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return true
+            nm.canUseFullScreenIntent()
+        }.getOrDefault(true)
+    }
+
+    fun openFullScreenIntentSettings(context: Context) {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(
+                Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            ).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        val fallback = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { runCatching { context.startActivity(fallback) } }
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CONNECTION_STATUS) }
             val defaultSound = runCatching {
                 RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             }.getOrNull()
@@ -201,10 +257,10 @@ object NotificationHelper {
                     },
                     NotificationChannel(
                         CHANNEL_CONNECTION_STATUS,
-                        "Conexión instantánea VYB",
+                        "Servicio en segundo plano",
                         NotificationManager.IMPORTANCE_MIN
                     ).apply {
-                        description = "Mantiene la recepción instantánea de mensajes, llamadas y solicitudes en segundo plano sin sonido"
+                        description = "Conexión silenciosa para recibir mensajes y llamadas al instante sin iconos en la barra de estado"
                         enableLights(false)
                         enableVibration(false)
                         setSound(null, null)
@@ -232,10 +288,11 @@ object NotificationHelper {
         )
         return NotificationCompat.Builder(context, CHANNEL_CONNECTION_STATUS)
             .setSmallIcon(R.drawable.ic_vyb_notification)
-            .setContentTitle("VYB conectado")
-            .setContentText("Escuchando mensajes, llamadas y solicitudes")
+            .setContentTitle("VYB")
+            .setContentText("Alertas instantáneas activas")
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
@@ -248,6 +305,122 @@ object NotificationHelper {
                 pausePendingIntent
             )
             .build()
+    }
+
+    fun buildIncomingCallIntent(
+        context: Context,
+        callId: String,
+        callerName: String,
+        callerAvatar: String?,
+        callType: String,
+        isGroupCall: Boolean,
+        groupTitle: String?,
+        notificationId: Int = callId.hashCode()
+    ): Intent = Intent(context, IncomingCallActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP
+        putExtra(EXTRA_CALL_ID, callId)
+        putExtra(EXTRA_CALLER_NAME, callerName)
+        if (!callerAvatar.isNullOrBlank()) {
+            putExtra(EXTRA_CALLER_AVATAR, callerAvatar)
+        }
+        putExtra(EXTRA_CALL_TYPE, callType)
+        putExtra(EXTRA_IS_GROUP_CALL, isGroupCall)
+        if (!groupTitle.isNullOrBlank()) {
+            putExtra(EXTRA_GROUP_TITLE, groupTitle)
+        }
+        putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+    }
+
+    fun showIncomingCallNotification(
+        context: Context,
+        callId: String,
+        callerName: String,
+        callerAvatar: String? = null,
+        callType: String = "voice",
+        isGroupCall: Boolean = false,
+        groupTitle: String? = null
+    ) {
+        if (callId.isBlank() || !hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val notificationId = callId.hashCode()
+        val displayTitle = if (isGroupCall) {
+            groupTitle?.takeIf { it.isNotBlank() }?.let { "Llamada grupal: $it" }
+                ?: "Llamada grupal de $callerName"
+        } else {
+            callerName.ifBlank { "Contacto VYB" }
+        }
+        val displayBody = if (callType == "video") "Videollamada entrante VYB" else "Llamada de voz entrante VYB"
+
+        val fullScreenIntent = buildIncomingCallIntent(
+            context = context,
+            callId = callId,
+            callerName = callerName,
+            callerAvatar = callerAvatar,
+            callType = callType,
+            isGroupCall = isGroupCall,
+            groupTitle = groupTitle,
+            notificationId = notificationId
+        )
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            context,
+            ("fullscreen_call_$callId").hashCode(),
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val acceptIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_CALLS, true)
+            putExtra(EXTRA_ACCEPT_CALL_ID, callId)
+        }
+        val acceptPendingIntent = PendingIntent.getActivity(
+            context,
+            ("accept_call_$callId").hashCode(),
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
+            action = ACTION_DECLINE_CALL
+            putExtra(EXTRA_CALL_ID, callId)
+            putExtra(EXTRA_IS_GROUP_CALL, isGroupCall)
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val declinePendingIntent = PendingIntent.getBroadcast(
+            context,
+            ("decline_call_$callId").hashCode(),
+            declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val callRingtone = runCatching { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) }.getOrNull()
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_CALL)
+            .setSmallIcon(R.drawable.ic_vyb_notification)
+            .setContentTitle(displayTitle)
+            .setContentText(displayBody)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(callRingtone)
+            .setVibrate(longArrayOf(0L, 500L, 300L, 500L, 300L, 500L))
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(45_000L)
+            .setContentIntent(fullScreenPendingIntent)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .addAction(R.drawable.ic_vyb_notification, "Rechazar", declinePendingIntent)
+            .addAction(R.drawable.ic_vyb_notification, "Aceptar", acceptPendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }
     }
 
     fun showNotification(
@@ -553,15 +726,18 @@ object NotificationHelper {
         val openRequests = extraFlagTrue(EXTRA_OPEN_REQUESTS) ||
             extraFlagTrue("openRequests") ||
             fcmType == "request"
+        val acceptCallId = intent.getStringExtra(EXTRA_ACCEPT_CALL_ID)?.takeIf { it.isNotBlank() }
         val openCalls = extraFlagTrue(EXTRA_OPEN_CALLS) ||
             extraFlagTrue("openCalls") ||
-            fcmType == "call"
+            fcmType == "call" ||
+            acceptCallId != null
 
         if (chatId == null && !openRequests && !openCalls) return null
         return NotificationNavTarget(
             targetChatId = chatId,
             openRequestsTab = openRequests,
-            openCallsTab = openCalls
+            openCallsTab = openCalls,
+            acceptCallId = acceptCallId
         )
     }
 }

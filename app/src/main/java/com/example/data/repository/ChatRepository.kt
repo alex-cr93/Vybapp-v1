@@ -1982,7 +1982,6 @@ class ChatRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         val chatRef = db.collection("chats").document(chat.id)
         val msgRef = chatRef.collection("messages").document()
-        val privRef = db.collection("users_private").document(uid)
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("America/Costa_Rica")
         }.format(Date())
@@ -1992,22 +1991,44 @@ class ChatRepository(
                 if (!chatSnap.exists()) {
                     throw IllegalStateException("La conversación ya no existe o fue eliminada.")
                 }
-                val privSnap = tx.get(privRef)
-                if (!privSnap.exists()) {
-                    throw IllegalStateException("Completa tu perfil antes de enviar un bip.")
-                }
 
                 val liveParticipants = (chatSnap.get("participantUids") as? List<*>)
                     ?.mapNotNull { it as? String }
                     ?.takeIf { it.isNotEmpty() }
                     ?: chat.participantUids.ifEmpty { listOf(uid) }
 
-                val oldDate = privSnap.getString("buzzDailyDate") ?: ""
-                val oldCount = if (oldDate == today) (privSnap.getLong("buzzDailyCount") ?: 0L) else 0L
-                if (oldCount >= 2L) {
-                    throw IllegalStateException("Ya usaste tus 2 bips disponibles de hoy.")
+                val rawBuzzCounts = (chatSnap.get("buzzCounts") as? Map<*, *>) ?: emptyMap<String, Any>()
+                val rawBuzzDates = (chatSnap.get("buzzDates") as? Map<*, *>) ?: emptyMap<String, Any>()
+                val oldDate = (rawBuzzDates[uid] as? String) ?: ""
+                val oldCount = if (oldDate == today) {
+                    (rawBuzzCounts[uid] as? Number)?.toLong() ?: 0L
+                } else {
+                    0L
+                }
+                if (oldCount >= 3L) {
+                    throw IllegalStateException("Ya usaste tus 3 bips de hoy en este chat.")
                 }
                 val nextCount = oldCount + 1L
+
+                val updatedBuzzCounts = rawBuzzCounts.entries
+                    .mapNotNull { (k, v) ->
+                        val key = k as? String ?: return@mapNotNull null
+                        val num = (v as? Number)?.toLong() ?: return@mapNotNull null
+                        key to num
+                    }
+                    .toMap()
+                    .toMutableMap()
+                updatedBuzzCounts[uid] = nextCount
+
+                val updatedBuzzDates = rawBuzzDates.entries
+                    .mapNotNull { (k, v) ->
+                        val key = k as? String ?: return@mapNotNull null
+                        val value = v as? String ?: return@mapNotNull null
+                        key to value
+                    }
+                    .toMap()
+                    .toMutableMap()
+                updatedBuzzDates[uid] = today
 
                 val rawCounts = (chatSnap.get("unreadCounts") as? Map<*, *>) ?: emptyMap<String, Any>()
                 val updatedCounts = liveParticipants.associateWith { participant ->
@@ -2046,21 +2067,16 @@ class ChatRepository(
                     "text" to "Bip",
                     "deliveredTo" to listOf(uid),
                     "readBy" to listOf(uid),
+                    "buzzProcessedBy" to listOf(uid),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
-                tx.update(
-                    privRef,
-                    mapOf(
-                        "buzzDailyDate" to today,
-                        "buzzDailyCount" to nextCount,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
                 )
                 tx.set(msgRef, msgData)
                 tx.update(
                     chatRef,
                     mapOf(
+                        "buzzCounts" to updatedBuzzCounts,
+                        "buzzDates" to updatedBuzzDates,
                         "lastMessageText" to "Bip",
                         "lastMessageSenderId" to uid,
                         "lastMessageAt" to FieldValue.serverTimestamp(),
@@ -2078,6 +2094,38 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "chats/${chat.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markBuzzMessagesProcessed(
+        chatId: String,
+        messageIds: List<String>
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val cleanIds = messageIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        return try {
+            cleanIds.chunked(40).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { msgId ->
+                    val ref = db.collection("chats").document(chatId)
+                        .collection("messages").document(msgId)
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "buzzProcessedBy" to FieldValue.arrayUnion(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages")
             Result.failure(e)
         }
     }

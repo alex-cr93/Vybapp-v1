@@ -385,7 +385,7 @@ internal fun ComposerExpandableMediaDrawer(
                         QuickMediaActionTile(
                             icon = Icons.Filled.AddPhotoAlternate,
                             label = "Más fotos",
-                            tint = VybElectricBlue,
+                            tint = MaterialTheme.colorScheme.primary,
                             enabled = !isBusy,
                             onClick = onOpenPhotoPicker
                         )
@@ -464,7 +464,7 @@ private fun QuickMediaThumbnailTile(
             .background(vybColors.nestedSurface)
             .border(
                 width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) VybElectricBlue else vybColors.hairlineBorder,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else vybColors.hairlineBorder,
                 shape = RoundedCornerShape(16.dp)
             )
             .clickable(enabled = enabled, onClick = onClick),
@@ -493,7 +493,7 @@ private fun QuickMediaThumbnailTile(
                     .padding(5.dp)
                     .size(20.dp)
                     .clip(CircleShape)
-                    .background(VybElectricBlue),
+                    .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -524,7 +524,7 @@ internal fun ComposerMediaActionPills(
         StyledMediaActionPill(
             icon = Icons.Filled.PermMedia,
             label = "Galería",
-            accent = VybElectricBlue,
+            accent = MaterialTheme.colorScheme.primary,
             enabled = enabled,
             onClick = onGalleryClick,
             modifier = Modifier
@@ -534,7 +534,7 @@ internal fun ComposerMediaActionPills(
         StyledMediaActionPill(
             icon = Icons.Filled.CameraAlt,
             label = "Cámara",
-            accent = VybIndigo,
+            accent = MaterialTheme.colorScheme.secondary,
             enabled = enabled,
             onClick = onCameraClick,
             modifier = Modifier
@@ -649,12 +649,12 @@ internal fun ComposerGpsLocationPill(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(VybElectricBlue.copy(alpha = 0.18f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = "Guardar ubicación",
-                        tint = VybElectricBlue
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }

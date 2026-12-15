@@ -50,6 +50,40 @@ fun resolveGlobalThemeAccents(
 ): VybGlobalThemePalette {
     val normalized = presetKey?.trim()?.lowercase().orEmpty()
     return when (normalized) {
+        "neon_indigo" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "neon_indigo",
+                primary = VybElectricBlue,
+                secondary = VybVibeVioletDeep,
+                tertiary = Color(0xFF9333EA),
+                primaryContainer = Color(0xFF182458),
+                onPrimaryContainer = Color(0xFFE0EAFF),
+                secondaryContainer = Color(0xFF2D1966),
+                onSecondaryContainer = Color(0xFFF1E8FF),
+                tertiaryContainer = Color(0xFF211C54),
+                onTertiaryContainer = Color(0xFFE4E7FF),
+                linkAccent = Color(0xFF7AA2FF),
+                accentColors = listOf(VybElectricBlue, VybIndigo, VybVibeVioletDeep),
+                senderBubbleColors = listOf(VybElectricBlue, VybIndigo, VybVibeVioletDeep)
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "neon_indigo",
+                primary = VybElectricBlue,
+                secondary = VybVibeVioletDeep,
+                tertiary = VybIndigo,
+                primaryContainer = Color(0xFFDBEAFE),
+                onPrimaryContainer = Color(0xFF1E3A8A),
+                secondaryContainer = Color(0xFFEDE9FE),
+                onSecondaryContainer = Color(0xFF3B0764),
+                tertiaryContainer = Color(0xFFE0E7FF),
+                onTertiaryContainer = Color(0xFF1E1B4B),
+                linkAccent = VybElectricBlueDeep,
+                accentColors = listOf(VybElectricBlue, VybVibeVioletDeep),
+                senderBubbleColors = listOf(VybElectricBlue, VybIndigo, VybVibeVioletDeep)
+            )
+        }
+
         "sunset_coral" -> if (isDark) {
             VybGlobalThemePalette(
                 presetKey = "sunset_coral",
@@ -254,37 +288,38 @@ fun resolveGlobalThemeAccents(
             )
         }
 
+        // Default & explicit "vyb_vibe" both resolve to the signature VYB Vibe palette
         else -> if (isDark) {
             VybGlobalThemePalette(
                 presetKey = "default",
-                primary = VybElectricBlue,
-                secondary = VybDeepViolet,
-                tertiary = VybIndigo,
-                primaryContainer = Color(0xFF172759),
-                onPrimaryContainer = Color(0xFFDBEAFE),
-                secondaryContainer = Color(0xFF2B1A5E),
+                primary = VybVibeMagenta,
+                secondary = VybVibeViolet,
+                tertiary = VybVibeCoral,
+                primaryContainer = Color(0xFF3D162C),
+                onPrimaryContainer = Color(0xFFFFE4F0),
+                secondaryContainer = Color(0xFF2A184C),
                 onSecondaryContainer = Color(0xFFEDE9FE),
-                tertiaryContainer = Color(0xFF1E1B4B),
-                onTertiaryContainer = Color(0xFFE0E7FF),
+                tertiaryContainer = Color(0xFF411E14),
+                onTertiaryContainer = Color(0xFFFFE8DC),
                 linkAccent = DarkLinkAccent,
-                accentColors = listOf(VybElectricBlue, VybDeepViolet),
-                senderBubbleColors = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
+                accentColors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet),
+                senderBubbleColors = listOf(Color(0xFFE05232), Color(0xFFD62976), Color(0xFF7C3AED))
             )
         } else {
             VybGlobalThemePalette(
                 presetKey = "default",
-                primary = VybElectricBlue,
-                secondary = VybDeepViolet,
-                tertiary = VybIndigo,
-                primaryContainer = Color(0xFFDBEAFE),
-                onPrimaryContainer = Color(0xFF1E3A8A),
+                primary = VybVibeMagentaDeep,
+                secondary = VybVibeVioletDeep,
+                tertiary = VybVibeCoralDeep,
+                primaryContainer = Color(0xFFFCE7F3),
+                onPrimaryContainer = Color(0xFF70143F),
                 secondaryContainer = Color(0xFFEDE9FE),
                 onSecondaryContainer = Color(0xFF3B0764),
-                tertiaryContainer = Color(0xFFE0E7FF),
-                onTertiaryContainer = Color(0xFF1E1B4B),
+                tertiaryContainer = Color(0xFFFFEDE5),
+                onTertiaryContainer = Color(0xFF6B240C),
                 linkAccent = LightLinkAccent,
-                accentColors = listOf(VybElectricBlue, VybDeepViolet),
-                senderBubbleColors = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
+                accentColors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet),
+                senderBubbleColors = listOf(Color(0xFFE05232), Color(0xFFD62976), Color(0xFF7C3AED))
             )
         }
     }
@@ -312,31 +347,64 @@ data class VybExtendedColors(
     val activeGradientPresetKey: String = "default",
     val activeBackgroundPresetKey: String = "default",
     val hasCustomBackground: Boolean = false,
-    val accentColors: List<Color> = listOf(VybElectricBlue, VybDeepViolet),
-    val senderBubbleColors: List<Color> = listOf(VybElectricBlue, VybIndigo, VybDeepViolet)
+    val accentColors: List<Color> = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet),
+    val senderBubbleColors: List<Color> = listOf(Color(0xFFE05232), Color(0xFFD62976), Color(0xFF7C3AED))
 ) {
     val electricBlue: Color get() = steelBlue
     val sinpeEmerald: Color get() = sageGreen
     val sinpeContainer: Color get() = sageContainer
     val sinpeOnContainer: Color get() = sageOnContainer
+    val sheetSurface: Color get() = if (isDark) Color(0xFF12121A) else LightSurface
+    val tileSurface: Color get() = if (isDark) DarkNestedSurface else LightNestedSurface
+    val navBarSurface: Color get() = if (isDark) Color(0xFF0C0C12) else LightSurface
+    val neonBorder: Color get() = if (isDark) DarkNeonBorder else LightBorder
+    val destructiveRed: Color get() = if (isDark) VybErrorDark else VybErrorLight
     val accentBrush: Brush get() = Brush.linearGradient(accentColors)
-    val senderBubbleBrush: Brush get() = Brush.linearGradient(senderBubbleColors)
-    val brandHeaderColors: List<Color>
-        get() = if (activeGradientPresetKey == "default") {
-            listOf(VybDeepIndigo, VybElectricBlue, VybDeepViolet)
-        } else {
-            val depthInk = Color(0xFF0A0E1B)
-            accentColors.map { stop -> lerp(stop, depthInk, 0.24f) }
-        }
-    val brandHeaderBrush: Brush get() = Brush.linearGradient(brandHeaderColors)
-    val customHeaderScrimBrush: Brush
-        get() = Brush.verticalGradient(
+    val horizontalAccentBrush: Brush get() = Brush.horizontalGradient(accentColors)
+    val neonGlowBrush: Brush
+        get() = Brush.horizontalGradient(
             colors = listOf(
-                Color(0xE8050914),
-                Color(0xD2050914),
-                Color(0xA6050914)
+                accentColors.first().copy(alpha = if (isDark) 0.34f else 0.16f),
+                accentColors.last().copy(alpha = if (isDark) 0.42f else 0.18f)
             )
         )
+    val senderBubbleBrush: Brush get() = Brush.linearGradient(senderBubbleColors)
+    val brandHeaderColors: List<Color>
+        get() {
+            val depthInk = Color(0xFF0A0A12)
+            return accentColors.map { stop -> lerp(stop, depthInk, 0.22f) }
+        }
+    val brandHeaderBrush: Brush get() = Brush.linearGradient(brandHeaderColors)
+    val statusBarSurface: Color
+        get() {
+            val base = if (isDark) DarkSubtleSurface else LightSurface
+            val tintAlpha = if (isDark) 0.08f else 0.045f
+            return lerp(base, accentColors.first(), tintAlpha)
+        }
+    val headerSurfaceBrush: Brush
+        get() {
+            val topColor = statusBarSurface
+            val bottomColor = if (isDark) AmoledCanvas else LightCanvas
+            return Brush.verticalGradient(colors = listOf(topColor, bottomColor))
+        }
+    val customHeaderScrimBrush: Brush
+        get() = if (isDark) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    statusBarSurface.copy(alpha = 0.94f),
+                    Color(0xE00A0A0F),
+                    Color(0xBA0A0A0F)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    statusBarSurface.copy(alpha = 0.96f),
+                    Color(0xEEF6F7FB),
+                    Color(0xDCF6F7FB)
+                )
+            )
+        }
 }
 
 val LocalVybColors = staticCompositionLocalOf {
@@ -346,8 +414,8 @@ val LocalVybColors = staticCompositionLocalOf {
         sageGreen = VybSageGreen,
         sageContainer = VybSageTintDark,
         sageOnContainer = Color(0xFFB7DEC9),
-        steelBlue = VybElectricBlue,
-        deepViolet = VybDeepViolet,
+        steelBlue = VybVibeMagenta,
+        deepViolet = VybVibeViolet,
         subtleSurface = DarkSubtleSurface,
         nestedSurface = DarkNestedSurface,
         secondaryText = DarkTextSecondary,
@@ -384,11 +452,11 @@ private fun buildVybLightColorScheme(palette: VybGlobalThemePalette) = lightColo
     surfaceContainerLow = LightSubtleSurface,
     surfaceContainer = LightNestedSurface,
     surfaceContainerHigh = LightSurfaceVariant,
-    surfaceContainerHighest = Color(0xFFD9E1F2),
-    outline = Color(0xFFB7C3DC),
+    surfaceContainerHighest = Color(0xFFDCE0EA),
+    outline = Color(0xFFD1D5DB),
     outlineVariant = LightBorder,
-    inverseSurface = Color(0xFF111827),
-    inverseOnSurface = Color(0xFFF8FAFC),
+    inverseSurface = Color(0xFF14141C),
+    inverseOnSurface = Color(0xFFF8F9FC),
     inversePrimary = palette.linkAccent,
     error = VybErrorLight,
     onError = Color.White,
@@ -420,10 +488,10 @@ private fun buildVybAmoledDarkColorScheme(palette: VybGlobalThemePalette) = dark
     surfaceContainer = AmoledSurface,
     surfaceContainerHigh = DarkNestedSurface,
     surfaceContainerHighest = AmoledSurfaceVariant,
-    outline = Color(0xFF3A4566),
+    outline = DarkNeonBorder,
     outlineVariant = AmoledBorder,
-    inverseSurface = Color(0xFFF1F5F9),
-    inverseOnSurface = Color(0xFF0F172A),
+    inverseSurface = Color(0xFFF6F7FB),
+    inverseOnSurface = Color(0xFF111827),
     inversePrimary = palette.primary,
     error = VybErrorDark,
     onError = Color.White,
@@ -433,9 +501,9 @@ private fun buildVybAmoledDarkColorScheme(palette: VybGlobalThemePalette) = dark
 
 val VybShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 

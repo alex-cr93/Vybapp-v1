@@ -17,12 +17,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.SinpeEmeraldBright
-import com.example.ui.theme.VybElectricBlue
-import com.example.ui.theme.VybIndigo
 
 enum class EmptyIllustrationKind {
     DEFAULT,
@@ -42,15 +41,17 @@ fun ChatWallpaperPattern(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalVybColors.current.isDark
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val secondaryAccent = MaterialTheme.colorScheme.secondary
     val patternColor = if (isDark) {
         Color.White.copy(alpha = 0.03f)
     } else {
-        VybElectricBlue.copy(alpha = 0.04f)
+        primaryAccent.copy(alpha = 0.04f)
     }
     val dotColor = if (isDark) {
         Color.White.copy(alpha = 0.035f)
     } else {
-        VybIndigo.copy(alpha = 0.05f)
+        secondaryAccent.copy(alpha = 0.05f)
     }
     Box(
         modifier = modifier
@@ -110,12 +111,13 @@ fun VybEmptyStateIllustration(
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
+    val primaryAccent = MaterialTheme.colorScheme.primary
     if (kind == EmptyIllustrationKind.DEFAULT) {
         Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val r = this.size.minDimension / 2f
                 drawCircle(
-                    color = VybElectricBlue.copy(alpha = if (vybColors.isDark) 0.10f else 0.08f),
+                    color = primaryAccent.copy(alpha = if (vybColors.isDark) 0.10f else 0.08f),
                     radius = r
                 )
                 drawCircle(
@@ -131,7 +133,7 @@ fun VybEmptyStateIllustration(
 
     val ringBg = if (vybColors.isDark) Color(0xFF141414) else Color(0xFFF3F6FD)
     val ringBorder = vybColors.hairlineBorder
-    val accentBrush = Brush.linearGradient(listOf(VybElectricBlue, VybIndigo))
+    val accentBrush = vybColors.accentBrush
     val emerald = vybColors.sageGreen
 
     Canvas(modifier = modifier.size(size)) {
@@ -144,7 +146,7 @@ fun VybEmptyStateIllustration(
         // Outer subtle backdrop halo
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(VybElectricBlue.copy(alpha = 0.10f), Color.Transparent),
+                colors = listOf(primaryAccent.copy(alpha = 0.10f), Color.Transparent),
                 center = center,
                 radius = radius
             ),
@@ -223,7 +225,7 @@ fun VybEmptyStateIllustration(
                 val dotY = h * 0.44f
                 listOf(0.37f, 0.44f, 0.51f).forEachIndexed { idx, xFrac ->
                     drawCircle(
-                        color = if (idx == 2) emerald else VybElectricBlue,
+                        color = if (idx == 2) emerald else primaryAccent,
                         radius = 2.2.dp.toPx(),
                         center = Offset(w * xFrac, dotY)
                     )
@@ -259,7 +261,7 @@ fun VybEmptyStateIllustration(
                     style = Stroke(width = strokeW * 0.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 drawCircle(
-                    color = VybElectricBlue,
+                    color = primaryAccent,
                     radius = 3.2.dp.toPx(),
                     center = Offset(w * 0.56f, h * 0.43f)
                 )

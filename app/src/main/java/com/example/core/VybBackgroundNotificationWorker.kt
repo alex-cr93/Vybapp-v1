@@ -146,19 +146,14 @@ class VybBackgroundNotificationWorker(
                     if (NotificationHelper.isIncomingCallForUser(call, uid)) {
                         val eventKey = "call_${call.id}"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
-                            val callTitle = if (call.groupCall) {
-                                call.groupTitle?.takeIf { it.isNotBlank() }?.let { "Llamada grupal: $it" }
-                                    ?: "Llamada grupal de ${call.callerName}"
-                            } else {
-                                "Llamada entrante de ${call.callerName}"
-                            }
-                            NotificationHelper.showNotification(
+                            NotificationHelper.showIncomingCallNotification(
                                 context = applicationContext,
-                                channelType = "call",
-                                title = callTitle,
-                                body = if (call.callType == "video") "Videollamada VYB" else "Llamada de voz VYB",
-                                notificationId = call.id.hashCode(),
-                                openCallsTab = true
+                                callId = call.id,
+                                callerName = call.callerName,
+                                callerAvatar = call.callerAvatar,
+                                callType = call.callType,
+                                isGroupCall = call.groupCall,
+                                groupTitle = call.groupTitle
                             )
                         }
                     }

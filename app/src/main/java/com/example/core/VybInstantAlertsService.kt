@@ -283,24 +283,21 @@ class VybInstantAlertsService : Service() {
                     val isIncoming = NotificationHelper.isIncomingCallForUser(call, uid)
                     if (isIncoming && call.callerId !in blockedUids) {
                         currentlyRingingIds.add(call.id)
-                        if (callAlertsEnabled && !ActiveChatTracker.isAppForeground) {
+                        val shouldWakeLockscreenOrNotify = !ActiveChatTracker.isAppForeground ||
+                            NotificationHelper.isDeviceLockedOrScreenOff(applicationContext)
+                        if (callAlertsEnabled && shouldWakeLockscreenOrNotify) {
                             serviceScope.launch {
                                 val eventKey = "call_${call.id}"
                                 val isNew = runCatching { prefs.markEventNotifiedIfNew(eventKey) }.getOrDefault(true)
                                 if (isNew) {
-                                    val callTitle = if (call.groupCall) {
-                                        call.groupTitle?.takeIf { it.isNotBlank() }?.let { "Llamada grupal: $it" }
-                                            ?: "Llamada grupal de ${call.callerName}"
-                                    } else {
-                                        "Llamada entrante de ${call.callerName}"
-                                    }
-                                    NotificationHelper.showNotification(
+                                    NotificationHelper.showIncomingCallNotification(
                                         context = applicationContext,
-                                        channelType = "call",
-                                        title = callTitle,
-                                        body = if (call.callType == "video") "Videollamada VYB" else "Llamada de voz VYB",
-                                        notificationId = call.id.hashCode(),
-                                        openCallsTab = true
+                                        callId = call.id,
+                                        callerName = call.callerName,
+                                        callerAvatar = call.callerAvatar,
+                                        callType = call.callType,
+                                        isGroupCall = call.groupCall,
+                                        groupTitle = call.groupTitle
                                     )
                                 }
                             }

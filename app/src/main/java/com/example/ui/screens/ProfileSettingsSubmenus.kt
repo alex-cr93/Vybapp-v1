@@ -65,6 +65,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -295,9 +296,9 @@ fun ProfileSettingsNavigator(
                 ) {
                     when (page) {
                         ProfileSettingsPage.LIST -> {
-                            item {
+                            item(key = "settings_primary_group") {
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(22.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
@@ -310,9 +311,27 @@ fun ProfileSettingsNavigator(
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         SettingsMenuRow(
+                                            icon = Icons.Filled.AccountCircle,
+                                            iconTint = MaterialTheme.colorScheme.primary,
+                                            title = "Cuenta y Sesión",
+                                            subtitle = "Métodos de acceso, contraseña y vinculación",
+                                            testTag = "settings_row_account",
+                                            onClick = { onSelectPage(ProfileSettingsPage.ACCOUNT) }
+                                        )
+                                        SettingsRowDivider()
+                                        SettingsMenuRow(
+                                            icon = Icons.Filled.Notifications,
+                                            iconTint = MaterialTheme.colorScheme.tertiary,
+                                            title = "Privacidad y Alertas",
+                                            subtitle = "Última vez, en línea, historias y alertas",
+                                            testTag = "settings_row_privacy_alerts",
+                                            onClick = { onSelectPage(ProfileSettingsPage.PRIVACY_ALERTS) }
+                                        )
+                                        SettingsRowDivider()
+                                        SettingsMenuRow(
                                             icon = Icons.Filled.Palette,
                                             iconTint = MaterialTheme.colorScheme.primary,
-                                            title = "Apariencia",
+                                            title = "Diseño y apariencia",
                                             subtitle = "${themeMode.label} · Personalización visual",
                                             testTag = "settings_row_appearance",
                                             onClick = { onSelectPage(ProfileSettingsPage.APPEARANCE) }
@@ -327,19 +346,10 @@ fun ProfileSettingsNavigator(
                                             onClick = { onSelectPage(ProfileSettingsPage.ASSISTANT) }
                                         )
                                         SettingsRowDivider()
-                                        SettingsMenuRow(
-                                            icon = Icons.Filled.Notifications,
-                                            iconTint = MaterialTheme.colorScheme.tertiary,
-                                            title = "Privacidad y Alertas",
-                                            subtitle = "Última vez, en línea, historias y alertas",
-                                            testTag = "settings_row_privacy_alerts",
-                                            onClick = { onSelectPage(ProfileSettingsPage.PRIVACY_ALERTS) }
-                                        )
-                                        SettingsRowDivider()
                                         val totalBlockedCount = blockedProfiles.size + blockedPhones.size
                                         SettingsMenuRow(
                                             icon = Icons.Filled.Block,
-                                            iconTint = vybColors.missedAccent,
+                                            iconTint = vybColors.destructiveRed,
                                             title = "Contactos Bloqueados",
                                             subtitle = if (totalBlockedCount == 0) {
                                                 "Ninguno bloqueado"
@@ -348,15 +358,6 @@ fun ProfileSettingsNavigator(
                                             },
                                             testTag = "settings_row_blocked",
                                             onClick = { onSelectPage(ProfileSettingsPage.BLOCKED) }
-                                        )
-                                        SettingsRowDivider()
-                                        SettingsMenuRow(
-                                            icon = Icons.AutoMirrored.Filled.ExitToApp,
-                                            iconTint = MaterialTheme.colorScheme.primary,
-                                            title = "Cuenta y Sesión",
-                                            subtitle = "Métodos de acceso, contraseña y sesión",
-                                            testTag = "settings_row_account",
-                                            onClick = { onSelectPage(ProfileSettingsPage.ACCOUNT) }
                                         )
                                     }
                                 }
@@ -367,7 +368,7 @@ fun ProfileSettingsNavigator(
                                     color = MaterialTheme.colorScheme.surface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
-                                    border = BorderStroke(1.25.dp, vybColors.accentBrush),
+                                    border = BorderStroke(1.25.dp, vybColors.horizontalAccentBrush),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 6.dp, bottom = 8.dp)
@@ -380,7 +381,7 @@ fun ProfileSettingsNavigator(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        VybLogoBadge(size = 44.dp, useActiveTheme = true)
+                                        VybLogoBadge(size = 48.dp, useActiveTheme = false)
                                         Text(
                                             text = "VYB — Conecta · Comparte · Vibra",
                                             style = MaterialTheme.typography.labelLarge,
@@ -810,11 +811,13 @@ private fun PrivacyAndAlertsSubmenuContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasNotifPerm by remember { mutableStateOf(NotificationHelper.hasNotificationPermission(context)) }
     var isIgnoringBatteryOpt by remember { mutableStateOf(NotificationHelper.isIgnoringBatteryOptimizations(context)) }
+    var canUseFullScreenCalls by remember { mutableStateOf(NotificationHelper.canUseFullScreenIntent(context)) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotifPerm = NotificationHelper.hasNotificationPermission(context)
                 isIgnoringBatteryOpt = NotificationHelper.isIgnoringBatteryOptimizations(context)
+                canUseFullScreenCalls = NotificationHelper.canUseFullScreenIntent(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -945,7 +948,7 @@ private fun PrivacyAndAlertsSubmenuContent(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Recibe mensajes, llamadas y solicitudes al instante sin servidores externos. Muestra un aviso silencioso mientras está activa.",
+                            text = "Recibe mensajes, llamadas y solicitudes al instante sin servidores externos. Funciona en modo silencioso sin mostrar iconos molestos en la barra superior.",
                             style = MaterialTheme.typography.bodySmall,
                             color = vybColors.secondaryText
                         )
@@ -961,6 +964,41 @@ private fun PrivacyAndAlertsSubmenuContent(
                         },
                         modifier = Modifier.testTag("privacy_switch_instant_bg_alerts")
                     )
+                }
+            }
+        }
+        if (!canUseFullScreenCalls) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = vybColors.nestedSurface,
+                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_fullscreen_call_perm_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Llamadas en pantalla bloqueada",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Activa las notificaciones a pantalla completa para que las llamadas entrantes enciendan tu teléfono y puedas contestar sin desbloquear.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vybColors.secondaryText
+                    )
+                    FilledTonalButton(
+                        onClick = { NotificationHelper.openFullScreenIntentSettings(context) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_open_fullscreen_call_settings")
+                    ) {
+                        Text("Activar pantalla completa")
+                    }
                 }
             }
         }

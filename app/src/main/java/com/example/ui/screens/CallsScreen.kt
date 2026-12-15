@@ -11,6 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +92,7 @@ import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.formatRelativeTime
+import com.example.ui.components.vybCoachmarkTarget
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybGradientBrush
@@ -138,20 +140,23 @@ fun CallsScreen(
     val missedCount = remember(allCalls) { allCalls.count { it.status == "missed" } }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        val useCustomScrim = vybColors.hasCustomBackground
-        val headerTitleColor = if (useCustomScrim) Color.White else MaterialTheme.colorScheme.onBackground
-        val headerSubtitleColor = if (useCustomScrim) Color.White.copy(alpha = 0.88f) else vybColors.secondaryText
+        val headerBgBrush = if (vybColors.hasCustomBackground) {
+            vybColors.customHeaderScrimBrush
+        } else {
+            vybColors.headerSurfaceBrush
+        }
+        val headerTitleColor = MaterialTheme.colorScheme.onBackground
+        val headerSubtitleColor = vybColors.secondaryText
+        val unselectedChipBg = if (vybColors.hasCustomBackground) {
+            if (vybColors.isDark) Color(0xCC141422) else Color(0xF0FFFFFF)
+        } else {
+            vybColors.tileSurface
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (useCustomScrim) {
-                        Modifier.background(vybColors.customHeaderScrimBrush)
-                    } else {
-                        Modifier.background(MaterialTheme.colorScheme.background)
-                    }
-                )
+                .background(headerBgBrush)
                 .testTag("calls_header_container"),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -164,7 +169,7 @@ fun CallsScreen(
                 Text(
                     text = "Llamadas",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = headerTitleColor
                 )
                 Text(
@@ -175,7 +180,8 @@ fun CallsScreen(
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.vybCoachmarkTarget("calls_header_actions")
                 ) {
                     items(CallHistoryFilter.entries) { filter ->
                         val isSelected = selectedFilter == filter
@@ -184,76 +190,59 @@ fun CallsScreen(
                         } else {
                             filter.label
                         }
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedFilter = filter },
-                            leadingIcon = if (filter == CallHistoryFilter.MISSED && missedCount > 0) {
-                                {
+                        val pillShape = RoundedCornerShape(999.dp)
+                        val isMissed = filter == CallHistoryFilter.MISSED
+                        Box(
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .then(
+                                    when {
+                                        isSelected && isMissed -> Modifier.background(vybColors.destructiveRed)
+                                        isSelected -> Modifier.background(vybColors.accentBrush)
+                                        else -> Modifier
+                                            .background(unselectedChipBg)
+                                            .border(0.85.dp, vybColors.hairlineBorder, pillShape)
+                                    }
+                                )
+                                .clickable { selectedFilter = filter }
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                                .testTag(
+                                    if (filter == CallHistoryFilter.ALL) "calls_filter_all" else "calls_filter_missed"
+                                )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isMissed && missedCount > 0) {
                                     Box(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(if (useCustomScrim && isSelected) Color.White else vybColors.missedAccent)
+                                            .background(if (isSelected) Color.White else vybColors.destructiveRed)
                                     )
                                 }
-                            } else null,
-                            label = {
                                 Text(
                                     text = pillLabel,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) {
+                                        Color.White
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 1,
                                     softWrap = false
                                 )
-                            },
-                            colors = when {
-                                useCustomScrim && filter == CallHistoryFilter.MISSED -> FilterChipDefaults.filterChipColors(
-                                    containerColor = Color(0xCC0C1322),
-                                    labelColor = Color.White.copy(alpha = 0.92f),
-                                    selectedContainerColor = vybColors.missedAccent.copy(alpha = 0.90f),
-                                    selectedLabelColor = Color.White
-                                )
-                                useCustomScrim -> FilterChipDefaults.filterChipColors(
-                                    containerColor = Color(0xCC0C1322),
-                                    labelColor = Color.White.copy(alpha = 0.92f),
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
-                                    selectedLabelColor = Color.White
-                                )
-                                filter == CallHistoryFilter.MISSED -> FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = vybColors.missedAccent.copy(alpha = 0.14f),
-                                    selectedLabelColor = vybColors.missedAccent
-                                )
-                                else -> FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            },
-                            border = if (useCustomScrim) {
-                                FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = Color.White.copy(alpha = 0.30f),
-                                    selectedBorderColor = Color.White.copy(alpha = 0.58f),
-                                    borderWidth = 1.dp,
-                                    selectedBorderWidth = 1.25.dp
-                                )
-                            } else {
-                                FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected
-                                )
-                            },
-                            modifier = Modifier.testTag(
-                                if (filter == CallHistoryFilter.ALL) "calls_filter_all" else "calls_filter_missed"
-                            )
-                        )
+                            }
+                        }
                     }
                 }
             }
         }
         HorizontalDivider(
             thickness = 0.75.dp,
-            color = if (useCustomScrim) Color.White.copy(alpha = 0.18f) else vybColors.hairlineBorder
+            color = vybColors.hairlineBorder
         )
 
         when (val state = historyState) {

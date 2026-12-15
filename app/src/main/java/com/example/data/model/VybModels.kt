@@ -22,12 +22,12 @@ enum class AiModelChoice(
 ) {
     LITE(
         modelId = "gemini-3.5-flash-lite",
-        fallbackModelId = "gemini-3.8-flash",
+        fallbackModelId = "gemini-4-hydrogen",
         label = "Ligero",
         subtitle = "Respuestas rápidas para conversaciones y notas"
     ),
     STANDARD(
-        modelId = "gemini-3.8-flash",
+        modelId = "gemini-4-hydrogen",
         fallbackModelId = "gemini-3.5-flash-lite",
         label = "Estándar",
         subtitle = "Respuestas más completas para resúmenes y facturas"
@@ -68,7 +68,7 @@ object VybConstants {
     )
 
     const val ASSISTANT_CHAT_ID = "vyb_assistant_local"
-    const val MAX_BUZZ_PER_DAY = 2L
+    const val MAX_BUZZ_PER_DAY = 3L
     const val MAX_GROUP_LIVE_LOCATION_SHARERS = 15
 }
 
@@ -344,6 +344,7 @@ data class Chat(
     val lastDeliveredAt: Map<String, Timestamp> = emptyMap(),
     val lastReadAt: Map<String, Timestamp> = emptyMap(),
     val buzzCounts: Map<String, Long> = emptyMap(),
+    val buzzDates: Map<String, String> = emptyMap(),
     val hiddenForUids: List<String> = emptyList(),
     val clearedBeforeAt: Map<String, Timestamp> = emptyMap(),
     val liveLocationUids: List<String> = emptyList(),
@@ -432,6 +433,7 @@ data class ChatMessage(
     val reactions: Map<String, List<String>> = emptyMap(),
     val deliveredTo: List<String> = emptyList(),
     val readBy: List<String> = emptyList(),
+    val buzzProcessedBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

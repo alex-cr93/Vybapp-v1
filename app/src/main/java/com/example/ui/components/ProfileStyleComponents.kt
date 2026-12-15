@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.BottomSheetDefaults
@@ -112,6 +113,9 @@ import com.example.data.model.PublicUser
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybDeepViolet
 import com.example.ui.theme.VybElectricBlue
+import com.example.ui.theme.VybVibeCoral
+import com.example.ui.theme.VybVibeMagenta
+import com.example.ui.theme.VybVibeViolet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -218,10 +222,17 @@ enum class ProfileGradientPreset(
 ) {
     DEFAULT(
         key = "default",
-        label = "Clásico",
-        darkCardColors = listOf(Color(0xFF111522), Color(0xFF161B2C)),
-        lightCardColors = listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFE)),
-        swatchColors = listOf(VybElectricBlue, VybDeepViolet)
+        label = "VYB Vibe",
+        darkCardColors = listOf(Color(0xFF14141C), Color(0xFF1A1A24)),
+        lightCardColors = listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FB)),
+        swatchColors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet)
+    ),
+    NEON_INDIGO(
+        key = "neon_indigo",
+        label = "Neón Índigo",
+        darkCardColors = listOf(Color(0xFF1E3299), Color(0xFF3F2B96), Color(0xFF5B21B6)),
+        lightCardColors = listOf(VybElectricBlue, Color(0xFF5642F5), VybDeepViolet),
+        swatchColors = listOf(VybElectricBlue, Color(0xFF5642F5), VybDeepViolet)
     ),
     SUNSET_CORAL(
         key = "sunset_coral",
@@ -272,13 +283,15 @@ enum class ProfileGradientPreset(
         colors = if (isDark) darkCardColors else lightCardColors
     )
 
+    fun swatchBrush(): Brush = Brush.linearGradient(colors = swatchColors)
+
     fun tabActiveBrush(isDark: Boolean): Brush = Brush.horizontalGradient(
         colors = if (isDark) darkCardColors else lightCardColors
     )
 
     fun subtleContainerColor(isDark: Boolean): Color {
         if (!isGradientStyled) {
-            return if (isDark) Color(0xFF111522) else Color(0xFFFFFFFF)
+            return if (isDark) Color(0xFF14141C) else Color(0xFFFFFFFF)
         }
         val anchor = (if (isDark) darkCardColors else lightCardColors).first()
         return anchor.copy(alpha = if (isDark) 0.28f else 0.14f)
@@ -286,14 +299,17 @@ enum class ProfileGradientPreset(
 
     fun borderColor(isDark: Boolean): Color {
         if (!isGradientStyled) {
-            return if (isDark) Color(0xFF252D45) else Color(0xFFD5DDF0)
+            return if (isDark) Color(0xFF262634) else Color(0xFFE5E7EB)
         }
         return Color.White.copy(alpha = if (isDark) 0.22f else 0.30f)
     }
 
     companion object {
-        fun fromKey(key: String?): ProfileGradientPreset =
-            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: DEFAULT
+        fun fromKey(key: String?): ProfileGradientPreset {
+            val clean = key?.trim()?.lowercase().orEmpty()
+            if (clean == "vyb_vibe" || clean.isBlank()) return DEFAULT
+            return entries.firstOrNull { it.key.equals(clean, ignoreCase = true) } ?: DEFAULT
+        }
     }
 }
 
@@ -452,6 +468,7 @@ fun ProfileMediaCoverBanner(
     uploadProgress: Float? = null,
     editable: Boolean = false,
     onEditClick: () -> Unit = {},
+    onSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -507,7 +524,11 @@ fun ProfileMediaCoverBanner(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching { exoPlayer?.release() }
+            runCatching {
+                exoPlayer?.stop()
+                exoPlayer?.clearVideoSurface()
+                exoPlayer?.release()
+            }
         }
     }
 
@@ -535,15 +556,16 @@ fun ProfileMediaCoverBanner(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val activeAccents = LocalVybColors.current.accentColors
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.linearGradient(
                             colors = if (isDark) {
-                                listOf(Color(0xFF142147), Color(0xFF281952), Color(0xFF0E1529))
+                                activeAccents.map { it.copy(alpha = 0.42f) }
                             } else {
-                                listOf(VybElectricBlue.copy(alpha = 0.85f), VybDeepViolet.copy(alpha = 0.82f))
+                                activeAccents.map { it.copy(alpha = 0.84f) }
                             }
                         )
                     )
@@ -570,6 +592,7 @@ fun ProfileMediaCoverBanner(
                         view.player = exoPlayer
                     }
                 },
+                onRelease = { view -> view.player = null },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -613,20 +636,20 @@ fun ProfileMediaCoverBanner(
             }
         }
 
-        // Layer 5: Extended continuous multi-stop dissolve eliminating any abrupt seam into profile info
+        // Layer 5: Balanced multi-stop dissolve keeping upper cover video prominent while blending smoothly below
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(height * 0.78f)
+                .height(height * 0.62f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.00f to Color.Transparent,
-                            0.20f to blendTargetColor.copy(alpha = 0.08f),
-                            0.44f to blendTargetColor.copy(alpha = 0.30f),
-                            0.68f to blendTargetColor.copy(alpha = 0.68f),
-                            0.88f to blendTargetColor.copy(alpha = 0.94f),
+                            0.25f to blendTargetColor.copy(alpha = 0.08f),
+                            0.52f to blendTargetColor.copy(alpha = 0.34f),
+                            0.76f to blendTargetColor.copy(alpha = 0.72f),
+                            0.92f to blendTargetColor.copy(alpha = 0.94f),
                             1.00f to blendTargetColor
                         )
                     )
@@ -672,35 +695,71 @@ fun ProfileMediaCoverBanner(
             }
         }
 
-        // Edit cover action pill (top-end when editable)
-        if (editable) {
-            Surface(
-                onClick = onEditClick,
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.50f),
-                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
+        // Top-end cover controls: optional edit cover pill + Settings gear anchored in the top-right corner
+        if (editable || onSettingsClick != null) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .testTag("profile_edit_cover_button")
+                    .padding(top = 6.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = if (!coverVideoMediaId.isNullOrBlank()) Icons.Filled.Videocam else Icons.Filled.CameraAlt,
-                        contentDescription = "Cambiar foto o video de portada",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (!coverVideoMediaId.isNullOrBlank()) "Video" else "Portada",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (editable) {
+                    Surface(
+                        onClick = onEditClick,
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.48f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
+                        modifier = Modifier.testTag("profile_edit_cover_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (!coverVideoMediaId.isNullOrBlank()) Icons.Filled.Videocam else Icons.Filled.CameraAlt,
+                                contentDescription = "Cambiar foto o video de portada",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (!coverVideoMediaId.isNullOrBlank()) "Video" else "Portada",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                if (onSettingsClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .vybCoachmarkTarget("profile_settings_button")
+                            .testTag("profile_settings_menu_button")
+                            .clickable(onClick = onSettingsClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.52f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f))
+                        ) {
+                            Box(
+                                modifier = Modifier.size(36.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Configuración",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -880,7 +939,11 @@ fun LocalCoverMediaPreviewCard(
                         lifecycleOwner.lifecycle.addObserver(observer)
                         onDispose {
                             lifecycleOwner.lifecycle.removeObserver(observer)
-                            exoPlayer.release()
+                            runCatching {
+                                exoPlayer.stop()
+                                exoPlayer.clearVideoSurface()
+                                exoPlayer.release()
+                            }
                         }
                     }
 
@@ -897,6 +960,7 @@ fun LocalCoverMediaPreviewCard(
                             }
                         },
                         update = { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer },
+                        onRelease = { pv -> pv.player = null },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (previewBitmap != null) {
@@ -1403,24 +1467,27 @@ fun VisualPersonalizationPanel(
             ) {
                 tabs.forEach { (index, label, icon) ->
                     val selected = activeSection == index
-                    val containerColor by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        animationSpec = tween(180),
-                        label = "visual_pers_tab_bg_$index"
-                    )
                     val contentColor by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = tween(180),
                         label = "visual_pers_tab_fg_$index"
                     )
-                    Surface(
-                        onClick = { activeSection = index },
-                        shape = RoundedCornerShape(12.dp),
-                        color = containerColor,
+                    val tabShape = RoundedCornerShape(12.dp)
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
-                            .testTag("customize_tab_$index")
+                            .clip(tabShape)
+                            .then(
+                                if (selected) {
+                                    Modifier.background(vybColors.horizontalAccentBrush)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { activeSection = index }
+                            .testTag("customize_tab_$index"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Row(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
@@ -1668,13 +1735,16 @@ fun VisualPersonalizationPanel(
                     ) {
                         items(ProfileGradientPreset.entries, key = { it.key }) { palette ->
                             val selected = activeGradientPreset == palette
+                            val isVybVibeTile = palette == ProfileGradientPreset.DEFAULT
+                            val showFullGradientTile = selected || isVybVibeTile
                             Surface(
                                 onClick = { if (!isSaving) onSelectGradientPreset(palette.key) },
                                 shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else vybColors.hairlineBorder
-                                ),
+                                border = if (selected) {
+                                    BorderStroke(2.25.dp, Color.White.copy(alpha = if (isDark) 0.90f else 0.95f))
+                                } else {
+                                    BorderStroke(1.dp, vybColors.hairlineBorder)
+                                },
                                 modifier = Modifier
                                     .width(108.dp)
                                     .height(104.dp)
@@ -1684,10 +1754,12 @@ fun VisualPersonalizationPanel(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .then(
-                                            if (palette.isGradientStyled) {
-                                                Modifier.background(palette.cardBrush(isDark))
+                                            if (showFullGradientTile) {
+                                                Modifier.background(palette.swatchBrush())
                                             } else {
-                                                Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+                                                Modifier.background(
+                                                    if (isDark) Color(0xFF181822) else Color(0xFFF3F4F8)
+                                                )
                                             }
                                         )
                                         .padding(10.dp)
@@ -1704,30 +1776,33 @@ fun VisualPersonalizationPanel(
                                                 Icon(
                                                     imageVector = Icons.Filled.Check,
                                                     contentDescription = "Paleta seleccionada",
-                                                    tint = Color(0xFF0B1120),
+                                                    tint = palette.swatchColors.first(),
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                             }
                                         }
                                     } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Tune,
-                                            contentDescription = null,
-                                            tint = if (palette.isGradientStyled) {
-                                                Color.White.copy(alpha = 0.78f)
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
+                                        Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(16.dp)
-                                        )
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.swatchBrush()),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = palette.label,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (palette.isGradientStyled) {
+                                        color = if (showFullGradientTile) {
                                             Color.White
                                         } else {
                                             MaterialTheme.colorScheme.onSurface

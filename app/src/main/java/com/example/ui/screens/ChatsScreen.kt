@@ -94,6 +94,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -103,6 +104,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallSplit
@@ -127,6 +129,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PermMedia
@@ -161,7 +164,9 @@ import com.example.ui.components.SendLongPressFirstTimeTooltip
 import com.example.ui.components.SendLongPressQuickMenu
 import com.example.ui.components.TransformUnreadMessageSheet
 import com.example.ui.components.VybEmojiPickerPanel
+import com.example.ui.components.VybLiquidGlassMenu
 import com.example.ui.components.computeSpotlightVerticalPlacement
+import com.example.ui.components.vybCoachmarkTarget
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -292,7 +297,10 @@ import com.example.ui.components.VybBombIndicatorRow
 import com.example.ui.components.VybBombMessageContainer
 import com.example.ui.components.VybBombVisualStage
 import com.example.ui.components.VybLogoBadge
+import com.example.ui.components.VybMusicShareBottomSheet
 import com.example.ui.components.VybPrimaryGradientButton
+import com.example.ui.components.YouTubeInlineChatCard
+import com.example.ui.components.YouTubeLinkParser
 import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatMessageTime
 import com.example.ui.components.formatRelativeTime
@@ -596,25 +604,28 @@ private fun ChatListView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Streamlined Header with high-contrast dark scrim protection over custom backgrounds
-        val useCustomScrim = vybColors.hasCustomBackground
-        val headerTitleColor = if (useCustomScrim) Color.White else MaterialTheme.colorScheme.onBackground
-        val searchBgColor = if (useCustomScrim) Color(0xDB0B1120) else MaterialTheme.colorScheme.surface
-        val searchBorderColor = if (useCustomScrim) Color.White.copy(alpha = 0.26f) else vybColors.hairlineBorder
-        val searchTextColor = if (useCustomScrim) Color.White else MaterialTheme.colorScheme.onSurface
-        val searchPlaceholderColor = if (useCustomScrim) Color.White.copy(alpha = 0.72f) else vybColors.secondaryText
-        val searchIconColor = if (useCustomScrim) Color.White.copy(alpha = 0.80f) else vybColors.secondaryText
+        // Header dynamically synchronized with Light / AMOLED mode and active global theme
+        val headerBgBrush = if (vybColors.hasCustomBackground) {
+            vybColors.customHeaderScrimBrush
+        } else {
+            vybColors.headerSurfaceBrush
+        }
+        val headerTitleColor = MaterialTheme.colorScheme.onBackground
+        val headerSubtitleColor = vybColors.secondaryText
+        val searchBgColor = if (vybColors.hasCustomBackground) {
+            if (vybColors.isDark) Color(0xCC141422) else Color(0xF2FFFFFF)
+        } else {
+            vybColors.tileSurface
+        }
+        val searchBorderColor = vybColors.hairlineBorder
+        val searchTextColor = MaterialTheme.colorScheme.onSurface
+        val searchPlaceholderColor = vybColors.secondaryText
+        val searchIconColor = vybColors.secondaryText
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (useCustomScrim) {
-                        Modifier.background(vybColors.customHeaderScrimBrush)
-                    } else {
-                        Modifier.background(MaterialTheme.colorScheme.background)
-                    }
-                )
+                .background(headerBgBrush)
                 .testTag("chats_header_container"),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -629,39 +640,44 @@ private fun ChatListView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "Chats",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = headerTitleColor
-                    )
+                    Column {
+                        Text(
+                            text = "Chats",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = headerTitleColor
+                        )
+                        Text(
+                            text = "Tus conversaciones",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = headerSubtitleColor
+                        )
+                    }
                     IconButton(
                         onClick = { showContactsSheet = true },
                         modifier = Modifier
                             .size(48.dp)
-                            .then(
-                                if (useCustomScrim) {
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                                } else {
-                                    Modifier
-                                }
+                            .vybCoachmarkTarget("chats_contacts_button")
+                            .clip(CircleShape)
+                            .background(searchBgColor)
+                            .border(
+                                width = 1.dp,
+                                color = searchBorderColor,
+                                shape = CircleShape
                             )
                             .testTag("chats_contacts_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Contacts,
                             contentDescription = "Contactos, solicitudes y grupos",
-                            tint = headerTitleColor
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                // Compact 44dp height, 12dp radius search bar
+                // Sleek rounded search bar
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = searchBgColor,
                     border = BorderStroke(1.dp, searchBorderColor),
                     modifier = Modifier
@@ -725,8 +741,8 @@ private fun ChatListView(
             }
         }
         HorizontalDivider(
-            thickness = 1.dp,
-            color = if (useCustomScrim) Color.White.copy(alpha = 0.18f) else vybColors.hairlineBorder
+            thickness = 0.75.dp,
+            color = vybColors.hairlineBorder
         )
 
         Box(
@@ -1117,6 +1133,7 @@ private fun ChatListView(
                                                         text = displayTitle,
                                                         style = MaterialTheme.typography.titleSmall,
                                                         fontWeight = if (unread > 0L) FontWeight.Bold else FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false)
@@ -1202,14 +1219,15 @@ private fun ChatListView(
                                                 if (unread > 0L) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(22.dp)
+                                                            .size(23.dp)
                                                             .clip(CircleShape)
-                                                            .background(vybColors.accentBrush),
+                                                            .background(com.example.ui.theme.VybBadgeGradientBrush),
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
                                                             text = unread.coerceAtMost(99L).toString(),
                                                             style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                                            fontWeight = FontWeight.Bold,
                                                             color = Color.White
                                                         )
                                                     }
@@ -1249,11 +1267,11 @@ private fun ChatListView(
             ?: ChatViewModel.resolveChatDisplayTitle(targetChat, currentUser.userId)
         val ctxAvatar = ctxLivePeer?.avatarUrl?.takeIf { it.isNotBlank() }
             ?: ChatViewModel.resolvePeerAvatar(targetChat, currentUser.userId)
-        val optimisticBuzzPair by chatViewModel.optimisticBuzzDayAndCount.collectAsStateWithLifecycle()
+        val optimisticBuzzByChat by chatViewModel.optimisticBuzzByChat.collectAsStateWithLifecycle()
         val todayKey = ChatViewModel.currentDateKey()
-        val optimisticUsed = optimisticBuzzPair?.takeIf { it.first == todayKey }?.second ?: 0
-        val remainingBuzzes = ChatViewModel.remainingDailyBuzzCount(
-            privateUser = privateUser,
+        val optimisticUsed = optimisticBuzzByChat[targetChat.id]?.takeIf { it.first == todayKey }?.second ?: 0
+        val remainingBuzzes = ChatViewModel.remainingDailyBuzzCountForChat(
+            chat = targetChat,
             messages = emptyList(),
             currentUid = currentUser.userId,
             optimisticUsedToday = optimisticUsed
@@ -1317,68 +1335,46 @@ private fun ChatListView(
     }
 
     deleteDirectConfirmChat?.let { targetChat ->
-        AlertDialog(
-            onDismissRequest = { deleteDirectConfirmChat = null },
-            title = { Text("Eliminar conversación") },
-            text = { Text("Este chat y todo su historial se borrarán de tu cuenta.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        deleteDirectConfirmChat = null
-                        chatViewModel.deleteChat(targetChat.id)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar", color = Color.White)
-                }
+        com.example.ui.components.VybConfirmDialog(
+            title = "Eliminar conversación",
+            message = "Este chat y todo su historial se borrarán de tu cuenta.",
+            confirmText = "Eliminar",
+            icon = Icons.Filled.DeleteOutline,
+            isDestructive = true,
+            onConfirm = {
+                deleteDirectConfirmChat = null
+                chatViewModel.deleteChat(targetChat.id)
             },
-            dismissButton = {
-                TextButton(onClick = { deleteDirectConfirmChat = null }) { Text("Cancelar") }
-            }
+            onDismiss = { deleteDirectConfirmChat = null }
         )
     }
 
     leaveGroupConfirmChat?.let { targetChat ->
-        AlertDialog(
-            onDismissRequest = { leaveGroupConfirmChat = null },
-            title = { Text("Salir del grupo") },
-            text = { Text("Dejarás de recibir mensajes y ubicación en vivo de este grupo.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        leaveGroupConfirmChat = null
-                        chatViewModel.leaveGroup(targetChat.id, currentUser.displayName)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Salir", color = Color.White)
-                }
+        com.example.ui.components.VybConfirmDialog(
+            title = "Salir del grupo",
+            message = "Dejarás de recibir mensajes y ubicación en vivo de este grupo.",
+            confirmText = "Salir",
+            isDestructive = true,
+            onConfirm = {
+                leaveGroupConfirmChat = null
+                chatViewModel.leaveGroup(targetChat.id, currentUser.displayName)
             },
-            dismissButton = {
-                TextButton(onClick = { leaveGroupConfirmChat = null }) { Text("Cancelar") }
-            }
+            onDismiss = { leaveGroupConfirmChat = null }
         )
     }
 
     deleteGroupConfirmChat?.let { targetChat ->
-        AlertDialog(
-            onDismissRequest = { deleteGroupConfirmChat = null },
-            title = { Text("Eliminar grupo") },
-            text = { Text("El grupo se eliminará permanentemente para todos sus integrantes.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        deleteGroupConfirmChat = null
-                        chatViewModel.deleteGroup(targetChat.id)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar grupo", color = Color.White)
-                }
+        com.example.ui.components.VybConfirmDialog(
+            title = "Eliminar grupo",
+            message = "El grupo se eliminará permanentemente para todos sus integrantes.",
+            confirmText = "Eliminar grupo",
+            icon = Icons.Filled.DeleteForever,
+            isDestructive = true,
+            onConfirm = {
+                deleteGroupConfirmChat = null
+                chatViewModel.deleteGroup(targetChat.id)
             },
-            dismissButton = {
-                TextButton(onClick = { deleteGroupConfirmChat = null }) { Text("Cancelar") }
-            }
+            onDismiss = { deleteGroupConfirmChat = null }
         )
     }
 }
@@ -1546,7 +1542,9 @@ private enum class SpotlightMode {
 private enum class RecentMediaFilter(val label: String) {
     ALL("Todos"),
     PHOTOS("Fotos"),
-    VIDEOS("Videos")
+    VIDEOS("Vídeos"),
+    AUDIO("Audio"),
+    DOCS("Docs")
 }
 
 private data class InChatAiLaunchState(
@@ -1621,6 +1619,8 @@ private fun ChatRoomScreen(
     var receiptPreviewLightboxData by remember { mutableStateOf<String?>(null) }
     var permissionDenialFeature by remember { mutableStateOf<PermissionFeature?>(null) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
+    var showMusicShareSheet by remember { mutableStateOf(false) }
+    var activeYouTubeMessageId by remember(chat.id) { mutableStateOf<String?>(null) }
     var showLiveLocationMapSheet by remember { mutableStateOf(false) }
     var pendingLiveDurationMin by remember { mutableStateOf<Int?>(null) }
     var pendingStaticLocationShare by remember { mutableStateOf(false) }
@@ -1649,11 +1649,11 @@ private fun ChatRoomScreen(
 
     val readReceiptsEnabled = privateUser?.readReceipts != false
     val messages = (messagesState as? UiState.Success)?.data ?: emptyList()
-    val optimisticBuzzPair by chatViewModel.optimisticBuzzDayAndCount.collectAsStateWithLifecycle()
+    val optimisticBuzzByChat by chatViewModel.optimisticBuzzByChat.collectAsStateWithLifecycle()
     val todayKey = ChatViewModel.currentDateKey()
-    val optimisticUsedToday = optimisticBuzzPair?.takeIf { it.first == todayKey }?.second ?: 0
-    val remainingBuzzes = ChatViewModel.remainingDailyBuzzCount(
-        privateUser = privateUser,
+    val optimisticUsedToday = optimisticBuzzByChat[chat.id]?.takeIf { it.first == todayKey }?.second ?: 0
+    val remainingBuzzes = ChatViewModel.remainingDailyBuzzCountForChat(
+        chat = chat,
         messages = messages,
         currentUid = currentUser.userId,
         optimisticUsedToday = optimisticUsedToday
@@ -1662,8 +1662,7 @@ private fun ChatRoomScreen(
     val roomShakeY = remember { Animatable(0f) }
     val roomShakeRot = remember { Animatable(0f) }
     val buzzFlashAlpha = remember { Animatable(0f) }
-    var buzzHydratedForChatId by remember(chat.id) { mutableStateOf<String?>(null) }
-    var lastTriggeredBuzzId by remember(chat.id) { mutableStateOf<String?>(null) }
+    var locallyProcessedBuzzIds by remember(chat.id) { mutableStateOf<Set<String>>(emptySet()) }
 
     var voiceStage by remember { mutableStateOf(VoiceDraftStage.IDLE) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -2234,23 +2233,20 @@ private fun ChatRoomScreen(
 
     suspend fun playBuzzShake() = coroutineScope {
         launch {
-            buzzFlashAlpha.snapTo(0.85f)
-            buzzFlashAlpha.animateTo(0f, tween(480, easing = FastOutSlowInEasing))
+            buzzFlashAlpha.snapTo(0.82f)
+            buzzFlashAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
         }
         val impulses = listOf(
-            Triple(22f, -7f, 1.4f),
-            Triple(-22f, 8f, -1.4f),
-            Triple(18f, -6f, 1.1f),
-            Triple(-16f, 5f, -1.0f),
-            Triple(12f, -4f, 0.7f),
-            Triple(-9f, 3f, -0.5f),
-            Triple(5f, -2f, 0.25f),
+            Triple(16f, -4f, 0.95f),
+            Triple(-16f, 4f, -0.95f),
+            Triple(11f, -3f, 0.65f),
+            Triple(-8f, 2f, -0.45f),
             Triple(0f, 0f, 0f)
         )
         impulses.forEach { (tx, ty, rot) ->
-            launch { roomShakeX.animateTo(tx, tween(28)) }
-            launch { roomShakeRot.animateTo(rot, tween(28)) }
-            roomShakeY.animateTo(ty, tween(28))
+            launch { roomShakeX.animateTo(tx, tween(32, easing = FastOutSlowInEasing)) }
+            launch { roomShakeRot.animateTo(rot, tween(32, easing = FastOutSlowInEasing)) }
+            roomShakeY.animateTo(ty, tween(32, easing = FastOutSlowInEasing))
         }
     }
 
@@ -2260,7 +2256,7 @@ private fun ChatRoomScreen(
         if (remainingBuzzes <= 0) {
             Toast.makeText(
                 context,
-                "Ya usaste tus 2 bips disponibles de hoy.",
+                "Ya usaste tus 3 bips de hoy en este chat.",
                 Toast.LENGTH_SHORT
             ).show()
             return
@@ -2268,7 +2264,11 @@ private fun ChatRoomScreen(
         chatViewModel.sendBuzz(
             chat = chat,
             sender = currentUser,
-            currentPrivateUser = privateUser
+            currentPrivateUser = privateUser,
+            onSent = {
+                triggerMessengerBuzzVibration(context)
+                scope.launch { playBuzzShake() }
+            }
         )
     }
 
@@ -2289,19 +2289,26 @@ private fun ChatRoomScreen(
         }
     }
 
-    // Trigger Messenger Buzz vibration + damped shake only for newly sent/arriving buzzes
-    LaunchedEffect(messagesState, messages, chat.id) {
+    // Persist buzzProcessedBy in Firestore so old Bips NEVER re-trigger vibration on chat reopen
+    LaunchedEffect(messagesState, messages, chat.id, currentUser.userId) {
         if (messagesState !is UiState.Success) return@LaunchedEffect
-        val newestBuzz = messages.lastOrNull {
-            it.messageType == "buzz" && it.deletedForEveryone != true
+        val unprocessedBuzzes = messages.filter { msg ->
+            msg.messageType == "buzz" &&
+                msg.deletedForEveryone != true &&
+                msg.senderId != currentUser.userId &&
+                currentUser.userId !in msg.buzzProcessedBy &&
+                msg.id !in locallyProcessedBuzzIds
         }
-        if (buzzHydratedForChatId != chat.id) {
-            buzzHydratedForChatId = chat.id
-            lastTriggeredBuzzId = newestBuzz?.id
-            return@LaunchedEffect
+        if (unprocessedBuzzes.isEmpty()) return@LaunchedEffect
+
+        val idsToMark = unprocessedBuzzes.map { it.id }
+        locallyProcessedBuzzIds = locallyProcessedBuzzIds + idsToMark
+        chatViewModel.markBuzzMessagesProcessed(chat.id, idsToMark)
+
+        val newestFreshBuzz = unprocessedBuzzes.lastOrNull { msg ->
+            ChatViewModel.shouldTriggerBuzzAlert(msg, currentUser.userId)
         }
-        if (newestBuzz != null && newestBuzz.id != lastTriggeredBuzzId) {
-            lastTriggeredBuzzId = newestBuzz.id
+        if (newestFreshBuzz != null) {
             triggerMessengerBuzzVibration(context)
             playBuzzShake()
         }
@@ -2378,8 +2385,12 @@ private fun ChatRoomScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Top bar
-        Surface(color = MaterialTheme.colorScheme.background) {
+        // Top bar dynamically harmonized with Light/AMOLED mode & active global theme
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(vybColors.headerSurfaceBrush)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2507,247 +2518,116 @@ private fun ChatRoomScreen(
                         Icon(Icons.Filled.Videocam, contentDescription = "Videollamada grupal")
                     }
                 }
-                Box {
-                    IconButton(
-                        onClick = { showChatOptionsMenu = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("chat_options_menu_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Herramientas y opciones del chat",
-                            tint = vybColors.secondaryText
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showChatOptionsMenu,
+                IconButton(
+                    onClick = { showChatOptionsMenu = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_options_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Herramientas y opciones del chat",
+                        tint = vybColors.secondaryText
+                    )
+                }
+                if (showChatOptionsMenu) {
+                    val isBuzzLocked = remainingBuzzes <= 0
+                    VybLiquidGlassMenu(
                         onDismissRequest = { showChatOptionsMenu = false },
-                        shape = RoundedCornerShape(22.dp),
-                        containerColor = if (vybColors.isDark) {
-                            Color(0xFF0E1424).copy(alpha = 0.80f)
-                        } else {
-                            Color(0xFFFDFEFF).copy(alpha = 0.86f)
-                        },
-                        tonalElevation = 0.dp,
-                        shadowElevation = 10.dp,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (vybColors.isDark) {
-                                Color.White.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .widthIn(min = 244.dp)
-                            .testTag("chat_options_dropdown")
-                    ) {
-                        @Composable
-                        fun MenuIconBadge(
-                            icon: androidx.compose.ui.graphics.vector.ImageVector,
-                            tint: Color,
-                            bg: Color = tint.copy(alpha = if (vybColors.isDark) 0.18f else 0.13f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(bg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
+                        contentTestTag = "chat_options_dropdown"
+                    ) { dismissAnimated ->
+                        com.example.ui.components.VybSheetCategoryLabel(title = "Acción rápida")
 
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        text = "Bip rápido",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (remainingBuzzes > 0) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText
-                                    )
-                                    Text(
-                                        text = "$remainingBuzzes/2 disponibles hoy",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = vybColors.secondaryText
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = if (!isBuzzLocked) Icons.Filled.Bolt else Icons.Filled.Lock,
+                            label = "Bip",
+                            iconTint = if (!isBuzzLocked) MaterialTheme.colorScheme.primary else vybColors.secondaryText,
+                            enabled = !isBuzzLocked,
+                            modifier = Modifier.testTag("chat_menu_buzz"),
+                            onClick = {
+                                dismissAnimated { requestSendBuzz() }
+                            }
+                        )
+
+                        com.example.ui.components.VybSheetSectionDivider()
+                        com.example.ui.components.VybSheetCategoryLabel(title = "Pagos e inteligencia")
+
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.AutoMirrored.Filled.CallSplit,
+                            label = "Dividir cuenta",
+                            iconTint = vybColors.sageGreen,
+                            modifier = Modifier.testTag("chat_menu_bill_split"),
+                            onClick = {
+                                dismissAnimated { showBillSplitterSheet = true }
+                            }
+                        )
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Filled.DocumentScanner,
+                            label = "Escanear factura",
+                            iconTint = Color(0xFFF59E0B),
+                            modifier = Modifier.testTag("chat_menu_receipt"),
+                            onClick = {
+                                dismissAnimated {
+                                    assistantViewModel.clearTools()
+                                    inChatAiState = InChatAiLaunchState(mode = InChatAiMode.RECEIPT)
+                                }
+                            }
+                        )
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Filled.Tune,
+                            label = "Tono IA",
+                            iconTint = vybColors.linkAccent,
+                            modifier = Modifier.testTag("chat_menu_tone"),
+                            onClick = {
+                                dismissAnimated {
+                                    assistantViewModel.clearTools()
+                                    inChatAiState = InChatAiLaunchState(
+                                        mode = InChatAiMode.TONE,
+                                        draft = messageDraft
                                     )
                                 }
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Filled.Bolt,
-                                    tint = if (remainingBuzzes > 0) MaterialTheme.colorScheme.primary else vybColors.secondaryText
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            enabled = remainingBuzzes > 0,
+                            }
+                        )
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Filled.AutoAwesome,
+                            label = "Resumen IA",
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.testTag("chat_menu_summary"),
                             onClick = {
-                                showChatOptionsMenu = false
-                                requestSendBuzz()
-                            },
-                            modifier = Modifier.testTag("chat_menu_buzz")
+                                dismissAnimated {
+                                    assistantViewModel.clearTools()
+                                    inChatAiState = InChatAiLaunchState(mode = InChatAiMode.SUMMARY)
+                                }
+                            }
                         )
-                        HorizontalDivider(
-                            thickness = 0.75.dp,
-                            color = vybColors.hairlineBorder,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Dividir cuenta",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Filled.CallSplit,
-                                    tint = vybColors.sageGreen
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+
+                        com.example.ui.components.VybSheetSectionDivider()
+                        com.example.ui.components.VybSheetCategoryLabel(title = "Personalización")
+
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Outlined.Wallpaper,
+                            label = "Fondo de chat",
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("chat_menu_wallpaper"),
                             onClick = {
-                                showChatOptionsMenu = false
-                                showBillSplitterSheet = true
-                            },
-                            modifier = Modifier.testTag("chat_menu_bill_split")
+                                dismissAnimated { showChatWallpaperSheet = true }
+                            }
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Escanear factura",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Filled.DocumentScanner,
-                                    tint = Color(0xFFF59E0B)
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            onClick = {
-                                showChatOptionsMenu = false
-                                assistantViewModel.clearTools()
-                                inChatAiState = InChatAiLaunchState(mode = InChatAiMode.RECEIPT)
-                            },
-                            modifier = Modifier.testTag("chat_menu_receipt")
-                        )
-                        HorizontalDivider(
-                            thickness = 0.75.dp,
-                            color = vybColors.hairlineBorder,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Tono IA",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Filled.Tune,
-                                    tint = vybColors.linkAccent
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            onClick = {
-                                showChatOptionsMenu = false
-                                assistantViewModel.clearTools()
-                                inChatAiState = InChatAiLaunchState(
-                                    mode = InChatAiMode.TONE,
-                                    draft = messageDraft
-                                )
-                            },
-                            modifier = Modifier.testTag("chat_menu_tone")
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Resumen IA",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Filled.AutoAwesome,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            onClick = {
-                                showChatOptionsMenu = false
-                                assistantViewModel.clearTools()
-                                inChatAiState = InChatAiLaunchState(mode = InChatAiMode.SUMMARY)
-                            },
-                            modifier = Modifier.testTag("chat_menu_summary")
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Fondo de chat",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            leadingIcon = {
-                                MenuIconBadge(
-                                    icon = Icons.Outlined.Wallpaper,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            onClick = {
-                                showChatOptionsMenu = false
-                                showChatWallpaperSheet = true
-                            },
-                            modifier = Modifier.testTag("chat_menu_wallpaper")
-                        )
+
                         if (canDeleteChat) {
-                            HorizontalDivider(
-                                thickness = 0.75.dp,
-                                color = vybColors.hairlineBorder,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            com.example.ui.components.VybSheetSectionDivider()
+                            com.example.ui.components.VybSheetCategoryLabel(
+                                title = "Gestión de la conversación",
+                                isDanger = false
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Eliminar conversación",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                leadingIcon = {
-                                    MenuIconBadge(
-                                        icon = Icons.Filled.DeleteOutline,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            com.example.ui.components.VybSheetActionRow(
+                                icon = Icons.Filled.DeleteOutline,
+                                label = "Eliminar conversación",
+                                isDestructive = true,
+                                modifier = Modifier.testTag("chat_delete_menu_item"),
                                 onClick = {
-                                    showChatOptionsMenu = false
-                                    showDeleteChatDialog = true
-                                },
-                                modifier = Modifier.testTag("chat_delete_menu_item")
+                                    dismissAnimated { showDeleteChatDialog = true }
+                                }
                             )
                         }
                     }
@@ -3062,8 +2942,19 @@ private fun ChatRoomScreen(
                                             downloadingAudioIds = downloadingAudioIds,
                                             downloadingDocIds = downloadingDocIds,
                                             isSpotlightPreview = false,
+                                            activeYouTubeMessageId = activeYouTubeMessageId,
+                                            onToggleYouTubePlay = { targetId ->
+                                                if (targetId != null && activePlaybackKey != null) {
+                                                    playbackManager.stop()
+                                                    activePlaybackKey = null
+                                                    playbackProgress = 0f
+                                                    playbackPositionSec = 0
+                                                }
+                                                activeYouTubeMessageId = targetId
+                                            },
                                             loadFullMediaFile = loadFullMediaFile,
                                             onToggleAudioPlay = { audioMsg ->
+                                                activeYouTubeMessageId = null
                                                 val mediaId = audioMsg.mediaId
                                                 if (mediaId.isNullOrBlank()) {
                                                     Toast.makeText(context, "Audio no disponible.", Toast.LENGTH_SHORT).show()
@@ -3476,7 +3367,7 @@ private fun ChatRoomScreen(
                             val isBombArmed = selectedBombSec != null
                             val bombBg = when {
                                 isBombArmed -> Color(0xFF4F46E5).copy(alpha = if (vybColors.isDark) 0.28f else 0.14f)
-                                showBombTimerPicker -> VybElectricBlue.copy(alpha = 0.12f)
+                                showBombTimerPicker -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                 else -> Color.Transparent
                             }
                             val bombStrokeColor = when {
@@ -3505,7 +3396,7 @@ private fun ChatRoomScreen(
                                         )
                                         showBombTimerPicker -> BorderStroke(
                                             0.75.dp,
-                                            VybElectricBlue.copy(alpha = 0.45f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                         )
                                         else -> null
                                     },
@@ -3780,7 +3671,7 @@ private fun ChatRoomScreen(
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = vybColors.subtleSurface,
-                        border = BorderStroke(0.75.dp, VybElectricBlue.copy(alpha = 0.4f)),
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -3805,7 +3696,7 @@ private fun ChatRoomScreen(
                                 Icon(
                                     imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
-                                    tint = VybElectricBlue
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -3833,11 +3724,11 @@ private fun ChatRoomScreen(
                                     seedKey = previewFile?.name ?: "voice_preview_$previewDurationSec",
                                     progress = if (isPreviewPlaying) playbackProgress else 0f,
                                     isPlaying = isPreviewPlaying,
-                                    activeBarColor = VybElectricBlue,
+                                    activeBarColor = MaterialTheme.colorScheme.primary,
                                     inactiveBarColor = if (vybColors.isDark) {
                                         Color.White.copy(alpha = 0.24f)
                                     } else {
-                                        VybElectricBlue.copy(alpha = 0.24f)
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                                     },
                                     onSeek = { fraction ->
                                         if (previewFile != null) {
@@ -4231,27 +4122,25 @@ private fun ChatRoomScreen(
         }
     }
 
-        // Matte steel-blue & crisp white expanding ripple during Bip shockwave (zero neon glare)
+        // Smooth theme-tinted expanding ripple during Bip pulse (GPU-lightweight)
         if (buzzFlashAlpha.value > 0.01f) {
+            val bipPulseAccent = MaterialTheme.colorScheme.primary
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val a = buzzFlashAlpha.value
                 val progress = (1f - a).coerceIn(0f, 1f)
                 val center = Offset(size.width * 0.5f, size.height * 0.46f)
-                val maxR = size.maxDimension * 0.62f
+                val maxR = size.maxDimension * 0.56f
                 drawCircle(
-                    color = Color(0xFF4A6FA5).copy(alpha = 0.24f * a),
-                    radius = maxR * (0.28f + 0.72f * progress),
+                    color = bipPulseAccent.copy(alpha = 0.24f * a),
+                    radius = maxR * (0.24f + 0.76f * progress),
                     center = center,
-                    style = Stroke(width = 3.dp.toPx())
+                    style = Stroke(width = 2.6.dp.toPx())
                 )
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.22f * a),
-                    radius = maxR * (0.14f + 0.54f * progress),
+                    color = Color.White.copy(alpha = 0.20f * a),
+                    radius = maxR * (0.14f + 0.50f * progress),
                     center = center,
-                    style = Stroke(width = 1.8.dp.toPx())
-                )
-                drawRect(
-                    color = Color(0xFF4A6FA5).copy(alpha = 0.14f * a)
+                    style = Stroke(width = 1.6.dp.toPx())
                 )
             }
         }
@@ -4383,6 +4272,10 @@ private fun ChatRoomScreen(
                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 }
             },
+            onPickMusic = {
+                showAttachmentSheet = false
+                showMusicShareSheet = true
+            },
             onPickDocument = {
                 documentPicker.launch(arrayOf("*/*"))
             },
@@ -4400,8 +4293,37 @@ private fun ChatRoomScreen(
             },
             onSelectRecentMedia = { recentMsg ->
                 showAttachmentSheet = false
-                activeLightboxMsgId = recentMsg.id
+                if (recentMsg.messageType == "media") {
+                    activeLightboxMsgId = recentMsg.id
+                } else {
+                    Toast.makeText(
+                        context,
+                        recentMsg.documentName?.ifBlank { null }
+                            ?: recentMsg.text.ifBlank { "Archivo reciente en este chat" },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
+        )
+    }
+
+    if (showMusicShareSheet) {
+        VybMusicShareBottomSheet(
+            onSendYouTubeLink = { musicMessage ->
+                showMusicShareSheet = false
+                chatViewModel.sendMessageOrCommand(
+                    chat = chat,
+                    sender = currentUser,
+                    senderPhone = privateUser?.phone,
+                    rawText = musicMessage,
+                    senderBank = "",
+                    onMentionAssistant = {}
+                )
+            },
+            onPickLocalAudioFile = {
+                documentPicker.launch(arrayOf("audio/*"))
+            },
+            onDismiss = { showMusicShareSheet = false }
         )
     }
 
@@ -4432,26 +4354,17 @@ private fun ChatRoomScreen(
     }
 
     confirmDeleteMsg?.let { targetMsg ->
-        AlertDialog(
-            onDismissRequest = { confirmDeleteMsg = null },
-            title = { Text("Eliminar para ambos") },
-            text = {
-                Text("¿Deseas eliminar este mensaje para ambos usuarios? Se borrará el contenido y ninguno podrá leerlo.")
+        com.example.ui.components.VybConfirmDialog(
+            title = "Eliminar para ambos",
+            message = "¿Deseas eliminar este mensaje para ambos usuarios? Se borrará el contenido y ninguno podrá leerlo.",
+            confirmText = "Eliminar para todos",
+            icon = Icons.Filled.DeleteOutline,
+            isDestructive = true,
+            onConfirm = {
+                chatViewModel.deleteMessageForEveryone(chat.id, targetMsg)
+                confirmDeleteMsg = null
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        chatViewModel.deleteMessageForEveryone(chat.id, targetMsg)
-                        confirmDeleteMsg = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar para todos", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteMsg = null }) { Text("Cancelar") }
-            }
+            onDismiss = { confirmDeleteMsg = null }
         )
     }
 
@@ -4818,7 +4731,7 @@ private fun BombTimerSelectorBar(
             border = BorderStroke(
                 width = 1.dp,
                 color = if (selectedSeconds != null) {
-                    VybElectricBlue.copy(alpha = 0.72f)
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
                 } else {
                     vybColors.incomingBubbleBorder
                 }
@@ -4957,7 +4870,7 @@ private fun BombTimerPill(
     val vybColors = LocalVybColors.current
     val bgColor = when {
         selected && isAccent -> Color(0xFF4F46E5)
-        selected -> VybElectricBlue.copy(alpha = 0.18f)
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
         else -> vybColors.nestedSurface
     }
     val textColor = when {
@@ -5591,7 +5504,9 @@ private fun ChatMessageBubbleBody(
     isUnlockingAnimation: Boolean = false,
     isSenderQuickPreviewVisible: Boolean = false,
     onToggleSenderQuickPreview: () -> Unit = {},
-    onTapLockedCapsule: () -> Unit = {}
+    onTapLockedCapsule: () -> Unit = {},
+    activeYouTubeMessageId: String? = null,
+    onToggleYouTubePlay: (String?) -> Unit = {}
 ) {
     val vybColors = LocalVybColors.current
     when (msg.messageType) {
@@ -6166,10 +6081,35 @@ private fun ChatMessageBubbleBody(
                                         }
                                     }
                                     else -> {
-                                        QuotedOrPlainMessageText(
-                                            rawText = displayBodyText,
-                                            useDarkGlassForeground = useDarkGlassForeground
-                                        )
+                                        val ytLink = remember(displayBodyText) {
+                                            YouTubeLinkParser.extractFirst(displayBodyText)
+                                        }
+                                        if (ytLink != null) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (ytLink.accompanyingText.isNotBlank()) {
+                                                    QuotedOrPlainMessageText(
+                                                        rawText = ytLink.accompanyingText,
+                                                        useDarkGlassForeground = useDarkGlassForeground
+                                                    )
+                                                }
+                                                YouTubeInlineChatCard(
+                                                    link = ytLink,
+                                                    isPlaying = !isSpotlightPreview && activeYouTubeMessageId == msg.id,
+                                                    isMine = useDarkGlassForeground,
+                                                    onStartPlaying = {
+                                                        if (!isSpotlightPreview) onToggleYouTubePlay(msg.id)
+                                                    },
+                                                    onStopPlaying = {
+                                                        if (!isSpotlightPreview) onToggleYouTubePlay(null)
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            QuotedOrPlainMessageText(
+                                                rawText = displayBodyText,
+                                                useDarkGlassForeground = useDarkGlassForeground
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -6832,6 +6772,7 @@ private fun AttachmentOptionsSheet(
     onPickVideos: () -> Unit,
     onOpenSystemGallery: () -> Unit,
     onOpenCamera: () -> Unit,
+    onPickMusic: () -> Unit,
     onPickDocument: () -> Unit,
     onShareLocation: () -> Unit,
     onPickContact: () -> Unit,
@@ -6842,27 +6783,40 @@ private fun AttachmentOptionsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var mediaFilter by remember { mutableStateOf(RecentMediaFilter.ALL) }
 
-    val recentMedia = remember(recentMessages, mediaFilter) {
+    fun ChatMessage.isAudioItem(): Boolean {
+        if (messageType == "audio") return true
+        if (messageType != "document") return false
+        val mime = documentMimeType.orEmpty().lowercase()
+        val name = documentName.orEmpty().lowercase()
+        return mime.startsWith("audio/") ||
+            name.endsWith(".mp3") || name.endsWith(".m4a") ||
+            name.endsWith(".wav") || name.endsWith(".ogg") ||
+            name.endsWith(".aac") || name.endsWith(".flac")
+    }
+
+    val recentItems = remember(recentMessages, mediaFilter) {
         recentMessages
             .asReversed()
             .filter { msg ->
-                msg.deletedForEveryone != true &&
-                    msg.messageType == "media" &&
-                    (msg.mediaType == "image" || msg.mediaType == "video") &&
-                    when (mediaFilter) {
-                        RecentMediaFilter.ALL -> true
-                        RecentMediaFilter.PHOTOS -> msg.mediaType == "image"
-                        RecentMediaFilter.VIDEOS -> msg.mediaType == "video"
-                    }
+                if (msg.deletedForEveryone == true) return@filter false
+                val isPhoto = msg.messageType == "media" && msg.mediaType == "image"
+                val isVideo = msg.messageType == "media" && msg.mediaType == "video"
+                val isAudio = msg.isAudioItem()
+                val isDoc = msg.messageType == "document" && !isAudio
+                when (mediaFilter) {
+                    RecentMediaFilter.ALL -> isPhoto || isVideo || isAudio || isDoc
+                    RecentMediaFilter.PHOTOS -> isPhoto
+                    RecentMediaFilter.VIDEOS -> isVideo
+                    RecentMediaFilter.AUDIO -> isAudio
+                    RecentMediaFilter.DOCS -> isDoc
+                }
             }
     }
 
-    ModalBottomSheet(
+    com.example.ui.components.VybActionBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        showNeonBottomGlow = true,
         modifier = Modifier.testTag("chat_attachment_sheet")
     ) {
         Box(
@@ -6873,22 +6827,41 @@ private fun AttachmentOptionsSheet(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Compartir en este chat",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Multimedia, herramientas y acciones rápidas",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Compartir en VYB",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Elige el tipo de contenido o un archivo reciente",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = vybColors.secondaryText
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Cerrar panel de compartir",
+                            tint = vybColors.secondaryText
+                        )
+                    }
                 }
 
                 if (isBusy) {
@@ -6900,7 +6873,7 @@ private fun AttachmentOptionsSheet(
                     )
                 }
 
-                // Clean Material 3 3x3 rounded tonal action cards
+                // Modern Dark Navy 8-card grid (3 + 3 + 2 balanced)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -6909,15 +6882,15 @@ private fun AttachmentOptionsSheet(
                         AttachmentTileButton(
                             icon = Icons.Filled.PhotoLibrary,
                             label = "Fotos",
-                            tint = VybElectricBlue,
+                            tint = Color(0xFF3B82F6),
                             testTag = "attach_photos",
                             onClick = onPickPhotos,
                             modifier = Modifier.weight(1f)
                         )
                         AttachmentTileButton(
                             icon = Icons.Filled.VideoLibrary,
-                            label = "Videos",
-                            tint = VybViolet,
+                            label = "Vídeos",
+                            tint = Color(0xFF8B5CF6),
                             testTag = "attach_videos",
                             onClick = onPickVideos,
                             modifier = Modifier.weight(1f)
@@ -6925,7 +6898,7 @@ private fun AttachmentOptionsSheet(
                         AttachmentTileButton(
                             icon = Icons.Filled.CameraAlt,
                             label = "Cámara",
-                            tint = VybPink,
+                            tint = Color(0xFFEC4899),
                             testTag = "attach_camera",
                             onClick = onOpenCamera,
                             modifier = Modifier.weight(1f)
@@ -6937,6 +6910,14 @@ private fun AttachmentOptionsSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AttachmentTileButton(
+                            icon = Icons.Filled.MusicNote,
+                            label = "Música",
+                            tint = Color(0xFFA855F7),
+                            testTag = "attach_music",
+                            onClick = onPickMusic,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
                             icon = Icons.Filled.Description,
                             label = "Documentos",
                             tint = Color(0xFF6366F1),
@@ -6947,17 +6928,9 @@ private fun AttachmentOptionsSheet(
                         AttachmentTileButton(
                             icon = Icons.Filled.LocationOn,
                             label = "Ubicación",
-                            tint = vybColors.sageGreen,
+                            tint = Color(0xFF22C55E),
                             testTag = "attach_location",
                             onClick = onShareLocation,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.Contacts,
-                            label = "Contacto",
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "attach_contact",
-                            onClick = onPickContact,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -6967,31 +6940,37 @@ private fun AttachmentOptionsSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AttachmentTileButton(
+                            icon = Icons.Filled.Contacts,
+                            label = "Contactos",
+                            tint = Color(0xFF0EA5E9),
+                            testTag = "attach_contact",
+                            onClick = onPickContact,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AttachmentTileButton(
                             icon = Icons.Filled.Poll,
                             label = "Encuestas",
-                            tint = Color(0xFFD99B4E),
+                            tint = Color(0xFFF59E0B),
                             testTag = "attach_poll",
                             onClick = onCreatePoll,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.weight(1f))
-                        Spacer(Modifier.weight(1f))
                     }
                 }
 
                 HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    thickness = 0.8.dp,
+                    color = vybColors.hairlineBorder.copy(alpha = 0.72f)
                 )
 
-                // Recent chat media & full gallery launcher
+                // Recent VYB files section with content-type filters
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Recientes en este chat",
+                        text = "Archivos recientes",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -7003,32 +6982,66 @@ private fun AttachmentOptionsSheet(
                         Icon(
                             imageVector = Icons.Filled.PermMedia,
                             contentDescription = null,
+                            tint = vybColors.linkAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(5.dp))
-                        Text("Galería completa")
+                        Text(
+                            text = "Galería completa",
+                            color = vybColors.linkAccent,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(RecentMediaFilter.entries) { f ->
-                        FilterChip(
-                            selected = mediaFilter == f,
-                            onClick = { mediaFilter = f },
-                            label = { Text(f.label, style = MaterialTheme.typography.labelMedium) }
-                        )
+                        val selected = mediaFilter == f
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .then(
+                                    if (selected) {
+                                        Modifier.background(vybColors.accentBrush)
+                                    } else {
+                                        Modifier
+                                            .background(vybColors.tileSurface)
+                                            .border(
+                                                width = 0.8.dp,
+                                                color = vybColors.hairlineBorder,
+                                                shape = RoundedCornerShape(999.dp)
+                                            )
+                                    }
+                                )
+                                .clickable { mediaFilter = f }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .testTag("recent_filter_${f.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = f.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else vybColors.secondaryText
+                            )
+                        }
                     }
                 }
 
-                if (recentMedia.isEmpty()) {
+                if (recentItems.isEmpty()) {
                     Surface(
-                        onClick = onOpenSystemGallery,
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        onClick = {
+                            when (mediaFilter) {
+                                RecentMediaFilter.AUDIO -> onPickMusic()
+                                RecentMediaFilter.DOCS -> onPickDocument()
+                                else -> onOpenSystemGallery()
+                            }
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = vybColors.tileSurface,
+                        border = BorderStroke(0.8.dp, vybColors.hairlineBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 24.dp)
+                            .padding(bottom = 12.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -7039,93 +7052,154 @@ private fun AttachmentOptionsSheet(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)),
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(vybColors.accentBrush),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.PermMedia,
+                                    imageVector = when (mediaFilter) {
+                                        RecentMediaFilter.AUDIO -> Icons.Filled.MusicNote
+                                        RecentMediaFilter.DOCS -> Icons.Filled.Description
+                                        else -> Icons.Filled.PermMedia
+                                    },
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Sin archivos recientes en el chat",
+                                    text = "Sin archivos recientes (${mediaFilter.label})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Toca para abrir la galería completa",
+                                    text = when (mediaFilter) {
+                                        RecentMediaFilter.AUDIO -> "Toca para elegir un archivo de música"
+                                        RecentMediaFilter.DOCS -> "Toca para seleccionar un documento"
+                                        else -> "Toca para explorar fotos y vídeos"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = vybColors.secondaryText
                                 )
                             }
                         }
                     }
                 } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 104.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 160.dp, max = 340.dp)
-                            .padding(bottom = 20.dp)
+                            .padding(bottom = 12.dp)
                             .testTag("attach_recent_media_grid")
                     ) {
-                        gridItems(recentMedia, key = { it.id }) { mediaMsg ->
-                            val preview = mediaMsg.mediaPreviewData
-                            val cachedBmp = remember(preview) {
-                                preview?.let { BitmapMemoryCache.getCached(it, maxDim = 360) }
-                            }
-                            val thumbBmp by produceState(initialValue = cachedBmp, key1 = preview) {
-                                value = preview?.let { BitmapMemoryCache.decodeDataUriCached(it, maxDim = 360) }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable { onSelectRecentMedia(mediaMsg) }
-                                    .testTag("recent_media_tile_${mediaMsg.id}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val bmp = thumbBmp
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = mediaMsg.text.ifBlank { "Archivo multimedia reciente" },
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (mediaMsg.mediaType == "video") Icons.Filled.PlayCircleFilled else Icons.Filled.PhotoLibrary,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                }
-                                if (mediaMsg.mediaType == "video") {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.55f),
+                        items(recentItems.take(16), key = { it.id }) { itemMsg ->
+                            val isAudio = itemMsg.isAudioItem()
+                            val isDoc = itemMsg.messageType == "document" && !isAudio
+                            if (isAudio || isDoc) {
+                                Surface(
+                                    onClick = { onSelectRecentMedia(itemMsg) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = vybColors.tileSurface,
+                                    border = BorderStroke(0.8.dp, vybColors.hairlineBorder),
+                                    modifier = Modifier
+                                        .width(126.dp)
+                                        .height(104.dp)
+                                        .testTag("recent_media_tile_${itemMsg.id}")
+                                ) {
+                                    Column(
                                         modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(6.dp)
+                                            .fillMaxSize()
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.PlayArrow,
-                                            contentDescription = "Video",
-                                            tint = Color.White,
+                                        Box(
                                             modifier = Modifier
-                                                .padding(4.dp)
-                                                .size(16.dp)
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    (if (isAudio) Color(0xFFA855F7) else Color(0xFF6366F1))
+                                                        .copy(alpha = 0.22f)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isAudio) Icons.Filled.MusicNote else Icons.Filled.Description,
+                                                contentDescription = null,
+                                                tint = if (isAudio) Color(0xFFC084FC) else Color(0xFF818CF8),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = itemMsg.documentName?.ifBlank { null }
+                                                    ?: if (itemMsg.messageType == "audio") "Nota de voz" else "Archivo",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (isAudio) "Audio" else "Documento",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = vybColors.secondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val preview = itemMsg.mediaPreviewData
+                                val cachedBmp = remember(preview) {
+                                    preview?.let { BitmapMemoryCache.getCached(it, maxDim = 360) }
+                                }
+                                val thumbBmp by produceState(initialValue = cachedBmp, key1 = preview) {
+                                    value = preview?.let { BitmapMemoryCache.decodeDataUriCached(it, maxDim = 360) }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(104.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(vybColors.tileSurface)
+                                        .border(0.8.dp, vybColors.hairlineBorder, RoundedCornerShape(16.dp))
+                                        .clickable { onSelectRecentMedia(itemMsg) }
+                                        .testTag("recent_media_tile_${itemMsg.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val bmp = thumbBmp
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = itemMsg.text.ifBlank { "Archivo multimedia reciente" },
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
                                         )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (itemMsg.mediaType == "video") Icons.Filled.PlayCircleFilled else Icons.Filled.PhotoLibrary,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                    if (itemMsg.mediaType == "video") {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.65f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = "Vídeo",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .padding(4.dp)
+                                                    .size(15.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -7147,39 +7221,51 @@ private fun AttachmentTileButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    val vybColors = LocalVybColors.current
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = vybColors.tileSurface,
         border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.72f else 0.35f)
+            width = 0.85.dp,
+            color = if (vybColors.isDark) {
+                vybColors.hairlineBorder.copy(alpha = if (enabled) 0.90f else 0.40f)
+            } else {
+                vybColors.hairlineBorder
+            }
         ),
         modifier = modifier
-            .heightIn(min = 90.dp)
+            .heightIn(min = 96.dp)
             .alpha(if (enabled) 1f else 0.52f)
             .testTag(testTag)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.16f)),
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                tint.copy(alpha = if (vybColors.isDark) 0.95f else 0.90f),
+                                tint.copy(alpha = if (vybColors.isDark) 0.68f else 0.72f)
+                            )
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = tint,
-                    modifier = Modifier.size(22.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(23.dp)
                 )
             }
             Text(
@@ -7203,7 +7289,10 @@ private fun ContactShareDialog(
     val vybColors = LocalVybColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Compartir contacto") },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = vybColors.sheetSurface,
+        tonalElevation = 0.dp,
+        title = { Text("Compartir contacto", fontWeight = FontWeight.Bold) },
         text = {
             if (contacts.isEmpty()) {
                 Text(
@@ -7328,7 +7417,7 @@ private fun PollCreateDialog(
             Button(
                 onClick = { onCreatePoll(question, validOptions) },
                 enabled = isValid,
-                colors = ButtonDefaults.buttonColors(containerColor = VybElectricBlue),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 modifier = Modifier.testTag("poll_send_button")
             ) {
                 Text("Publicar encuesta", color = Color.White)

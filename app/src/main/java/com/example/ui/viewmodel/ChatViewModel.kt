@@ -106,8 +106,9 @@ class ChatViewModel(
     private val _sinpeConfettiTrigger = MutableStateFlow(0)
     val sinpeConfettiTrigger: StateFlow<Int> = _sinpeConfettiTrigger.asStateFlow()
 
-    private val _optimisticBuzzDayAndCount = MutableStateFlow<Pair<String, Int>?>(null)
-    val optimisticBuzzDayAndCount: StateFlow<Pair<String, Int>?> = _optimisticBuzzDayAndCount.asStateFlow()
+    private val _optimisticBuzzByChat = MutableStateFlow<Map<String, Pair<String, Int>>>(emptyMap())
+    val optimisticBuzzByChat: StateFlow<Map<String, Pair<String, Int>>> = _optimisticBuzzByChat.asStateFlow()
+    private val inFlightBuzzProcessedIds = mutableSetOf<String>()
 
     private val _peerProfiles = MutableStateFlow<Map<String, PublicUser>>(emptyMap())
     val peerProfiles: StateFlow<Map<String, PublicUser>> = _peerProfiles.asStateFlow()
@@ -1275,11 +1276,15 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             val today = currentDateKey()
-            val currentMessages = (messagesState.value as? UiState.Success)?.data ?: emptyList()
-            val priorOptimistic = _optimisticBuzzDayAndCount.value
+            val currentMessages = if (selectedChatId.value == chat.id) {
+                (messagesState.value as? UiState.Success)?.data ?: emptyList()
+            } else {
+                emptyList()
+            }
+            val priorOptimistic = _optimisticBuzzByChat.value[chat.id]
                 ?.takeIf { it.first == today }?.second ?: 0
-            val usedBeforeSend = usedDailyBuzzCount(
-                privateUser = currentPrivateUser,
+            val usedBeforeSend = usedDailyBuzzCountForChat(
+                chat = chat,
                 messages = currentMessages,
                 currentUid = currentUserId,
                 optimisticUsedToday = priorOptimistic
@@ -1287,14 +1292,31 @@ class ChatViewModel(
             val res = chatRepository.sendBuzzMessage(chat, sender)
             if (res.isSuccess) {
                 val nextUsed = (usedBeforeSend + 1).coerceAtMost(MAX_BUZZ_PER_DAY.toInt())
-                _optimisticBuzzDayAndCount.value = today to nextUsed
+                _optimisticBuzzByChat.value = _optimisticBuzzByChat.value + (chat.id to (today to nextUsed))
                 onSent()
             } else {
                 val msg = res.exceptionOrNull()?.localizedMessage ?: "No se pudo enviar el bip."
-                if (msg.contains("2 bips", ignoreCase = true) || msg.contains("2 zumbidos", ignoreCase = true)) {
-                    _optimisticBuzzDayAndCount.value = today to MAX_BUZZ_PER_DAY.toInt()
+                if (msg.contains("3 bips", ignoreCase = true) ||
+                    msg.contains("2 bips", ignoreCase = true) ||
+                    msg.contains("zumbidos", ignoreCase = true)
+                ) {
+                    _optimisticBuzzByChat.value = _optimisticBuzzByChat.value +
+                        (chat.id to (today to MAX_BUZZ_PER_DAY.toInt()))
                 }
                 _errorMessage.value = msg
+            }
+        }
+    }
+
+    fun markBuzzMessagesProcessed(chatId: String, messageIds: List<String>) {
+        val pending = messageIds.filter { id ->
+            id.isNotBlank() && inFlightBuzzProcessedIds.add("$chatId:$id")
+        }
+        if (pending.isEmpty()) return
+        viewModelScope.launch {
+            val res = chatRepository.markBuzzMessagesProcessed(chatId, pending)
+            if (res.isFailure) {
+                pending.forEach { inFlightBuzzProcessedIds.remove("$chatId:$it") }
             }
         }
     }
@@ -1331,7 +1353,8 @@ class ChatViewModel(
     )
 
     companion object {
-        const val MAX_BUZZ_PER_DAY = 2L
+        const val MAX_BUZZ_PER_DAY = 3L
+        const val RECENT_BUZZ_ALERT_WINDOW_MS = 120_000L
 
         val costaRicaTimeZone: TimeZone = TimeZone.getTimeZone("America/Costa_Rica")
 
@@ -1353,6 +1376,61 @@ class ChatViewModel(
                     msg.deletedForEveryone != true &&
                     (msg.createdAt == null || currentDateKey(msg.createdAt.toDate().time) == today)
             }
+        }
+
+        fun usedDailyBuzzCountForChat(
+            chat: Chat,
+            messages: List<ChatMessage> = emptyList(),
+            currentUid: String = "",
+            optimisticUsedToday: Int = 0,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Int {
+            if (currentUid.isBlank()) return 0
+            val today = currentDateKey(nowMillis)
+            val fromChat = if (chat.buzzDates[currentUid] == today) {
+                (chat.buzzCounts[currentUid] ?: 0L).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+            val fromMessages = countBuzzesSentTodayByUser(messages, currentUid, nowMillis)
+            return maxOf(fromChat, fromMessages, optimisticUsedToday.coerceAtLeast(0))
+                .coerceIn(0, MAX_BUZZ_PER_DAY.toInt())
+        }
+
+        fun remainingDailyBuzzCountForChat(
+            chat: Chat,
+            messages: List<ChatMessage> = emptyList(),
+            currentUid: String = "",
+            optimisticUsedToday: Int = 0,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Int {
+            val used = usedDailyBuzzCountForChat(
+                chat = chat,
+                messages = messages,
+                currentUid = currentUid,
+                optimisticUsedToday = optimisticUsedToday,
+                nowMillis = nowMillis
+            )
+            return (MAX_BUZZ_PER_DAY.toInt() - used).coerceIn(0, MAX_BUZZ_PER_DAY.toInt())
+        }
+
+        /**
+         * Determines whether an incoming Bip message should trigger vibration/shake for [currentUid].
+         * Returns false if the user already processed it in Firestore, already read it historically,
+         * sent it themselves, or if it is older than [RECENT_BUZZ_ALERT_WINDOW_MS].
+         */
+        fun shouldTriggerBuzzAlert(
+            message: ChatMessage,
+            currentUid: String,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (currentUid.isBlank()) return false
+            if (message.messageType != "buzz" || message.deletedForEveryone == true) return false
+            if (message.senderId == currentUid) return false
+            if (currentUid in message.buzzProcessedBy) return false
+            if (currentUid in message.readBy) return false
+            val createdAtMs = message.createdAt?.toDate()?.time ?: return true
+            return (nowMillis - createdAtMs) in -30_000L..RECENT_BUZZ_ALERT_WINDOW_MS
         }
 
         fun usedDailyBuzzCount(

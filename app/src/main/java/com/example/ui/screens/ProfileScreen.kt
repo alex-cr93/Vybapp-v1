@@ -397,71 +397,23 @@ fun ProfileScreen(
                     modifier = Modifier
                         .widthIn(max = if (isExpanded) 1040.dp else 640.dp)
                         .fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 100.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Clean Top Header with Settings Action (Visual Personalization lives in Configuración > Apariencia)
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Perfil",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "@${publicUser.username}",
-                                    style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                                    color = vybColors.secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (hasCustomBg) {
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                border = BorderStroke(1.dp, vybColors.hairlineBorder)
-                            ) {
-                                IconButton(
-                                    onClick = { settingsPage = ProfileSettingsPage.LIST },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("profile_settings_menu_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "Configuración",
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Prominent Profile Identity Card with Looping Video/Photo Cover + Organic Fade/Blur & Avatar Overlap
+                    // Prominent Profile Identity Card with Taller Looping Video/Photo Cover, Top-Right Settings Gear & Balanced Avatar Overlap
                     item {
                         Card(
                             shape = RoundedCornerShape(26.dp),
                             colors = CardDefaults.cardColors(containerColor = identityCardBg),
                             elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            border = BorderStroke(
+                                1.dp,
+                                if (vybColors.isDark) vybColors.neonBorder.copy(alpha = 0.72f) else vybColors.hairlineBorder
+                            ),
                             modifier = Modifier.testTag("profile_identity_card")
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Full-bleed Photo/Video Cover Banner with Organic Blur/Fade + Overlapping Rounded-Square Avatar
+                                // Full-bleed Photo/Video Cover Banner with Organic Fade + Settings Action & Overlapping Rounded-Square Avatar
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     ProfileMediaCoverBanner(
                                         coverPhotoUrl = publicUser.coverPhotoUrl,
@@ -469,7 +421,7 @@ fun ProfileScreen(
                                         loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
                                         blendTargetColor = identityCardBg,
                                         isDark = vybColors.isDark,
-                                        height = 166.dp,
+                                        height = 224.dp,
                                         topCornerRadius = 26.dp,
                                         uploadProgress = coverUploadProgress,
                                         editable = true,
@@ -477,13 +429,14 @@ fun ProfileScreen(
                                             coverPicker.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                             )
-                                        }
+                                        },
+                                        onSettingsClick = { settingsPage = ProfileSettingsPage.LIST }
                                     )
 
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 20.dp, end = 16.dp, top = 112.dp),
+                                            .padding(start = 20.dp, end = 16.dp, top = 168.dp),
                                         verticalAlignment = Alignment.Bottom,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -534,28 +487,35 @@ fun ProfileScreen(
                                             }
                                         }
 
-                                        FilledTonalButton(
-                                            onClick = { showEditModal = true },
-                                            shape = RoundedCornerShape(999.dp),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        Box(
                                             modifier = Modifier
-                                                .padding(bottom = 4.dp)
-                                                .heightIn(min = 42.dp)
+                                                .padding(bottom = 6.dp)
                                                 .minimumInteractiveComponentSize()
-                                                .testTag("profile_edit_button")
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(vybColors.accentBrush)
+                                                .clickable { showEditModal = true }
+                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                                .testTag("profile_edit_button"),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Edit,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = "Editar perfil",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Edit,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Editar perfil",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -563,7 +523,7 @@ fun ProfileScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp),
+                                        .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     // Centered Identity Block: Display Name -> Active Status Capsule -> Prominent @username -> Subtle Phone
@@ -1473,7 +1433,7 @@ private fun EditProfileDialog(
                     ) {
                         ProfileCoverBanner(
                             coverPhotoUrl = publicUser.coverPhotoUrl,
-                            headerAccent = statusRingColorFor(publicUser.quickStatus) ?: VybElectricBlue,
+                            headerAccent = statusRingColorFor(publicUser.quickStatus) ?: MaterialTheme.colorScheme.primary,
                             isDark = vybColors.isDark,
                             onChangeCover = onPickCover,
                             showActionChip = false,
@@ -2222,21 +2182,24 @@ private fun ProfileCoverBanner(
         }
     }
 
-    val fallbackBrush = remember(headerAccent, isDark) {
+    val vybColors = LocalVybColors.current
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val secondaryAccent = MaterialTheme.colorScheme.secondary
+    val fallbackBrush = remember(headerAccent, isDark, primaryAccent, secondaryAccent) {
         if (isDark) {
             Brush.linearGradient(
                 colors = listOf(
                     headerAccent.copy(alpha = 0.42f),
-                    VybDeepViolet.copy(alpha = 0.36f),
-                    VybElectricBlue.copy(alpha = 0.24f)
+                    secondaryAccent.copy(alpha = 0.36f),
+                    primaryAccent.copy(alpha = 0.24f)
                 )
             )
         } else {
             Brush.linearGradient(
                 colors = listOf(
                     headerAccent.copy(alpha = 0.28f),
-                    VybElectricBlue.copy(alpha = 0.20f),
-                    VybDeepViolet.copy(alpha = 0.16f)
+                    primaryAccent.copy(alpha = 0.20f),
+                    secondaryAccent.copy(alpha = 0.16f)
                 )
             )
         }

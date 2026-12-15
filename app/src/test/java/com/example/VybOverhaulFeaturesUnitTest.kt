@@ -68,9 +68,9 @@ class VybOverhaulFeaturesUnitTest {
 
     @Test
     fun `Logo color tokens match exact VYB electric blue and deep violet accents`() {
-        assertEquals(Color(0xFF2563EB), VybElectricBlue)
-        assertEquals(Color(0xFF6D28D9), VybDeepViolet)
-        assertEquals(Color(0xFF4338CA), VybIndigo)
+        assertEquals(Color(0xFF3B5BFF), VybElectricBlue)
+        assertEquals(Color(0xFF7C3AED), VybDeepViolet)
+        assertEquals(Color(0xFF5642F5), VybIndigo)
         assertEquals(VybElectricBlue, statusRingColorFor("En foco"))
         assertEquals(VybDeepViolet, statusRingColorFor("En clase"))
     }

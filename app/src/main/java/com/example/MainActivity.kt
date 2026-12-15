@@ -34,6 +34,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +96,7 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -253,6 +255,10 @@ private sealed interface PendingAnyCallRequest {
         val session: CallSession,
         override val isVideo: Boolean
     ) : PendingAnyCallRequest
+
+    data class AcceptIncoming(
+        override val isVideo: Boolean
+    ) : PendingAnyCallRequest
 }
 
 private data class InAppNotificationBannerData(
@@ -314,12 +320,6 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(StartupCrashGuard.getLastCrashReport(context.applicationContext))
             }
 
-            var showLaunchSplash by remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) {
-                delay(380L)
-                showLaunchSplash = false
-            }
-
             VYBTheme(themeMode = themeMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (val status = firebaseInitStatus) {
@@ -348,7 +348,7 @@ class MainActivity : ComponentActivity() {
                                 widthSizeClass = windowSizeClass.widthSizeClass,
                                 isOnline = isOnline,
                                 themeMode = themeMode,
-                                isSplashFinished = !showLaunchSplash,
+                                isSplashFinished = true,
                                 permissionCheckNonce = permissionCheckNonce,
                                 onRefreshPermissions = { permissionCheckNonce++ },
                                 onSelectTheme = { mode ->
@@ -361,9 +361,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    VybLaunchSplashOverlay(visible = showLaunchSplash)
-
-                    if (!showLaunchSplash && previousCrashReport != null) {
+                    if (previousCrashReport != null) {
                         val crashReport = previousCrashReport!!
                         VybPreviousCrashDialog(
                             report = crashReport,
@@ -571,114 +569,6 @@ private fun VybPreviousCrashDialog(
             }
         }
     )
-}
-
-@Composable
-private fun VybLaunchSplashOverlay(visible: Boolean) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(110)),
-        exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
-            scaleOut(targetScale = 1.05f, animationSpec = tween(220, easing = FastOutSlowInEasing))
-    ) {
-        val logoScale = remember { Animatable(0.72f) }
-        val haloAlpha = remember { Animatable(0f) }
-
-        LaunchedEffect(Unit) {
-            launch {
-                haloAlpha.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
-            }
-            logoScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.68f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
-
-        val infiniteTransition = rememberInfiniteTransition(label = "vyb_launch_glow")
-        val sweepAngle by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "vyb_launch_sweep"
-        )
-        val auraPulse by infiniteTransition.animateFloat(
-            initialValue = 0.88f,
-            targetValue = 1.12f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "vyb_launch_aura"
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .testTag("launch_splash_overlay"),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(164.dp)
-                    .graphicsLayer {
-                        val s = logoScale.value
-                        scaleX = s
-                        scaleY = s
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 0.5f
-                    val center = Offset(cx, cy)
-                    val auraRadius = size.minDimension * 0.52f * auraPulse
-
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                VybElectricBlue.copy(alpha = 0.30f * haloAlpha.value),
-                                VybViolet.copy(alpha = 0.18f * haloAlpha.value),
-                                Color.Transparent
-                            ),
-                            center = center,
-                            radius = auraRadius
-                        ),
-                        radius = auraRadius,
-                        center = center
-                    )
-
-                    val ringStroke = 5.dp.toPx()
-                    val ringRadius = size.minDimension * 0.39f
-                    rotate(degrees = sweepAngle, pivot = center) {
-                        drawCircle(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    VybSkyBlue.copy(alpha = 0.90f * haloAlpha.value),
-                                    VybElectricBlue.copy(alpha = haloAlpha.value),
-                                    VybViolet.copy(alpha = 0.92f * haloAlpha.value),
-                                    VybMagenta.copy(alpha = 0.78f * haloAlpha.value),
-                                    Color.Transparent
-                                ),
-                                center = center
-                            ),
-                            radius = ringRadius,
-                            center = center,
-                            style = Stroke(width = ringStroke, cap = StrokeCap.Round)
-                        )
-                    }
-                }
-                VybLogoBadge(size = 96.dp)
-            }
-        }
-    }
 }
 
 @Composable
@@ -1179,6 +1069,9 @@ private fun VybMainScaffold(
                             session = req.session
                         )
                     }
+                    is PendingAnyCallRequest.AcceptIncoming -> {
+                        callViewModel.acceptIncomingCall(context)
+                    }
                 }
             } else {
                 val missingPerm = if (!audioOk) {
@@ -1255,6 +1148,17 @@ private fun VybMainScaffold(
             callViewModel.joinGroupCall(context = context, session = session)
         } else {
             pendingCall = PendingAnyCallRequest.Join(session, isVideo)
+            callPermissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    fun acceptIncomingCallWithPermissionCheck(session: CallSession) {
+        val isVideo = session.callType == "video"
+        val needed = missingCallPermissions(isVideo)
+        if (needed.isEmpty()) {
+            callViewModel.acceptIncomingCall(context)
+        } else {
+            pendingCall = PendingAnyCallRequest.AcceptIncoming(isVideo)
             callPermissionsLauncher.launch(needed.toTypedArray())
         }
     }
@@ -1468,7 +1372,7 @@ private fun VybMainScaffold(
         }
     }
 
-    // Notify on incoming P2P call
+    // Notify on incoming P2P/group call (uses FullScreenIntent lockscreen call activity)
     LaunchedEffect(activeCall.session?.id, activeCall.isIncoming) {
         val sess = activeCall.session
         if (sess != null && activeCall.isIncoming && sess.id != lastNotifiedCallId) {
@@ -1476,18 +1380,14 @@ private fun VybMainScaffold(
             if (privateUser?.callAlertsEnabled != false) {
                 val eventKey = "call_${sess.id}"
                 if (preferencesStore.markEventNotifiedIfNew(eventKey)) {
-                    val callTitle = if (sess.groupCall) {
-                        "Llamada grupal: ${sess.groupTitle ?: sess.callerName}"
-                    } else {
-                        "Llamada entrante de ${sess.callerName}"
-                    }
-                    NotificationHelper.showNotification(
+                    NotificationHelper.showIncomingCallNotification(
                         context = context,
-                        channelType = "call",
-                        title = callTitle,
-                        body = if (sess.callType == "video") "Videollamada VYB" else "Llamada de voz VYB",
-                        notificationId = sess.id.hashCode(),
-                        openCallsTab = true
+                        callId = sess.id,
+                        callerName = sess.callerName,
+                        callerAvatar = sess.callerAvatar,
+                        callType = sess.callType,
+                        isGroupCall = sess.groupCall,
+                        groupTitle = sess.groupTitle
                     )
                 }
             }
@@ -1513,8 +1413,14 @@ private fun VybMainScaffold(
         }
     }
 
+    var pendingAutoAcceptCallId by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(pendingNavTarget) {
         val target = pendingNavTarget ?: return@LaunchedEffect
+        if (!target.acceptCallId.isNullOrBlank()) {
+            pendingAutoAcceptCallId = target.acceptCallId
+            NotificationHelper.cancelNotification(context, target.acceptCallId.hashCode())
+        }
         when {
             target.openCallsTab -> navigateToRoute(RouteLlamadas)
             target.openRequestsTab -> {
@@ -1534,10 +1440,26 @@ private fun VybMainScaffold(
         onConsumeNavTarget()
     }
 
+    LaunchedEffect(pendingAutoAcceptCallId, activeCall.session?.id, activeCall.isIncoming) {
+        val wantedId = pendingAutoAcceptCallId ?: return@LaunchedEffect
+        val sess = activeCall.session
+        if (sess != null && sess.id == wantedId && activeCall.isIncoming) {
+            pendingAutoAcceptCallId = null
+            acceptIncomingCallWithPermissionCheck(sess)
+        }
+    }
+
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
     val isInChatRoom = currentDest?.hasRoute<RouteChats>() == true && selectedChat != null
     val isOnProfileTab = currentDest?.hasRoute<RoutePerfil>() == true
+    val coachmarkRegistry = remember { com.example.ui.components.VybCoachmarkRegistry() }
+    var showOnboardingTour by remember(context) {
+        mutableStateOf(!com.example.ui.components.VybOnboardingPrefs.isCompleted(context))
+    }
 
+    CompositionLocalProvider(
+        com.example.ui.components.LocalVybCoachmarkRegistry provides coachmarkRegistry
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1567,12 +1489,12 @@ private fun VybMainScaffold(
                     )
             )
         }
-        // Controlled solid status-bar strip preventing background images or headers from bleeding behind system clock/icons
+        // Controlled solid status-bar strip synced with active Light/AMOLED mode and global theme
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(MaterialTheme.colorScheme.background)
+                .background(vybColors.statusBarSurface)
                 .align(Alignment.TopCenter)
                 .testTag("vyb_status_bar_shield")
         )
@@ -1585,43 +1507,37 @@ private fun VybMainScaffold(
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        color = vybColors.navBarSurface.copy(
+                            alpha = if (vybColors.hasCustomBackground) {
+                                if (vybColors.isDark) 0.94f else 0.96f
+                            } else {
+                                1f
+                            }
+                        ),
+                        tonalElevation = 0.dp,
+                        shadowElevation = if (vybColors.isDark) 0.dp else 6.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(
-                                alpha = if (vybColors.hasCustomBackground) {
-                                    if (vybColors.isDark) 0.90f else 0.94f
-                                } else {
-                                    1f
-                                }
-                            ),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (vybColors.activeGradientPresetKey != "default") {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.32f else 0.22f)
-                                } else {
-                                    vybColors.hairlineBorder
-                                }
-                            ),
-                            tonalElevation = vybColors.cardElevationDp,
-                            shadowElevation = 4.dp,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(max = 520.dp)
-                                .height(58.dp)
+                                .navigationBarsPadding(),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.85.dp)
+                                    .background(vybColors.hairlineBorder)
+                            )
                             Row(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly
+                                    .widthIn(max = 560.dp)
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 navItems.forEach { item ->
                                     val selected = when (item.route) {
@@ -1631,46 +1547,54 @@ private fun VybMainScaffold(
                                         RoutePerfil -> currentDest?.hasRoute<RoutePerfil>() == true
                                         else -> false
                                     }
-                                    val iconTint by animateColorAsState(
-                                        targetValue = if (selected) MaterialTheme.colorScheme.primary else vybColors.secondaryText,
-                                        animationSpec = tween(160),
+                                    val contentTint by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            vybColors.secondaryText
+                                        },
+                                        animationSpec = tween(180),
                                         label = "nav_icon_${item.testTag}"
                                     )
-                                    val pillBg by animateColorAsState(
-                                        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
-                                        animationSpec = tween(180),
-                                        label = "nav_pill_${item.testTag}"
-                                    )
-                                    Column(
+                                    Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
-                                            .clip(RoundedCornerShape(16.dp))
                                             .selectable(
                                                 selected = selected,
                                                 role = Role.Tab,
                                                 onClick = { navigateToRoute(item.route) }
                                             )
                                             .testTag(item.testTag),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(46.dp)
-                                                .height(26.dp)
-                                                .clip(RoundedCornerShape(13.dp))
-                                                .background(pillBg),
-                                            contentAlignment = Alignment.Center
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .width(42.dp)
+                                                    .height(3.dp)
+                                                    .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
+                                                    .background(vybColors.horizontalAccentBrush)
+                                            )
+                                        }
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(top = 4.dp)
                                         ) {
                                             val iconVec = if (selected) item.selectedIcon else item.unselectedIcon
                                             if (item.route == RouteChats && totalChatBadges > 0L) {
                                                 BadgedBox(
                                                     badge = {
-                                                        Badge {
+                                                        Badge(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = Color.White
+                                                        ) {
                                                             Text(
                                                                 text = totalChatBadges.coerceAtMost(99L).toString(),
-                                                                fontSize = 9.sp
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold
                                                             )
                                                         }
                                                     }
@@ -1678,32 +1602,32 @@ private fun VybMainScaffold(
                                                     Icon(
                                                         imageVector = iconVec,
                                                         contentDescription = item.label,
-                                                        tint = iconTint,
-                                                        modifier = Modifier.size(20.dp)
+                                                        tint = contentTint,
+                                                        modifier = Modifier.size(22.dp)
                                                     )
                                                 }
                                             } else {
                                                 Icon(
                                                     imageVector = iconVec,
                                                     contentDescription = item.label,
-                                                    tint = iconTint,
-                                                    modifier = Modifier.size(20.dp)
+                                                    tint = contentTint,
+                                                    modifier = Modifier.size(22.dp)
                                                 )
                                             }
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                text = item.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 13.sp
+                                                ),
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = contentTint,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = item.label,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 11.sp,
-                                                lineHeight = 13.sp
-                                            ),
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = iconTint,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
@@ -1719,7 +1643,7 @@ private fun VybMainScaffold(
             ) {
                 if (useNavRail) {
                     NavigationRail(
-                        containerColor = vybColors.subtleSurface,
+                        containerColor = vybColors.navBarSurface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(Modifier.height(12.dp))
@@ -1738,9 +1662,9 @@ private fun VybMainScaffold(
                                 onClick = { navigateToRoute(item.route) },
                                 alwaysShowLabel = true,
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    selectedIconColor = Color.White,
+                                    selectedTextColor = if (vybColors.isDark) Color.White else MaterialTheme.colorScheme.primary,
+                                    indicatorColor = vybColors.electricBlue,
                                     unselectedIconColor = vybColors.secondaryText,
                                     unselectedTextColor = vybColors.secondaryText
                                 ),
@@ -1749,7 +1673,14 @@ private fun VybMainScaffold(
                                     val iconVec = if (selected) item.selectedIcon else item.unselectedIcon
                                     if (item.route == RouteChats && totalChatBadges > 0L) {
                                         BadgedBox(
-                                            badge = { Badge { Text(totalChatBadges.coerceAtMost(99L).toString()) } }
+                                            badge = {
+                                                Badge(
+                                                    containerColor = vybColors.deepViolet,
+                                                    contentColor = Color.White
+                                                ) {
+                                                    Text(totalChatBadges.coerceAtMost(99L).toString())
+                                                }
+                                            }
                                         ) {
                                             Icon(iconVec, contentDescription = item.label)
                                         }
@@ -1787,18 +1718,18 @@ private fun VybMainScaffold(
                         navController = navController,
                         startDestination = RouteInicio,
                         enterTransition = {
-                            fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))
+                            fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(170, easing = FastOutSlowInEasing))
                         },
                         exitTransition = {
-                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
                         },
                         popEnterTransition = {
-                            fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))
+                            fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(170, easing = FastOutSlowInEasing))
                         },
                         popExitTransition = {
-                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
                         },
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -1974,10 +1905,10 @@ private fun VybMainScaffold(
                     }
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-                        tonalElevation = 6.dp,
-                        shadowElevation = 8.dp,
+                        color = vybColors.sheetSurface,
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 12.dp,
                         modifier = Modifier
                             .widthIn(max = 520.dp)
                             .fillMaxWidth()
@@ -2154,5 +2085,35 @@ private fun VybMainScaffold(
                 }
             )
         }
+
+        // Interactive Spotlight / Coachmark Walkthrough (rendered above Scaffold so it never clips behind bottom tabs)
+        com.example.ui.components.VybInteractiveSpotlightWalkthrough(
+            visible = showOnboardingTour &&
+                activeCall.session == null &&
+                assistantRequest == null &&
+                !isInChatRoom,
+            registry = coachmarkRegistry,
+            onNavigateToRouteKey = { routeKey ->
+                when (routeKey) {
+                    "inicio" -> navigateToRoute(RouteInicio)
+                    "chats" -> {
+                        chatViewModel.openChat(null)
+                        navigateToRoute(RouteChats)
+                    }
+                    "llamadas" -> navigateToRoute(RouteLlamadas)
+                    "perfil" -> navigateToRoute(RoutePerfil)
+                }
+            },
+            onFinish = {
+                com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
+                showOnboardingTour = false
+                navigateToRoute(RouteInicio)
+            },
+            onSkip = {
+                com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
+                showOnboardingTour = false
+            }
+        )
+    }
     }
 }
