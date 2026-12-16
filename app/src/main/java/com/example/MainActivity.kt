@@ -1770,6 +1770,9 @@ private fun VybMainScaffold(
                                 onSelectChatWallpaperPreset = { presetKey ->
                                     profileViewModel.selectChatWallpaperPreset(presetKey)
                                 },
+                                onSelectChatGradientPreset = { presetKey ->
+                                    profileViewModel.selectProfileGradientPreset(presetKey)
+                                },
                                 onUploadChatWallpaperPhoto = { uri ->
                                     profileViewModel.uploadChatWallpaperPhoto(context, uri)
                                 },

@@ -62,14 +62,13 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +91,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,8 +100,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.core.LocationHelper
@@ -512,16 +515,18 @@ internal fun ComposerMediaActionPills(
     enabled: Boolean,
     onGalleryClick: () -> Unit,
     onCameraClick: () -> Unit,
+    onVideoClick: () -> Unit,
     onFilesClick: () -> Unit,
     galleryTestTag: String = "post_picker_gallery_button",
     cameraTestTag: String = "post_picker_camera_button",
+    videoTestTag: String = "post_picker_video_button",
     filesTestTag: String = "post_picker_files_button"
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        StyledMediaActionPill(
+        StyledMediaActionTile(
             icon = Icons.Filled.PermMedia,
             label = "Galería",
             accent = MaterialTheme.colorScheme.primary,
@@ -531,7 +536,7 @@ internal fun ComposerMediaActionPills(
                 .weight(1f)
                 .testTag(galleryTestTag)
         )
-        StyledMediaActionPill(
+        StyledMediaActionTile(
             icon = Icons.Filled.CameraAlt,
             label = "Cámara",
             accent = MaterialTheme.colorScheme.secondary,
@@ -541,9 +546,19 @@ internal fun ComposerMediaActionPills(
                 .weight(1f)
                 .testTag(cameraTestTag)
         )
-        StyledMediaActionPill(
+        StyledMediaActionTile(
+            icon = Icons.Filled.Videocam,
+            label = "Video",
+            accent = VybElectricBlue,
+            enabled = enabled,
+            onClick = onVideoClick,
+            modifier = Modifier
+                .weight(1f)
+                .testTag(videoTestTag)
+        )
+        StyledMediaActionTile(
             icon = Icons.Filled.FolderOpen,
-            label = "Archivos",
+            label = "Archivo",
             accent = VybSageGreen,
             enabled = enabled,
             onClick = onFilesClick,
@@ -555,7 +570,7 @@ internal fun ComposerMediaActionPills(
 }
 
 @Composable
-private fun StyledMediaActionPill(
+private fun StyledMediaActionTile(
     icon: ImageVector,
     label: String,
     accent: Color,
@@ -569,57 +584,146 @@ private fun StyledMediaActionPill(
         color = vybColors.nestedSurface,
         border = BorderStroke(1.dp, vybColors.hairlineBorder),
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = enabled, onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accent.copy(alpha = 0.16f)),
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = if (vybColors.isDark) 0.22f else 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = null,
+                    contentDescription = label,
                     tint = accent,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                textAlign = TextAlign.Center
             )
         }
     }
 }
 
 @Composable
-internal fun ComposerGpsLocationPill(
+internal fun ComposerSmartLocationSection(
     locationLabel: String,
-    isDetecting: Boolean,
+    hasSelectedMedia: Boolean,
+    exifSuggestedLocation: String?,
+    exifSuggestionDismissed: Boolean,
+    isReadingExif: Boolean,
+    isDetectingGps: Boolean,
+    exifUnavailableHint: Boolean,
     isEditing: Boolean,
+    showOptionsMenu: Boolean,
     enabled: Boolean,
     onLocationChange: (String) -> Unit,
     onToggleEdit: (Boolean) -> Unit,
+    onToggleOptions: (Boolean) -> Unit,
+    onAcceptExifSuggestion: (String) -> Unit,
+    onDismissExifSuggestion: () -> Unit,
+    onDetectFromPhoto: () -> Unit,
+    onUseCurrentLocation: () -> Unit,
     onRemove: () -> Unit,
-    onDetectGps: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
+    val showExifChip = !exifSuggestedLocation.isNullOrBlank() &&
+        !exifSuggestionDismissed &&
+        !locationLabel.equals(exifSuggestedLocation, ignoreCase = true)
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // One-tap EXIF photo location suggestion chip
+        AnimatedVisibility(
+            visible = showExifChip,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            val suggested = exifSuggestedLocation.orEmpty()
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.16f else 0.10f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("composer_exif_suggestion_chip")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = enabled) { onAcceptExifSuggestion(suggested) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoCamera,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Foto tomada en $suggested",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Toca para etiquetar este lugar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismissExifSuggestion,
+                        enabled = enabled,
+                        modifier = Modifier.testTag("composer_exif_suggestion_dismiss")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Ignorar sugerencia de ubicación",
+                            tint = vybColors.secondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         if (isEditing) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -658,7 +762,7 @@ internal fun ComposerGpsLocationPill(
                     )
                 }
             }
-        } else if (isDetecting) {
+        } else if (isDetectingGps || isReadingExif) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = vybColors.nestedSurface,
@@ -675,7 +779,7 @@ internal fun ComposerGpsLocationPill(
                         color = vybColors.sageGreen
                     )
                     Text(
-                        text = "Detectando ubicación por GPS...",
+                        text = if (isReadingExif) "Leyendo ubicación de la foto..." else "Obteniendo tu ubicación actual...",
                         style = MaterialTheme.typography.labelMedium,
                         color = vybColors.secondaryText
                     )
@@ -684,14 +788,14 @@ internal fun ComposerGpsLocationPill(
         } else if (locationLabel.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = vybColors.sageGreen.copy(alpha = if (vybColors.isDark) 0.14f else 0.10f),
-                border = BorderStroke(1.dp, vybColors.sageGreen.copy(alpha = 0.35f)),
+                color = vybColors.sageGreen.copy(alpha = if (vybColors.isDark) 0.16f else 0.11f),
+                border = BorderStroke(1.dp, vybColors.sageGreen.copy(alpha = 0.38f)),
                 modifier = Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("composer_location_pill")
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -699,13 +803,13 @@ internal fun ComposerGpsLocationPill(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable(enabled = enabled) { onToggleEdit(true) }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .padding(horizontal = 4.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
                             tint = vybColors.sageGreen,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
@@ -728,47 +832,211 @@ internal fun ComposerGpsLocationPill(
                     IconButton(
                         onClick = onRemove,
                         enabled = enabled,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("composer_location_remove")
+                        modifier = Modifier.testTag("composer_location_remove")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Quitar ubicación",
                             tint = vybColors.secondaryText,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
         } else {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = vybColors.nestedSurface,
-                border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = enabled, onClick = onDetectGps)
-                    .testTag("composer_detect_gps_pill")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = vybColors.nestedSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (showOptionsMenu) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        else vybColors.hairlineBorder
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(enabled = enabled) { onToggleOptions(!showOptionsMenu) }
+                        .testTag("composer_location_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.MyLocation,
-                        contentDescription = null,
-                        tint = vybColors.sageGreen,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Detectar ubicación GPS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = vybColors.sageGreen,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = "Ubicación",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = if (showOptionsMenu) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = vybColors.secondaryText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                // Direct 1-tap current location chip when photo has no EXIF GPS
+                if (!showExifChip && !showOptionsMenu) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vybColors.sageGreen.copy(alpha = if (vybColors.isDark) 0.14f else 0.10f),
+                        border = BorderStroke(1.dp, vybColors.sageGreen.copy(alpha = 0.30f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = enabled, onClick = onUseCurrentLocation)
+                            .testTag("composer_detect_gps_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MyLocation,
+                                contentDescription = null,
+                                tint = vybColors.sageGreen,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Mi ubicación actual",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showOptionsMenu && !isEditing && locationLabel.isBlank(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("composer_location_options_panel")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (hasSelectedMedia) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clickable(enabled = enabled, onClick = onDetectFromPhoto)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("composer_location_from_photo_option")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhotoCamera,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Detectar ubicación de la foto",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = when {
+                                        !exifSuggestedLocation.isNullOrBlank() -> exifSuggestedLocation
+                                        exifUnavailableHint -> "Esta foto no contiene datos GPS"
+                                        else -> "Leer lugar desde los datos EXIF de la imagen"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (exifUnavailableHint) MaterialTheme.colorScheme.error else vybColors.secondaryText
+                                )
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable(enabled = enabled, onClick = onUseCurrentLocation)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("composer_location_current_option")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MyLocation,
+                            contentDescription = null,
+                            tint = vybColors.sageGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Usar mi ubicación actual",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Etiqueta tu ciudad o zona actual al instante",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = vybColors.secondaryText
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(enabled = enabled) {
+                                onToggleOptions(false)
+                                onToggleEdit(true)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("composer_location_manual_option")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            tint = vybColors.secondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Escribir lugar manualmente",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -779,7 +1047,8 @@ internal fun ComposerGpsLocationPill(
 internal fun SelectedMediaPreviewCard(
     uri: Uri,
     isBusy: Boolean,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -790,89 +1059,116 @@ internal fun SelectedMediaPreviewCard(
         value = MediaUtils.loadComposerPreviewBitmap(context, uri)
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = vybColors.nestedSurface),
-        border = BorderStroke(1.dp, vybColors.hairlineBorder),
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 210.dp, max = 260.dp)
+            .aspectRatio(4f / 3f)
+            .clip(RoundedCornerShape(20.dp))
+            .background(vybColors.nestedSurface)
+            .border(1.dp, vybColors.hairlineBorder, RoundedCornerShape(20.dp))
+            .testTag("composer_hero_media_preview"),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        val bmp = previewBmp
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Vista previa seleccionada",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = if (mediaInfo?.isVideo == true) Icons.Filled.Videocam else Icons.Filled.PermMedia,
+                contentDescription = "Vista previa multimedia",
+                tint = vybColors.secondaryText,
+                modifier = Modifier.size(44.dp)
+            )
+        }
+
+        // Subtle top gradient so the floating close button stays legible on bright images
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.42f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        if (mediaInfo?.isVideo == true) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = previewBmp
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Vista previa seleccionada",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
+                Icon(
+                    imageVector = Icons.Filled.PlayCircleFilled,
+                    contentDescription = "Video seleccionado",
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.58f),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
                     Icon(
-                        imageVector = if (mediaInfo?.isVideo == true) Icons.Filled.Videocam else Icons.Filled.PermMedia,
+                        imageVector = Icons.Filled.Videocam,
                         contentDescription = null,
-                        tint = vybColors.linkAccent
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Video",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
                     )
                 }
-                if (mediaInfo?.isVideo == true) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayCircleFilled,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = mediaInfo?.displayName ?: "Archivo listo",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val info = mediaInfo
-                val subtitle = buildString {
-                    append(if (info?.isVideo == true) "Video (se optimizará a MP4 HD)" else "Imagen")
-                    if (info != null && info.sizeBytes > 0L) {
-                        append(" · ")
-                        append(MediaUtils.formatByteSize(info.sizeBytes))
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (!isBusy) {
-                IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.size(48.dp)
+        }
+
+        if (!isBusy) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .testTag("composer_remove_media_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.32f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = "Quitar archivo",
-                        tint = vybColors.secondaryText
+                        contentDescription = "Quitar vista previa",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -948,7 +1244,6 @@ internal fun CreatePostBottomSheet(
     var text by remember { mutableStateOf("") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var showCameraChoice by remember { mutableStateOf(false) }
     var pendingCaptureVideo by remember { mutableStateOf(false) }
 
     val activeMentionToken = remember(text) { extractActiveMentionToken(text) }
@@ -965,28 +1260,53 @@ internal fun CreatePostBottomSheet(
             .take(8)
     }
 
-    var locationLabel by remember { mutableStateOf(defaultLocation) }
+    var locationLabel by remember { mutableStateOf("") }
+    var exifSuggestedLocation by remember { mutableStateOf<String?>(null) }
+    var exifSuggestionDismissed by remember { mutableStateOf(false) }
+    var exifUnavailableHint by remember { mutableStateOf(false) }
+    var isReadingExif by remember { mutableStateOf(false) }
     var isDetectingGps by remember { mutableStateOf(false) }
     var isEditingLocation by remember { mutableStateOf(false) }
-    var userClearedLocation by remember { mutableStateOf(false) }
+    var showLocationOptions by remember { mutableStateOf(false) }
 
-    fun fetchGpsLocation() {
-        if (!hasAnyLocationPermission(context)) return
+    // Automatically read EXIF GPS from any selected image and suggest a 1-tap confirmation chip
+    LaunchedEffect(selectedUri) {
+        val uri = selectedUri
+        exifSuggestedLocation = null
+        exifSuggestionDismissed = false
+        exifUnavailableHint = false
+        if (uri == null) {
+            isReadingExif = false
+            return@LaunchedEffect
+        }
+        isReadingExif = true
+        val detected = locationHelper.extractPhotoLocationLabel(uri)
+        isReadingExif = false
+        exifSuggestedLocation = detected
+    }
+
+    fun fetchCurrentGpsLocation() {
+        showLocationOptions = false
         scope.launch {
             isDetectingGps = true
             val res = locationHelper.fetchPrivateLocation()
             isDetectingGps = false
             res.onSuccess { info ->
-                if (!userClearedLocation && info.areaLabel.isNotBlank()) {
+                if (info.areaLabel.isNotBlank()) {
                     locationLabel = info.areaLabel
+                    exifSuggestionDismissed = true
+                }
+            }.onFailure {
+                if (defaultLocation.isNotBlank()) {
+                    locationLabel = defaultLocation
+                } else {
+                    Toast.makeText(
+                        context,
+                        "No se pudo obtener tu ubicación actual. Puedes escribirla manualmente.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (hasAnyLocationPermission(context)) {
-            fetchGpsLocation()
         }
     }
 
@@ -996,10 +1316,26 @@ internal fun CreatePostBottomSheet(
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            userClearedLocation = false
-            fetchGpsLocation()
+            fetchCurrentGpsLocation()
+        } else if (defaultLocation.isNotBlank()) {
+            locationLabel = defaultLocation
+            showLocationOptions = false
         } else {
+            showLocationOptions = false
             isEditingLocation = true
+        }
+    }
+
+    fun triggerCurrentLocation() {
+        if (hasAnyLocationPermission(context)) {
+            fetchCurrentGpsLocation()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
         }
     }
 
@@ -1095,7 +1431,7 @@ internal fun CreatePostBottomSheet(
                     .navigationBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1117,35 +1453,66 @@ internal fun CreatePostBottomSheet(
 
                 Spacer(Modifier.height(8.dp))
 
-                ComposerGpsLocationPill(
-                    locationLabel = locationLabel,
-                    isDetecting = isDetectingGps,
-                    isEditing = isEditingLocation,
-                    enabled = uploadProgress == null,
-                    onLocationChange = { locationLabel = it },
-                    onToggleEdit = { isEditingLocation = it },
-                    onRemove = {
-                        userClearedLocation = true
-                        locationLabel = ""
-                        isEditingLocation = false
-                    },
-                    onDetectGps = {
-                        userClearedLocation = false
-                        if (hasAnyLocationPermission(context)) {
-                            fetchGpsLocation()
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
+                // 1. FIRST: Large, clean hero preview (no technical metadata) + Recent photos strip
+                AnimatedVisibility(
+                    visible = selectedUri != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    selectedUri?.let { uri ->
+                        Column {
+                            SelectedMediaPreviewCard(
+                                uri = uri,
+                                isBusy = uploadProgress != null,
+                                onRemove = {
+                                    onClearError()
+                                    selectedUri = null
+                                }
                             )
+                            Spacer(Modifier.height(10.dp))
                         }
+                    }
+                }
+
+                ComposerExpandableMediaDrawer(
+                    recentSavedUris = recentMediaUris,
+                    selectedUri = selectedUri,
+                    isBusy = uploadProgress != null,
+                    onSelectUri = { uri ->
+                        onClearError()
+                        selectedUri = uri
+                    },
+                    onOpenPhotoPicker = {
+                        mediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
                     }
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
+                // 2. SECOND: Clean, fully-readable 4-shortcut row (Galería, Cámara, Video, Archivo)
+                ComposerMediaActionPills(
+                    enabled = uploadProgress == null,
+                    onGalleryClick = {
+                        mediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    onCameraClick = {
+                        pendingCaptureVideo = false
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    },
+                    onVideoClick = {
+                        pendingCaptureVideo = true
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    },
+                    onFilesClick = { documentPicker.launch(arrayOf("image/*", "video/*")) }
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                // 3. THIRD: Clean description + Smart Location (EXIF GPS + current location)
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
@@ -1154,8 +1521,8 @@ internal fun CreatePostBottomSheet(
                     },
                     label = { Text("¿Qué quieres compartir?") },
                     placeholder = { Text("Escribe algo... usa @ para mencionar amigos") },
-                    minLines = 3,
-                    maxLines = 6,
+                    minLines = 2,
+                    maxLines = 5,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1248,47 +1615,57 @@ internal fun CreatePostBottomSheet(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-
-                // Top quick actions: Galería, Cámara, Archivos
-                ComposerMediaActionPills(
-                    enabled = uploadProgress == null,
-                    onGalleryClick = {
-                        mediaPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onCameraClick = { showCameraChoice = true },
-                    onFilesClick = { documentPicker.launch(arrayOf("image/*", "video/*")) }
-                )
-
-                if (selectedUri != null) {
-                    Spacer(Modifier.height(12.dp))
-                    SelectedMediaPreviewCard(
-                        uri = selectedUri!!,
-                        isBusy = uploadProgress != null,
-                        onRemove = {
-                            onClearError()
-                            selectedUri = null
-                        }
-                    )
-                }
-
                 Spacer(Modifier.height(12.dp))
 
-                // Bottom expandable recent photos drawer (zero-permission Photo Picker)
-                ComposerExpandableMediaDrawer(
-                    recentSavedUris = recentMediaUris,
-                    selectedUri = selectedUri,
-                    isBusy = uploadProgress != null,
-                    onSelectUri = { uri ->
-                        onClearError()
-                        selectedUri = uri
+                ComposerSmartLocationSection(
+                    locationLabel = locationLabel,
+                    hasSelectedMedia = selectedUri != null,
+                    exifSuggestedLocation = exifSuggestedLocation,
+                    exifSuggestionDismissed = exifSuggestionDismissed,
+                    isReadingExif = isReadingExif,
+                    isDetectingGps = isDetectingGps,
+                    exifUnavailableHint = exifUnavailableHint,
+                    isEditing = isEditingLocation,
+                    showOptionsMenu = showLocationOptions,
+                    enabled = uploadProgress == null,
+                    onLocationChange = { locationLabel = it },
+                    onToggleEdit = { isEditingLocation = it },
+                    onToggleOptions = { showLocationOptions = it },
+                    onAcceptExifSuggestion = { place ->
+                        locationLabel = place
+                        exifSuggestionDismissed = true
+                        showLocationOptions = false
                     },
-                    onOpenPhotoPicker = {
-                        mediaPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
+                    onDismissExifSuggestion = { exifSuggestionDismissed = true },
+                    onDetectFromPhoto = {
+                        val uri = selectedUri ?: return@ComposerSmartLocationSection
+                        val cached = exifSuggestedLocation
+                        if (!cached.isNullOrBlank()) {
+                            locationLabel = cached
+                            exifSuggestionDismissed = true
+                            showLocationOptions = false
+                        } else {
+                            scope.launch {
+                                isReadingExif = true
+                                val detected = locationHelper.extractPhotoLocationLabel(uri)
+                                isReadingExif = false
+                                if (!detected.isNullOrBlank()) {
+                                    exifSuggestedLocation = detected
+                                    locationLabel = detected
+                                    exifSuggestionDismissed = true
+                                    exifUnavailableHint = false
+                                    showLocationOptions = false
+                                } else {
+                                    exifUnavailableHint = true
+                                }
+                            }
+                        }
+                    },
+                    onUseCurrentLocation = { triggerCurrentLocation() },
+                    onRemove = {
+                        locationLabel = ""
+                        isEditingLocation = false
+                        showLocationOptions = false
                     }
                 )
 
@@ -1341,42 +1718,6 @@ internal fun CreatePostBottomSheet(
             }
         }
     }
-
-    if (showCameraChoice) {
-        AlertDialog(
-            onDismissRequest = { showCameraChoice = false },
-            title = { Text("Capturar con cámara") },
-            text = { Text("Elige si deseas tomar una fotografía o grabar un video.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showCameraChoice = false
-                        pendingCaptureVideo = false
-                        cameraPermission.launch(Manifest.permission.CAMERA)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Tomar foto")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showCameraChoice = false
-                        pendingCaptureVideo = true
-                        cameraPermission.launch(Manifest.permission.CAMERA)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Grabar video")
-                }
-            }
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1399,29 +1740,54 @@ internal fun CreateStoryBottomSheet(
 
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var caption by remember { mutableStateOf("") }
-    var locationLabel by remember { mutableStateOf(defaultLocation) }
+    var locationLabel by remember { mutableStateOf("") }
+    var exifSuggestedLocation by remember { mutableStateOf<String?>(null) }
+    var exifSuggestionDismissed by remember { mutableStateOf(false) }
+    var exifUnavailableHint by remember { mutableStateOf(false) }
+    var isReadingExif by remember { mutableStateOf(false) }
     var isDetectingGps by remember { mutableStateOf(false) }
     var isEditingLocation by remember { mutableStateOf(false) }
-    var userClearedLocation by remember { mutableStateOf(false) }
+    var showLocationOptions by remember { mutableStateOf(false) }
     var tempCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCaptureVideo by remember { mutableStateOf(false) }
 
-    fun fetchGpsLocation() {
-        if (!hasAnyLocationPermission(context)) return
+    LaunchedEffect(selectedUri) {
+        val uri = selectedUri
+        exifSuggestedLocation = null
+        exifSuggestionDismissed = false
+        exifUnavailableHint = false
+        if (uri == null) {
+            isReadingExif = false
+            return@LaunchedEffect
+        }
+        isReadingExif = true
+        val detected = locationHelper.extractPhotoLocationLabel(uri)
+        isReadingExif = false
+        exifSuggestedLocation = detected
+    }
+
+    fun fetchCurrentGpsLocation() {
+        showLocationOptions = false
         scope.launch {
             isDetectingGps = true
             val res = locationHelper.fetchPrivateLocation()
             isDetectingGps = false
             res.onSuccess { info ->
-                if (!userClearedLocation && info.areaLabel.isNotBlank()) {
+                if (info.areaLabel.isNotBlank()) {
                     locationLabel = info.areaLabel
+                    exifSuggestionDismissed = true
+                }
+            }.onFailure {
+                if (defaultLocation.isNotBlank()) {
+                    locationLabel = defaultLocation
+                } else {
+                    Toast.makeText(
+                        context,
+                        "No se pudo obtener tu ubicación actual. Puedes escribirla manualmente.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (hasAnyLocationPermission(context)) {
-            fetchGpsLocation()
         }
     }
 
@@ -1431,10 +1797,26 @@ internal fun CreateStoryBottomSheet(
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            userClearedLocation = false
-            fetchGpsLocation()
+            fetchCurrentGpsLocation()
+        } else if (defaultLocation.isNotBlank()) {
+            locationLabel = defaultLocation
+            showLocationOptions = false
         } else {
+            showLocationOptions = false
             isEditingLocation = true
+        }
+    }
+
+    fun triggerCurrentLocation() {
+        if (hasAnyLocationPermission(context)) {
+            fetchCurrentGpsLocation()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
         }
     }
 
@@ -1468,6 +1850,16 @@ internal fun CreateStoryBottomSheet(
         }
     }
 
+    val captureVideo = rememberLauncherForActivityResult(
+        ActivityResultContracts.CaptureVideo()
+    ) { ok ->
+        if (ok) {
+            onClearError()
+            selectedUri = tempCameraUri
+            tempCameraUri?.let(onRememberMediaUri)
+        }
+    }
+
     var showStoryCameraDenialSheet by remember { mutableStateOf(false) }
 
     val cameraPermission = rememberLauncherForActivityResult(
@@ -1475,9 +1867,15 @@ internal fun CreateStoryBottomSheet(
     ) { granted ->
         if (granted) {
             scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.CAMERA) }
-            val uri = MediaUtils.createTempCameraUri(context)
-            tempCameraUri = uri
-            takePicture.launch(uri)
+            if (pendingCaptureVideo) {
+                val uri = MediaUtils.createTempCameraVideoUri(context)
+                tempCameraUri = uri
+                captureVideo.launch(uri)
+            } else {
+                val uri = MediaUtils.createTempCameraUri(context)
+                tempCameraUri = uri
+                takePicture.launch(uri)
+            }
         } else {
             scope.launch {
                 if (PermissionHelper.recordDenialAndCheckShouldShowSheet(context, Manifest.permission.CAMERA)) {
@@ -1514,7 +1912,7 @@ internal fun CreateStoryBottomSheet(
                     .navigationBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1536,78 +1934,27 @@ internal fun CreateStoryBottomSheet(
 
                 Spacer(Modifier.height(8.dp))
 
-                ComposerGpsLocationPill(
-                    locationLabel = locationLabel,
-                    isDetecting = isDetectingGps,
-                    isEditing = isEditingLocation,
-                    enabled = uploadProgress == null,
-                    onLocationChange = { locationLabel = it },
-                    onToggleEdit = { isEditingLocation = it },
-                    onRemove = {
-                        userClearedLocation = true
-                        locationLabel = ""
-                        isEditingLocation = false
-                    },
-                    onDetectGps = {
-                        userClearedLocation = false
-                        if (hasAnyLocationPermission(context)) {
-                            fetchGpsLocation()
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
+                // 1. FIRST: Clean hero preview (no technical metadata) + Recent photos strip
+                AnimatedVisibility(
+                    visible = selectedUri != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    selectedUri?.let { uri ->
+                        Column {
+                            SelectedMediaPreviewCard(
+                                uri = uri,
+                                isBusy = uploadProgress != null,
+                                onRemove = {
+                                    onClearError()
+                                    selectedUri = null
+                                }
                             )
+                            Spacer(Modifier.height(10.dp))
                         }
                     }
-                )
-
-                Spacer(Modifier.height(14.dp))
-
-                // Top quick actions: Galería, Cámara, Archivos
-                ComposerMediaActionPills(
-                    enabled = uploadProgress == null,
-                    onGalleryClick = {
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onCameraClick = { cameraPermission.launch(Manifest.permission.CAMERA) },
-                    onFilesClick = { documentPicker.launch(arrayOf("image/*", "video/*")) },
-                    galleryTestTag = "story_picker_gallery_button",
-                    cameraTestTag = "story_picker_camera_button",
-                    filesTestTag = "story_picker_files_button"
-                )
-
-                if (selectedUri != null) {
-                    Spacer(Modifier.height(12.dp))
-                    SelectedMediaPreviewCard(
-                        uri = selectedUri!!,
-                        isBusy = uploadProgress != null,
-                        onRemove = {
-                            onClearError()
-                            selectedUri = null
-                        }
-                    )
                 }
 
-                InlineModalErrorBanner(error = publishError, onDismiss = onClearError)
-
-                Spacer(Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = { caption = it.take(300) },
-                    label = { Text("Texto o descripción") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                // Bottom expandable recent photos drawer (zero-permission Photo Picker)
                 ComposerExpandableMediaDrawer(
                     recentSavedUris = recentMediaUris,
                     selectedUri = selectedUri,
@@ -1622,6 +1969,103 @@ internal fun CreateStoryBottomSheet(
                         )
                     }
                 )
+
+                Spacer(Modifier.height(14.dp))
+
+                // 2. SECOND: Clean, fully-readable 4-shortcut row (Galería, Cámara, Video, Archivo)
+                ComposerMediaActionPills(
+                    enabled = uploadProgress == null,
+                    onGalleryClick = {
+                        galleryPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    onCameraClick = {
+                        pendingCaptureVideo = false
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    },
+                    onVideoClick = {
+                        pendingCaptureVideo = true
+                        cameraPermission.launch(Manifest.permission.CAMERA)
+                    },
+                    onFilesClick = { documentPicker.launch(arrayOf("image/*", "video/*")) },
+                    galleryTestTag = "story_picker_gallery_button",
+                    cameraTestTag = "story_picker_camera_button",
+                    videoTestTag = "story_picker_video_button",
+                    filesTestTag = "story_picker_files_button"
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                // 3. THIRD: Clean description + Smart Location (EXIF GPS + current location)
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = { caption = it.take(300) },
+                    label = { Text("Descripción de la historia") },
+                    placeholder = { Text("Agrega un mensaje o contexto...") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("story_composer_caption_input")
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                ComposerSmartLocationSection(
+                    locationLabel = locationLabel,
+                    hasSelectedMedia = selectedUri != null,
+                    exifSuggestedLocation = exifSuggestedLocation,
+                    exifSuggestionDismissed = exifSuggestionDismissed,
+                    isReadingExif = isReadingExif,
+                    isDetectingGps = isDetectingGps,
+                    exifUnavailableHint = exifUnavailableHint,
+                    isEditing = isEditingLocation,
+                    showOptionsMenu = showLocationOptions,
+                    enabled = uploadProgress == null,
+                    onLocationChange = { locationLabel = it },
+                    onToggleEdit = { isEditingLocation = it },
+                    onToggleOptions = { showLocationOptions = it },
+                    onAcceptExifSuggestion = { place ->
+                        locationLabel = place
+                        exifSuggestionDismissed = true
+                        showLocationOptions = false
+                    },
+                    onDismissExifSuggestion = { exifSuggestionDismissed = true },
+                    onDetectFromPhoto = {
+                        val uri = selectedUri ?: return@ComposerSmartLocationSection
+                        val cached = exifSuggestedLocation
+                        if (!cached.isNullOrBlank()) {
+                            locationLabel = cached
+                            exifSuggestionDismissed = true
+                            showLocationOptions = false
+                        } else {
+                            scope.launch {
+                                isReadingExif = true
+                                val detected = locationHelper.extractPhotoLocationLabel(uri)
+                                isReadingExif = false
+                                if (!detected.isNullOrBlank()) {
+                                    exifSuggestedLocation = detected
+                                    locationLabel = detected
+                                    exifSuggestionDismissed = true
+                                    exifUnavailableHint = false
+                                    showLocationOptions = false
+                                } else {
+                                    exifUnavailableHint = true
+                                }
+                            }
+                        }
+                    },
+                    onUseCurrentLocation = { triggerCurrentLocation() },
+                    onRemove = {
+                        locationLabel = ""
+                        isEditingLocation = false
+                        showLocationOptions = false
+                    }
+                )
+
+                InlineModalErrorBanner(error = publishError, onDismiss = onClearError)
 
                 if (uploadProgress != null) {
                     Spacer(Modifier.height(12.dp))

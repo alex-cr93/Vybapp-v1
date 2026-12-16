@@ -405,7 +405,6 @@ fun InChatAiSheet(
                                             Text("Cerrar", color = MaterialTheme.colorScheme.onErrorContainer)
                                         }
                                     }
-                                    com.example.ui.components.AiAppCheckDiagnosticPanel(errorMessage = err)
                                 }
                             }
                         }

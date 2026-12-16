@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.Keyframe
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,10 +19,10 @@ import android.view.animation.AccelerateDecelerateInterpolator
 /**
  * Native Android Custom View for the VYB "Mensaje con llave" padlock micro-animation.
  *
- * Uses Android's native ObjectAnimator + Keyframe / PropertyValuesHolder (zero WebView):
- * - triggerUnlockPop(): exact 3-keyframe unlockPop (scale 1 -> 1.22 -> 0.95 -> 1,
- *   rotation 0° -> -14° -> +8° -> 0° over 450 ms) while flipping from closed to open shackle.
- * - triggerLockedShake(): subtle horizontal shake via ObjectAnimator when tapped while locked.
+ * Uses native Android animators (zero WebView):
+ * - triggerUnlockPop(): smoothly lifts and slightly rotates the padlock shackle over ~300 ms
+ *   accompanied by a refined scale/tilt pop over 450 ms.
+ * - triggerLockedShake(): crisp ~250 ms horizontal shake when tapped before unlock time.
  */
 class LockUnlockAnimatorView @JvmOverloads constructor(
     context: Context,
@@ -52,11 +53,13 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
     private var iconTintColor: Int = Color.WHITE
     private var keyholeColor: Int = Color.argb(180, 15, 23, 42)
     private var showOpenShackle: Boolean = false
+    private var shackleOpenProgress: Float = 0f
     private var isReadyPulseEnabled: Boolean = false
     private var lastUnlockTriggerState: Boolean = false
     private var lastShakeNonce: Int = 0
 
     private var unlockAnimator: ObjectAnimator? = null
+    private var shackleLiftAnimator: ValueAnimator? = null
     private var shakeAnimator: ObjectAnimator? = null
     private var readyPulseAnimator: ObjectAnimator? = null
 
@@ -73,7 +76,14 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
     ) {
         val visualChanged = iconTintColor != tintColor || keyholeColor != badgeBgColor
         iconTintColor = tintColor
-        keyholeColor = badgeBgColor
+        val tintLum = (0.299f * Color.red(tintColor) + 0.587f * Color.green(tintColor) + 0.114f * Color.blue(tintColor)) / 255f
+        keyholeColor = if (Color.alpha(badgeBgColor) >= 220) {
+            badgeBgColor
+        } else if (tintLum > 0.55f) {
+            Color.argb(235, 15, 23, 42)
+        } else {
+            Color.argb(235, 248, 250, 252)
+        }
         bodyPaint.color = iconTintColor
         shacklePaint.color = iconTintColor
         keyholePaint.color = keyholeColor
@@ -84,6 +94,7 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
         } else if (!isUnlocking && lastUnlockTriggerState) {
             lastUnlockTriggerState = false
             showOpenShackle = false
+            shackleOpenProgress = 0f
             resetTransforms()
         }
 
@@ -113,18 +124,31 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
         stopReadyPulse()
         shakeAnimator?.cancel()
         unlockAnimator?.cancel()
+        shackleLiftAnimator?.cancel()
 
         showOpenShackle = true
+        shackleOpenProgress = 0f
         invalidate()
 
+        // Step 1: Smoothly lift the padlock arch upward with a slight rotational swing (~300 ms)
+        shackleLiftAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = SHACKLE_LIFT_DURATION_MS
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { anim ->
+                shackleOpenProgress = (anim.animatedValue as Float).coerceIn(0f, 1f)
+                invalidate()
+            }
+            start()
+        }
+
         val scaleKf0 = Keyframe.ofFloat(0f, 1f)
-        val scaleKf1 = Keyframe.ofFloat(0.40f, 1.22f)
-        val scaleKf2 = Keyframe.ofFloat(0.75f, 0.95f)
+        val scaleKf1 = Keyframe.ofFloat(0.42f, 1.18f)
+        val scaleKf2 = Keyframe.ofFloat(0.76f, 0.96f)
         val scaleKf3 = Keyframe.ofFloat(1f, 1f)
 
         val rotKf0 = Keyframe.ofFloat(0f, 0f)
-        val rotKf1 = Keyframe.ofFloat(0.40f, -14f)
-        val rotKf2 = Keyframe.ofFloat(0.75f, 8f)
+        val rotKf1 = Keyframe.ofFloat(0.42f, -12f)
+        val rotKf2 = Keyframe.ofFloat(0.76f, 6f)
         val rotKf3 = Keyframe.ofFloat(1f, 0f)
 
         val scaleXHolder = PropertyValuesHolder.ofKeyframe(View.SCALE_X, scaleKf0, scaleKf1, scaleKf2, scaleKf3)
@@ -141,6 +165,8 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
             interpolator = AccelerateDecelerateInterpolator()
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
+                    shackleOpenProgress = 1f
+                    invalidate()
                     onCompleted?.invoke()
                 }
             })
@@ -170,8 +196,8 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
     private fun startReadyPulse() {
         if (!isAttachedToWindow) return
         if (readyPulseAnimator?.isRunning == true) return
-        val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.10f)
-        val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.10f)
+        val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.09f)
+        val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.09f)
         readyPulseAnimator = ObjectAnimator.ofPropertyValuesHolder(this, sx, sy).apply {
             duration = 880L
             repeatCount = ObjectAnimator.INFINITE
@@ -192,6 +218,7 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
 
     private fun resetTransforms() {
         unlockAnimator?.cancel()
+        shackleLiftAnimator?.cancel()
         shakeAnimator?.cancel()
         scaleX = 1f
         scaleY = 1f
@@ -209,6 +236,7 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         unlockAnimator?.cancel()
+        shackleLiftAnimator?.cancel()
         shakeAnimator?.cancel()
         readyPulseAnimator?.cancel()
         super.onDetachedFromWindow()
@@ -226,66 +254,72 @@ class LockUnlockAnimatorView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f) return
 
         val side = minOf(w, h)
+        val inner = side * 0.78f
         val cx = w * 0.5f
         val cy = h * 0.5f
 
-        val strokeW = (side * 0.115f).coerceAtLeast(1.8f * density)
+        val strokeW = (inner * 0.122f).coerceAtLeast(1.75f * density)
         shacklePaint.strokeWidth = strokeW
 
-        // Padlock body (rounded rectangle)
-        val bodyW = side * 0.62f
-        val bodyH = side * 0.44f
+        // Padlock body (rounded rectangle centered with generous top headroom for shackle lift)
+        val bodyW = inner * 0.64f
+        val bodyH = inner * 0.46f
         val bodyLeft = cx - bodyW * 0.5f
-        val bodyTop = cy + side * 0.02f
-        val bodyCorner = side * 0.12f
+        val bodyTop = cy + inner * 0.08f
+        val bodyCorner = inner * 0.13f
         bodyRect.set(bodyLeft, bodyTop, bodyLeft + bodyW, bodyTop + bodyH)
 
-        // Padlock shackle (closed vs open right leg lifted)
+        // Padlock shackle with smooth upward lift and gentle pivot rotation inside safe bounds
         val shackleW = bodyW * 0.56f
         val shackleLeft = cx - shackleW * 0.5f
         val shackleRight = cx + shackleW * 0.5f
-        val archTop = bodyTop - side * 0.34f
-        val archBottom = bodyTop + side * 0.04f
+        val archTop = bodyTop - inner * 0.34f
+        val archBottom = bodyTop + inner * 0.04f
+
+        val openT = if (showOpenShackle) shackleOpenProgress.coerceIn(0f, 1f) else 0f
+        val liftY = inner * 0.13f * openT
+        val shiftX = inner * 0.035f * openT
+        val rightArmShorten = inner * 0.13f * openT
+        val shackleAngleDeg = -15f * openT
+
+        val curLeft = shackleLeft + shiftX
+        val curRight = shackleRight + shiftX
+        val curTop = archTop - liftY
 
         shacklePath.reset()
-        if (!showOpenShackle) {
-            shacklePath.moveTo(shackleLeft, archBottom)
-            shacklePath.lineTo(shackleLeft, archTop + shackleW * 0.5f)
-            shackleRect.set(shackleLeft, archTop, shackleRight, archTop + shackleW)
-            shacklePath.arcTo(shackleRect, 180f, 180f, false)
-            shacklePath.lineTo(shackleRight, archBottom)
-        } else {
-            // Open shackle shifted slightly up-right with right arm unlocked above body
-            val lift = side * 0.11f
-            val openLeft = shackleLeft + side * 0.06f
-            val openRight = shackleRight + side * 0.06f
-            shacklePath.moveTo(openLeft, archBottom)
-            shacklePath.lineTo(openLeft, archTop - lift + shackleW * 0.5f)
-            shackleRect.set(openLeft, archTop - lift, openRight, archTop - lift + shackleW)
-            shacklePath.arcTo(shackleRect, 180f, 180f, false)
-            shacklePath.lineTo(openRight, bodyTop - side * 0.11f)
-        }
+        shacklePath.moveTo(curLeft, archBottom - liftY * 0.35f)
+        shacklePath.lineTo(curLeft, curTop + shackleW * 0.5f)
+        shackleRect.set(curLeft, curTop, curRight, curTop + shackleW)
+        shacklePath.arcTo(shackleRect, 180f, 180f, false)
+        shacklePath.lineTo(curRight, archBottom - liftY - rightArmShorten)
 
+        canvas.save()
+        if (openT > 0.001f) {
+            canvas.rotate(shackleAngleDeg, curLeft, bodyTop)
+        }
         canvas.drawPath(shacklePath, shacklePaint)
+        canvas.restore()
+
         canvas.drawRoundRect(bodyRect, bodyCorner, bodyCorner, bodyPaint)
 
-        // Keyhole dot + tiny stem
-        val keyholeR = side * 0.065f
-        val keyholeY = bodyTop + bodyH * 0.44f
+        // Keyhole dot + clean rounded stem
+        val keyholeR = inner * 0.072f
+        val keyholeY = bodyTop + bodyH * 0.42f
         canvas.drawCircle(cx, keyholeY, keyholeR, keyholePaint)
         canvas.drawRoundRect(
-            cx - keyholeR * 0.45f,
+            cx - keyholeR * 0.46f,
             keyholeY,
-            cx + keyholeR * 0.45f,
-            keyholeY + side * 0.12f,
-            keyholeR * 0.45f,
-            keyholeR * 0.45f,
+            cx + keyholeR * 0.46f,
+            keyholeY + inner * 0.13f,
+            keyholeR * 0.46f,
+            keyholeR * 0.46f,
             keyholePaint
         )
     }
 
     companion object {
+        const val SHACKLE_LIFT_DURATION_MS = 300L
         const val UNLOCK_POP_DURATION_MS = 450L
-        const val LOCKED_SHAKE_DURATION_MS = 280L
+        const val LOCKED_SHAKE_DURATION_MS = 250L
     }
 }

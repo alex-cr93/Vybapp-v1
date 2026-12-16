@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Geocoder
 import android.location.Location
+import android.media.ExifInterface
+import android.net.Uri
 import android.os.Looper
 import com.example.data.model.PrivateLocationInfo
 import com.google.android.gms.location.LocationCallback
@@ -93,10 +95,37 @@ class LocationHelper(private val context: Context) {
         }
     }
 
+    /**
+     * Reads embedded GPS coordinates from a selected photo's EXIF metadata using zero broad
+     * storage permissions and reverse-geocodes them into a human-readable city/area label.
+     * Returns null when the media has no EXIF GPS tags or cannot be parsed.
+     */
+    @Suppress("DEPRECATION")
+    suspend fun extractPhotoLocationLabel(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val latLong = FloatArray(2)
+        val hasGps = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                exif.getLatLong(latLong)
+            } ?: false
+        }.getOrDefault(false)
+
+        if (!hasGps) return@withContext null
+
+        val lat = latLong[0].toDouble()
+        val lon = latLong[1].toDouble()
+        val validCoords = lat.isFinite() && lon.isFinite() &&
+            lat in -90.0..90.0 && lon in -180.0..180.0 &&
+            !(lat == 0.0 && lon == 0.0)
+        if (!validCoords) return@withContext null
+
+        reverseGeocodeArea(lat, lon).takeIf { it.isNotBlank() }
+    }
+
     @Suppress("DEPRECATION")
     private fun reverseGeocodeArea(lat: Double, lon: Double): String {
         return try {
-            val geocoder = Geocoder(context, Locale("es", "CR"))
+            val geocoder = Geocoder(context, Locale.getDefault())
             val results = geocoder.getFromLocation(lat, lon, 1)
             val addr = results?.firstOrNull()
             val city = addr?.locality?.trim()?.takeIf { it.isNotBlank() }

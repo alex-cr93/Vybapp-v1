@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -123,10 +124,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -138,6 +141,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -933,6 +937,8 @@ private fun StoryViewerDialog(
     val story = stories.getOrNull(currentIndex) ?: stories.last()
     val isMyStory = story.authorId == currentUserId
     val canEditCaption = isMyStory && FeedViewModel.canEditStoryCaption(story)
+    var isCaptionExpanded by remember(story.id) { mutableStateOf(false) }
+    var captionHasOverflow by remember(story.id) { mutableStateOf(false) }
     val externalViewerUids = remember(story.viewerUids, story.authorId) {
         story.viewerUids.filter { it.isNotBlank() && it != story.authorId }.distinct()
     }
@@ -987,7 +993,8 @@ private fun StoryViewerDialog(
         while (progress < 1f) {
             delay(50L)
             val isOverlayOpen = isPaused || isDraggingDown || dragOffsetY.value > 2f ||
-                showDeleteConfirm || showMoreMenu || showViewersSheet || showEditCaptionDialog
+                showDeleteConfirm || showMoreMenu || showViewersSheet || showEditCaptionDialog ||
+                isCaptionExpanded
             if (isVideoReady && !isOverlayOpen && replyText.isEmpty()) {
                 progress += storyStepIncrement
             }
@@ -1310,7 +1317,7 @@ private fun StoryViewerDialog(
                 }
             }
 
-            // Caption + Direct Reply Bar with smooth bottom scrim
+            // Elevated Caption + Direct Reply Bar with generous system-bar clearance & high-contrast scrim
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1319,22 +1326,107 @@ private fun StoryViewerDialog(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.58f),
-                                Color.Black.copy(alpha = 0.84f)
+                                Color.Black.copy(alpha = 0.48f),
+                                Color.Black.copy(alpha = 0.82f)
                             )
                         )
                     )
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(top = 24.dp, bottom = 16.dp, start = 16.dp, end = 16.dp)
-            ) {
-                if (!story.caption.isNullOrBlank()) {
-                    Text(
-                        text = story.caption,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White
+                    .padding(
+                        top = 36.dp,
+                        bottom = if (isMyStory) 36.dp else 20.dp,
+                        start = 16.dp,
+                        end = 16.dp
                     )
-                    Spacer(Modifier.height(10.dp))
+            ) {
+                val captionText = story.caption?.trim().orEmpty()
+                if (captionText.isNotBlank()) {
+                    val captionScrollState = rememberScrollState()
+                    val canToggleExpand = captionHasOverflow || isCaptionExpanded
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xB80E1018),
+                                        Color(0xCC0A0B12)
+                                    )
+                                )
+                            )
+                            .then(
+                                if (canToggleExpand) {
+                                    Modifier.clickable { isCaptionExpanded = !isCaptionExpanded }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("story_caption_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isCaptionExpanded) {
+                                            Modifier
+                                                .heightIn(max = 220.dp)
+                                                .verticalScroll(captionScrollState)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                Text(
+                                    text = captionText,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 22.sp,
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 0.72f),
+                                            offset = Offset(0f, 1.5f),
+                                            blurRadius = 4f
+                                        )
+                                    ),
+                                    color = Color.White,
+                                    maxLines = if (isCaptionExpanded) Int.MAX_VALUE else 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = true,
+                                    onTextLayout = { result ->
+                                        if (!isCaptionExpanded && result.hasVisualOverflow) {
+                                            captionHasOverflow = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("story_caption_text")
+                                )
+                            }
+                            if (canToggleExpand) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (isCaptionExpanded) "Ver menos" else "Ver más",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.86f)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(if (isMyStory) 8.dp else 16.dp))
                 }
                 if (!isMyStory) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

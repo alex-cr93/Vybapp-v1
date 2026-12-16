@@ -226,11 +226,11 @@ object MessageUnlockEvaluator {
         val sameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
         val dayDiff = targetCal.get(Calendar.DAY_OF_YEAR) - nowCal.get(Calendar.DAY_OF_YEAR)
         return when {
-            sameYear && dayDiff == 0 -> "hoy · $formattedTime"
-            sameYear && dayDiff == 1 -> "mañana · $formattedTime"
+            sameYear && dayDiff == 0 -> "hoy a las $formattedTime"
+            sameYear && dayDiff == 1 -> "mañana a las $formattedTime"
             else -> {
                 val dateFmt = SimpleDateFormat("d MMM", CR_LOCALE)
-                "${dateFmt.format(Date(targetMs))} · $formattedTime"
+                "${dateFmt.format(Date(targetMs))} a las $formattedTime"
             }
         }
     }

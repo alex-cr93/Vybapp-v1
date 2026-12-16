@@ -718,10 +718,6 @@ private fun StrategistErrorState(
     errorMessage: String,
     onRetry: () -> Unit
 ) {
-    val isAppCheckRelated = errorMessage.contains("App Check", ignoreCase = true) ||
-        errorMessage.contains("403", ignoreCase = true)
-    val debugToken = remember { if (BuildConfig.DEBUG) getActiveDebugAppCheckToken(context) else null }
-
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.82f),
@@ -739,50 +735,6 @@ private fun StrategistErrorState(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
-
-            if (isAppCheckRelated && !debugToken.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Key,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = debugToken,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("App Check Debug Token", debugToken))
-                                Toast.makeText(context, "Token de depuración copiado", Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = "Copiar token de depuración",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
 
             Button(
                 onClick = onRetry,

@@ -289,6 +289,142 @@ fun resolveGlobalThemeAccents(
             )
         }
 
+        "classic_vyb" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "classic_vyb",
+                primary = Color(0xFF3B82F6),
+                secondary = Color(0xFF64748B),
+                tertiary = Color(0xFF60A5FA),
+                primaryContainer = Color(0xFF172544),
+                onPrimaryContainer = Color(0xFFDBEAFE),
+                secondaryContainer = Color(0xFF1E2430),
+                onSecondaryContainer = Color(0xFFE2E8F0),
+                tertiaryContainer = Color(0xFF1A2A4A),
+                onTertiaryContainer = Color(0xFFE0F2FE),
+                linkAccent = Color(0xFF93C5FD),
+                accentColors = listOf(Color(0xFF2563EB), Color(0xFF3B82F6), Color(0xFF475569)),
+                senderBubbleColors = listOf(Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF334155))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "classic_vyb",
+                primary = Color(0xFF1D4ED8),
+                secondary = Color(0xFF475569),
+                tertiary = Color(0xFF2563EB),
+                primaryContainer = Color(0xFFDBEAFE),
+                onPrimaryContainer = Color(0xFF1E3A8A),
+                secondaryContainer = Color(0xFFE2E8F0),
+                onSecondaryContainer = Color(0xFF1E293B),
+                tertiaryContainer = Color(0xFFE0F2FE),
+                onTertiaryContainer = Color(0xFF0C4A6E),
+                linkAccent = Color(0xFF1D4ED8),
+                accentColors = listOf(Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF475569)),
+                senderBubbleColors = listOf(Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF334155))
+            )
+        }
+
+        "solar_yellow" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "solar_yellow",
+                primary = Color(0xFFD97706),
+                secondary = Color(0xFFEAB308),
+                tertiary = Color(0xFFF59E0B),
+                primaryContainer = Color(0xFF422A06),
+                onPrimaryContainer = Color(0xFFFEF3C7),
+                secondaryContainer = Color(0xFF3F3108),
+                onSecondaryContainer = Color(0xFFFEF9C3),
+                tertiaryContainer = Color(0xFF452809),
+                onTertiaryContainer = Color(0xFFFFEDD5),
+                linkAccent = Color(0xFFFACC15),
+                accentColors = listOf(Color(0xFFD97706), Color(0xFFEAB308), Color(0xFFCA8A04)),
+                senderBubbleColors = listOf(Color(0xFFB45309), Color(0xFFCA8A04), Color(0xFFA16207))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "solar_yellow",
+                primary = Color(0xFFB45309),
+                secondary = Color(0xFFCA8A04),
+                tertiary = Color(0xFFD97706),
+                primaryContainer = Color(0xFFFEF3C7),
+                onPrimaryContainer = Color(0xFF5C2D05),
+                secondaryContainer = Color(0xFFFEF9C3),
+                onSecondaryContainer = Color(0xFF543C04),
+                tertiaryContainer = Color(0xFFFFEDD5),
+                onTertiaryContainer = Color(0xFF6B2F08),
+                linkAccent = Color(0xFF92400E),
+                accentColors = listOf(Color(0xFFD97706), Color(0xFFEAB308), Color(0xFFCA8A04)),
+                senderBubbleColors = listOf(Color(0xFFB45309), Color(0xFFCA8A04), Color(0xFFA16207))
+            )
+        }
+
+        "emerald_green" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "emerald_green",
+                primary = Color(0xFF10B981),
+                secondary = Color(0xFF059669),
+                tertiary = Color(0xFF14B8A6),
+                primaryContainer = Color(0xFF0A382B),
+                onPrimaryContainer = Color(0xFFD1FAE5),
+                secondaryContainer = Color(0xFF0B3529),
+                onSecondaryContainer = Color(0xFFA7F3D0),
+                tertiaryContainer = Color(0xFF0C3634),
+                onTertiaryContainer = Color(0xFFCCFBF1),
+                linkAccent = Color(0xFF34D399),
+                accentColors = listOf(Color(0xFF059669), Color(0xFF10B981), Color(0xFF0D9488)),
+                senderBubbleColors = listOf(Color(0xFF047857), Color(0xFF059669), Color(0xFF0F766E))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "emerald_green",
+                primary = Color(0xFF059669),
+                secondary = Color(0xFF047857),
+                tertiary = Color(0xFF0D9488),
+                primaryContainer = Color(0xFFD1FAE5),
+                onPrimaryContainer = Color(0xFF064E3B),
+                secondaryContainer = Color(0xFFA7F3D0),
+                onSecondaryContainer = Color(0xFF065F46),
+                tertiaryContainer = Color(0xFFCCFBF1),
+                onTertiaryContainer = Color(0xFF115E59),
+                linkAccent = Color(0xFF047857),
+                accentColors = listOf(Color(0xFF059669), Color(0xFF10B981), Color(0xFF0D9488)),
+                senderBubbleColors = listOf(Color(0xFF047857), Color(0xFF059669), Color(0xFF0F766E))
+            )
+        }
+
+        "crimson_red" -> if (isDark) {
+            VybGlobalThemePalette(
+                presetKey = "crimson_red",
+                primary = Color(0xFFEF4444),
+                secondary = Color(0xFFDC2626),
+                tertiary = Color(0xFFE11D48),
+                primaryContainer = Color(0xFF4B1117),
+                onPrimaryContainer = Color(0xFFFEE2E2),
+                secondaryContainer = Color(0xFF47121E),
+                onSecondaryContainer = Color(0xFFFFE4E6),
+                tertiaryContainer = Color(0xFF4A1424),
+                onTertiaryContainer = Color(0xFFFCE7F3),
+                linkAccent = Color(0xFFF87171),
+                accentColors = listOf(Color(0xFFDC2626), Color(0xFFEF4444), Color(0xFFBE123C)),
+                senderBubbleColors = listOf(Color(0xFFB91C1C), Color(0xFFDC2626), Color(0xFF9F1239))
+            )
+        } else {
+            VybGlobalThemePalette(
+                presetKey = "crimson_red",
+                primary = Color(0xFFDC2626),
+                secondary = Color(0xFFB91C1C),
+                tertiary = Color(0xFFBE123C),
+                primaryContainer = Color(0xFFFEE2E2),
+                onPrimaryContainer = Color(0xFF7F1D1D),
+                secondaryContainer = Color(0xFFFFE4E6),
+                onSecondaryContainer = Color(0xFF881337),
+                tertiaryContainer = Color(0xFFFCE7F3),
+                onTertiaryContainer = Color(0xFF831843),
+                linkAccent = Color(0xFFB91C1C),
+                accentColors = listOf(Color(0xFFDC2626), Color(0xFFEF4444), Color(0xFFBE123C)),
+                senderBubbleColors = listOf(Color(0xFFB91C1C), Color(0xFFDC2626), Color(0xFF9F1239))
+            )
+        }
+
         // Default & explicit "vyb_vibe" both resolve to the signature VYB Vibe palette
         else -> if (isDark) {
             VybGlobalThemePalette(

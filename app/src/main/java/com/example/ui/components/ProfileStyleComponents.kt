@@ -140,6 +140,33 @@ enum class ProfileBackgroundPreset(
         accentDotDark = Color(0xFF2563EB),
         accentDotLight = Color(0xFF2563EB)
     ),
+    SOLAR_AMBER(
+        key = "solar_amber",
+        label = "Amarillo Solar",
+        subtitle = "Ámbar cálido y brillo dorado",
+        darkColors = listOf(Color(0xFF191204), Color(0xFF2B1E06), Color(0xFF140F05)),
+        lightColors = listOf(Color(0xFFFEF7DC), Color(0xFFFDF0C2), Color(0xFFFEF6D8)),
+        accentDotDark = Color(0xFFFBBF24),
+        accentDotLight = Color(0xFFD97706)
+    ),
+    EMERALD_GLOW(
+        key = "emerald_glow",
+        label = "Verde Esmeralda",
+        subtitle = "Esmeralda vivo y frescura",
+        darkColors = listOf(Color(0xFF041A12), Color(0xFF0B2E21), Color(0xFF061614)),
+        lightColors = listOf(Color(0xFFE0F7EE), Color(0xFFD7F2E6), Color(0xFFE7F9F1)),
+        accentDotDark = Color(0xFF34D399),
+        accentDotLight = Color(0xFF059669)
+    ),
+    CRIMSON_VELVET(
+        key = "crimson_velvet",
+        label = "Rojo Carmesí",
+        subtitle = "Rubí intenso y terciopelo",
+        darkColors = listOf(Color(0xFF1E060C), Color(0xFF340C16), Color(0xFF16070D)),
+        lightColors = listOf(Color(0xFFFEE7EA), Color(0xFFFBDCE2), Color(0xFFFCECF0)),
+        accentDotDark = Color(0xFFF87171),
+        accentDotLight = Color(0xFFDC2626)
+    ),
     AURORA_MIST(
         key = "aurora_mist",
         label = "Bruma Aurora",
@@ -275,6 +302,34 @@ enum class ProfileGradientPreset(
         darkCardColors = listOf(Color(0xFF7A1D45), Color(0xFF962559), Color(0xFF5B2182)),
         lightCardColors = listOf(Color(0xFFAD265B), Color(0xFFC2366F), Color(0xFF7E2FA8)),
         swatchColors = listOf(Color(0xFFAD265B), Color(0xFFC2366F), Color(0xFF7E2FA8))
+    ),
+    CLASSIC(
+        key = "classic_vyb",
+        label = "Clásico",
+        darkCardColors = listOf(Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF334155)),
+        lightCardColors = listOf(Color(0xFF2563EB), Color(0xFF3B82F6), Color(0xFF475569)),
+        swatchColors = listOf(Color(0xFF1D4ED8), Color(0xFF3B82F6), Color(0xFF475569))
+    ),
+    YELLOW(
+        key = "solar_yellow",
+        label = "Amarillo",
+        darkCardColors = listOf(Color(0xFFB45309), Color(0xFFCA8A04), Color(0xFFA16207)),
+        lightCardColors = listOf(Color(0xFFD97706), Color(0xFFEAB308), Color(0xFFCA8A04)),
+        swatchColors = listOf(Color(0xFFF59E0B), Color(0xFFEAB308), Color(0xFFD97706))
+    ),
+    GREEN(
+        key = "emerald_green",
+        label = "Verde",
+        darkCardColors = listOf(Color(0xFF047857), Color(0xFF059669), Color(0xFF0F766E)),
+        lightCardColors = listOf(Color(0xFF059669), Color(0xFF10B981), Color(0xFF0D9488)),
+        swatchColors = listOf(Color(0xFF10B981), Color(0xFF059669), Color(0xFF0D9488))
+    ),
+    RED(
+        key = "crimson_red",
+        label = "Rojo",
+        darkCardColors = listOf(Color(0xFFB91C1C), Color(0xFFDC2626), Color(0xFF9F1239)),
+        lightCardColors = listOf(Color(0xFFDC2626), Color(0xFFEF4444), Color(0xFFBE123C)),
+        swatchColors = listOf(Color(0xFFEF4444), Color(0xFFDC2626), Color(0xFFBE123C))
     );
 
     val isGradientStyled: Boolean get() = this != DEFAULT
@@ -1735,16 +1790,19 @@ fun VisualPersonalizationPanel(
                     ) {
                         items(ProfileGradientPreset.entries, key = { it.key }) { palette ->
                             val selected = activeGradientPreset == palette
-                            val isVybVibeTile = palette == ProfileGradientPreset.DEFAULT
-                            val showFullGradientTile = selected || isVybVibeTile
+                            val tileGradient = palette.swatchBrush()
                             Surface(
                                 onClick = { if (!isSaving) onSelectGradientPreset(palette.key) },
                                 shape = RoundedCornerShape(18.dp),
                                 border = if (selected) {
-                                    BorderStroke(2.25.dp, Color.White.copy(alpha = if (isDark) 0.90f else 0.95f))
+                                    BorderStroke(2.5.dp, Color.White.copy(alpha = if (isDark) 0.94f else 0.98f))
                                 } else {
-                                    BorderStroke(1.dp, vybColors.hairlineBorder)
+                                    BorderStroke(
+                                        1.dp,
+                                        palette.swatchColors.first().copy(alpha = if (isDark) 0.45f else 0.35f)
+                                    )
                                 },
+                                shadowElevation = if (selected) 4.dp else 1.dp,
                                 modifier = Modifier
                                     .width(108.dp)
                                     .height(104.dp)
@@ -1753,23 +1811,50 @@ fun VisualPersonalizationPanel(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .then(
-                                            if (showFullGradientTile) {
-                                                Modifier.background(palette.swatchBrush())
-                                            } else {
-                                                Modifier.background(
-                                                    if (isDark) Color(0xFF181822) else Color(0xFFF3F4F8)
-                                                )
-                                            }
-                                        )
-                                        .padding(10.dp)
+                                        .background(tileGradient)
                                 ) {
+                                    // Subtle bottom contrast scrim so every theme label stays crisp and legible
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .align(Alignment.BottomCenter)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        Color.Black.copy(alpha = 0.44f)
+                                                    )
+                                                )
+                                            )
+                                    )
+
+                                    // Live color-stop preview dots in top-start showing the real palette stops immediately
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(start = 10.dp, top = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        palette.swatchColors.take(3).forEach { stop ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(stop)
+                                                    .border(0.75.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                            )
+                                        }
+                                    }
+
                                     if (selected) {
                                         Surface(
                                             shape = CircleShape,
                                             color = Color.White,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
+                                                .padding(10.dp)
                                                 .size(22.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -1785,31 +1870,32 @@ fun VisualPersonalizationPanel(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
+                                                .padding(10.dp)
                                                 .size(20.dp)
                                                 .clip(CircleShape)
-                                                .background(palette.swatchBrush()),
+                                                .background(Color.Black.copy(alpha = 0.24f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Tune,
                                                 contentDescription = null,
                                                 tint = Color.White,
-                                                modifier = Modifier.size(12.dp)
+                                                modifier = Modifier.size(11.dp)
                                             )
                                         }
                                     }
+
                                     Text(
                                         text = palette.label,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (showFullGradientTile) {
-                                            Color.White
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
+                                        color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.align(Alignment.BottomStart)
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = 10.dp, vertical = 10.dp)
                                     )
                                 }
                             }

@@ -287,7 +287,8 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(context, CHANNEL_CONNECTION_STATUS)
-            .setSmallIcon(R.drawable.ic_vyb_notification)
+            .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle("VYB")
             .setContentText("Alertas instantáneas activas")
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -300,7 +301,7 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setContentIntent(openPendingIntent)
             .addAction(
-                R.drawable.ic_vyb_notification,
+                R.drawable.ic_stat_vyb,
                 "Pausar",
                 pausePendingIntent
             )
@@ -401,7 +402,8 @@ object NotificationHelper {
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CALL)
-            .setSmallIcon(R.drawable.ic_vyb_notification)
+            .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle(displayTitle)
             .setContentText(displayBody)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -414,8 +416,8 @@ object NotificationHelper {
             .setTimeoutAfter(45_000L)
             .setContentIntent(fullScreenPendingIntent)
             .setFullScreenIntent(fullScreenPendingIntent, true)
-            .addAction(R.drawable.ic_vyb_notification, "Rechazar", declinePendingIntent)
-            .addAction(R.drawable.ic_vyb_notification, "Aceptar", acceptPendingIntent)
+            .addAction(R.drawable.ic_stat_vyb, "Rechazar", declinePendingIntent)
+            .addAction(R.drawable.ic_stat_vyb, "Aceptar", acceptPendingIntent)
             .build()
 
         runCatching {
@@ -477,7 +479,8 @@ object NotificationHelper {
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         }
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_vyb_notification)
+            .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle(title)
             .setContentText(body)
             .setCategory(category)
@@ -504,7 +507,7 @@ object NotificationHelper {
                 .setFullScreenIntent(pendingIntent, true)
                 .setTimeoutAfter(45_000L)
                 .addAction(
-                    R.drawable.ic_vyb_notification,
+                    R.drawable.ic_stat_vyb,
                     "Abrir llamada",
                     pendingIntent
                 )
@@ -546,7 +549,7 @@ object NotificationHelper {
             )
 
             val replyAction = NotificationCompat.Action.Builder(
-                R.drawable.ic_vyb_notification,
+                R.drawable.ic_stat_vyb,
                 "Responder",
                 replyPendingIntent
             )
@@ -688,7 +691,8 @@ object NotificationHelper {
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CHAT)
-            .setSmallIcon(R.drawable.ic_vyb_notification)
+            .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle(chatTitle)
             .setContentText(failedReason ?: "Tú: $replyText")
             .setStyle(style)

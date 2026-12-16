@@ -349,6 +349,7 @@ fun ChatsScreen(
     privateUser: PrivateUser?,
     isSavingChatWallpaper: Boolean = false,
     onSelectChatWallpaperPreset: (String) -> Unit = {},
+    onSelectChatGradientPreset: (String) -> Unit = {},
     onUploadChatWallpaperPhoto: (Uri) -> Unit = {},
     blockedUids: List<String> = privateUser?.blockedUids ?: emptyList(),
     onBlockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
@@ -425,6 +426,7 @@ fun ChatsScreen(
                         privateUser = privateUser,
                         isSavingChatWallpaper = isSavingChatWallpaper,
                         onSelectChatWallpaperPreset = onSelectChatWallpaperPreset,
+                        onSelectChatGradientPreset = onSelectChatGradientPreset,
                         onUploadChatWallpaperPhoto = onUploadChatWallpaperPhoto,
                         chatViewModel = chatViewModel,
                         assistantViewModel = assistantViewModel,
@@ -496,6 +498,7 @@ fun ChatsScreen(
                     privateUser = privateUser,
                     isSavingChatWallpaper = isSavingChatWallpaper,
                     onSelectChatWallpaperPreset = onSelectChatWallpaperPreset,
+                    onSelectChatGradientPreset = onSelectChatGradientPreset,
                     onUploadChatWallpaperPhoto = onUploadChatWallpaperPhoto,
                     chatViewModel = chatViewModel,
                     assistantViewModel = assistantViewModel,
@@ -1568,6 +1571,7 @@ private fun ChatRoomScreen(
     privateUser: PrivateUser?,
     isSavingChatWallpaper: Boolean = false,
     onSelectChatWallpaperPreset: (String) -> Unit = {},
+    onSelectChatGradientPreset: (String) -> Unit = {},
     onUploadChatWallpaperPhoto: (Uri) -> Unit = {},
     chatViewModel: ChatViewModel,
     assistantViewModel: AssistantViewModel,
@@ -2649,7 +2653,7 @@ private fun ChatRoomScreen(
 
                         com.example.ui.components.VybSheetActionRow(
                             icon = Icons.Outlined.Wallpaper,
-                            label = "Fondo de chat",
+                            label = "Color y fondo del chat",
                             iconTint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("chat_menu_wallpaper"),
                             onClick = {
@@ -4374,7 +4378,7 @@ private fun ChatRoomScreen(
         }
     }
 
-    // Global Chat Wallpaper Picker Sheet triggered from chat 3-dot menu
+    // Global Chat Color & Wallpaper Picker Sheet triggered from chat 3-dot menu
     if (showChatWallpaperSheet) {
         ChatWallpaperPickerSheet(
             currentPresetKey = privateUser?.chatWallpaperPreset,
@@ -4386,7 +4390,9 @@ private fun ChatRoomScreen(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             },
-            onDismiss = { showChatWallpaperSheet = false }
+            onDismiss = { showChatWallpaperSheet = false },
+            currentGradientPresetKey = currentUser.profileGradientPreset,
+            onSelectGradientPreset = onSelectChatGradientPreset
         )
     }
 
@@ -6202,8 +6208,12 @@ private fun ChatMessageBubbleBody(
                                         AnimatedContent(
                                             targetState = unlockCfg.isActiveLocked(),
                                             transitionSpec = {
-                                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.94f)) togetherWith
-                                                    (fadeOut(tween(180)) + scaleOut(targetScale = 0.94f))
+                                                (fadeIn(tween(320, easing = FastOutSlowInEasing)) +
+                                                    scaleIn(
+                                                        initialScale = 0.96f,
+                                                        animationSpec = tween(320, easing = FastOutSlowInEasing)
+                                                    )) togetherWith
+                                                    fadeOut(tween(220, easing = FastOutSlowInEasing))
                                             },
                                             label = "locked_to_normal_morph"
                                         ) { isLocked ->

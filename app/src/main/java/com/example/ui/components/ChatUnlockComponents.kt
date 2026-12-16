@@ -3,14 +3,21 @@ package com.example.ui.components
 import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -19,20 +26,26 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -84,15 +97,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
@@ -110,7 +137,13 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * Floating 2-option mini menu anchored right above the Send button on 400ms long-press.
@@ -390,7 +423,7 @@ fun TransformUnreadMessageSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Se revela al deslizar el dedo sobre la burbuja",
+                            text = "Cristal esmerilado con onda radial al tocar",
                             style = MaterialTheme.typography.bodySmall,
                             color = vybColors.secondaryText
                         )
@@ -995,9 +1028,45 @@ fun LockedMessageConfigSheet(
     }
 }
 
+private data class SubtleFrostMote(
+    val nx: Float,
+    val ny: Float,
+    val radiusDp: Float,
+    val baseAlpha: Float,
+    val phaseRad: Float,
+    val driftDp: Float
+)
+
+private val EaseOutCubicEasing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
+
+private fun triggerSubtleLockRejectVibration(context: Context) {
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator?.vibrate(VibrationEffect.createOneShot(26L, 88))
+        } else {
+            @Suppress("DEPRECATION")
+            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(VibrationEffect.createOneShot(26L, 88))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(24L)
+            }
+        }
+    }
+}
+
 /**
- * Wraps the normal message text composable with the native InvisibleInkOverlayView at the exact
- * same dimensions (zero instruction text, zero extra height).
+ * iMessage / Telegram Spoiler-grade "Tinta invisible" container:
+ * - Zero nested box, zero muddy blur, 100% real text concealment while hidden.
+ * - Covered: lush cloud of ~115 living, twinkling micro-particles dancing directly over
+ *   the natural chat bubble surface while text stays strictly invisible.
+ * - Tap at (x, y): expands a feathered circular radial wave from the exact tap point
+ *   over ~450 ms (EaseOutCubic), scattering particles outward (DstOut) while revealing
+ *   crystal-clear text inside the wave (DstIn) with a delicate luminous shockwave ring.
+ * - Auto re-hide: holds 5 seconds legible, then smoothly reforms the twinkling particle
+ *   cloud from edges toward center (~580 ms).
  */
 @Composable
 fun InvisibleInkTextContainer(
@@ -1010,44 +1079,275 @@ fun InvisibleInkTextContainer(
 ) {
     val vybColors = LocalVybColors.current
     val darkTheme = vybColors.isDark
+    val haptics = LocalHapticFeedback.current
+
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var tapOrigin by remember(messageId) { mutableStateOf<Offset?>(null) }
+    var revealTriggerNonce by remember(messageId) { mutableIntStateOf(0) }
+    val radialRevealProgress = remember(messageId) {
+        Animatable(if (isSenderQuickPreviewVisible) 1f else 0f)
+    }
+
+    val particles = remember(messageId) {
+        val rng = Random(messageId.hashCode() * 31 + 17)
+        // Dense multi-layered sparkling particle field (mix of fine dust + crisp bright motes)
+        List(116) { idx ->
+            val isAccentSparkle = idx % 5 == 0
+            SubtleFrostMote(
+                nx = 0.03f + rng.nextFloat() * 0.94f,
+                ny = 0.08f + rng.nextFloat() * 0.84f,
+                radiusDp = if (isAccentSparkle) (1.25f + rng.nextFloat() * 0.95f) else (0.75f + rng.nextFloat() * 0.85f),
+                baseAlpha = if (isAccentSparkle) (0.58f + rng.nextFloat() * 0.36f) else (0.34f + rng.nextFloat() * 0.44f),
+                phaseRad = rng.nextFloat() * (2.0 * PI).toFloat(),
+                driftDp = 1.4f + rng.nextFloat() * 2.8f
+            )
+        }
+    }
+
+    val infiniteDrift = rememberInfiniteTransition(label = "ink_spoiler_particles")
+    val driftPhase by infiniteDrift.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ink_drift_phase"
+    )
+    val twinklePhase by infiniteDrift.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ink_twinkle_phase"
+    )
+
+    // Sender quick preview override (reveals immediately without 5s auto-rehide while toggled on)
+    LaunchedEffect(isSenderQuickPreviewVisible) {
+        if (isSenderQuickPreviewVisible) {
+            if (tapOrigin == null && containerSize.width > 0 && containerSize.height > 0) {
+                tapOrigin = Offset(containerSize.width * 0.5f, containerSize.height * 0.5f)
+            }
+            radialRevealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 450, easing = EaseOutCubicEasing)
+            )
+        } else if (revealTriggerNonce == 0) {
+            radialRevealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
+    // Tap radial wave reveal (450 ms EaseOutCubic) + 5 second hold + edge-to-center smooth re-cover
+    LaunchedEffect(revealTriggerNonce) {
+        if (revealTriggerNonce == 0) return@LaunchedEffect
+        radialRevealProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 450, easing = EaseOutCubicEasing)
+        )
+        delay(5_000L)
+        if (!isSenderQuickPreviewVisible) {
+            radialRevealProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 580, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
+    val primarySparkleColor = when {
+        isMine -> Color.White
+        darkTheme -> Color(0xFFF1F5F9)
+        else -> Color(0xFF334155)
+    }
+    val accentSparkleColor = when {
+        isMine -> Color(0xFFFFF7ED)
+        darkTheme -> vybColors.accentColors.firstOrNull() ?: MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val rippleRingColor = when {
+        isMine -> Color.White
+        darkTheme -> vybColors.accentColors.firstOrNull() ?: Color.White
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val progress = radialRevealProgress.value
 
     Box(
-        modifier = modifier.testTag("invisible_ink_bubble_$messageId")
+        modifier = modifier
+            .onSizeChanged { containerSize = it }
+            .pointerInput(messageId, isSpotlightPreview, isSenderQuickPreviewVisible) {
+                if (!isSpotlightPreview) {
+                    detectTapGestures { offset ->
+                        if (!isSenderQuickPreviewVisible) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            tapOrigin = offset
+                            revealTriggerNonce += 1
+                        }
+                    }
+                }
+            }
+            .testTag("invisible_ink_bubble_$messageId")
     ) {
+        // Layer 1: Message text — 100% hidden when progress == 0, cleanly revealed inside the radial wave (DstIn)
         Box(
-            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+            modifier = Modifier
+                .then(
+                    when {
+                        progress <= 0.002f -> Modifier.alpha(0f)
+                        progress >= 0.995f -> Modifier
+                        else -> Modifier
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                val cx = tapOrigin?.x ?: (size.width * 0.5f)
+                                val cy = tapOrigin?.y ?: (size.height * 0.5f)
+                                val maxCornerDist = hypot(
+                                    max(cx, size.width - cx),
+                                    max(cy, size.height - cy)
+                                ) + 20.dp.toPx()
+                                val currentRadius = maxCornerDist * progress
+                                if (currentRadius > 1f) {
+                                    drawCircle(
+                                        brush = Brush.radialGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Black,
+                                                0.74f to Color.Black,
+                                                1.0f to Color.Transparent
+                                            ),
+                                            center = Offset(cx, cy),
+                                            radius = currentRadius
+                                        ),
+                                        radius = currentRadius,
+                                        center = Offset(cx, cy),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                            }
+                    }
+                )
         ) {
             textContent()
         }
-        AndroidView(
-            factory = { ctx ->
-                InvisibleInkOverlayView(ctx).apply {
-                    configure(
-                        messageId = messageId,
-                        isMine = isMine,
-                        darkTheme = darkTheme,
-                        previewRevealed = isSenderQuickPreviewVisible,
-                        allowInitialShimmer = !isSpotlightPreview
-                    )
+
+        // Layer 2: Seamless twinkling particle veil directly over the bubble (zero nested box/border)
+        if (progress < 0.995f) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w > 2f && h > 2f) {
+                    val cx = tapOrigin?.x ?: (w * 0.5f)
+                    val cy = tapOrigin?.y ?: (h * 0.5f)
+                    val maxCornerDist = hypot(max(cx, w - cx), max(cy, h - cy)) + 20.dp.toPx()
+                    val currentRadius = maxCornerDist * progress
+                    val pad = 3.dp.toPx()
+
+                    particles.forEachIndexed { idx, mote ->
+                        val dx = sin(driftPhase + mote.phaseRad) * mote.driftDp.dp.toPx()
+                        val dy = cos(driftPhase * 0.85f + mote.phaseRad * 1.3f) * mote.driftDp.dp.toPx()
+                        var px = (mote.nx * w + dx).coerceIn(pad, max(pad, w - pad))
+                        var py = (mote.ny * h + dy).coerceIn(pad, max(pad, h - pad))
+
+                        // Push particles gently outward near the expanding wave edge for crisp kinetic feel
+                        if (progress > 0.01f) {
+                            val vx = px - cx
+                            val vy = py - cy
+                            val dist = hypot(vx, vy).coerceAtLeast(1f)
+                            val bandDist = dist - currentRadius
+                            if (bandDist in -16.dp.toPx()..24.dp.toPx()) {
+                                val pushStrength = (1f - (kotlin.math.abs(bandDist) / 24.dp.toPx())).coerceIn(0f, 1f) * 8.dp.toPx()
+                                px = (px + (vx / dist) * pushStrength).coerceIn(pad, max(pad, w - pad))
+                                py = (py + (vy / dist) * pushStrength).coerceIn(pad, max(pad, h - pad))
+                            }
+                        }
+
+                        val twinkle = if (isSpotlightPreview) {
+                            0.78f
+                        } else {
+                            0.42f + 0.58f * ((sin(twinklePhase + mote.phaseRad * 1.7f) + 1f) * 0.5f)
+                        }
+                        val dotColor = if (idx % 4 == 0) accentSparkleColor else primarySparkleColor
+                        val dotAlpha = (mote.baseAlpha * twinkle).coerceIn(0.14f, 0.96f)
+                        val rPx = mote.radiusDp.dp.toPx()
+
+                        // Soft micro-halo on brightest accent sparkles
+                        if (idx % 6 == 0 && twinkle > 0.72f) {
+                            drawCircle(
+                                color = dotColor.copy(alpha = dotAlpha * 0.28f),
+                                radius = rPx * 2.15f,
+                                center = Offset(px, py)
+                            )
+                        }
+                        drawCircle(
+                            color = dotColor.copy(alpha = dotAlpha),
+                            radius = rPx,
+                            center = Offset(px, py)
+                        )
+                    }
+
+                    // Carve particles away cleanly inside the expanding circular wave
+                    if (progress > 0.002f && currentRadius > 1f) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black,
+                                    0.72f to Color.Black,
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(cx, cy),
+                                radius = currentRadius
+                            ),
+                            radius = currentRadius,
+                            center = Offset(cx, cy),
+                            blendMode = BlendMode.DstOut
+                        )
+                    }
                 }
-            },
-            update = { view ->
-                view.configure(
-                    messageId = messageId,
-                    isMine = isMine,
-                    darkTheme = darkTheme,
-                    previewRevealed = isSenderQuickPreviewVisible,
-                    allowInitialShimmer = !isSpotlightPreview
+            }
+        }
+
+        // Layer 3: Delicate luminous wavefront ring during radial reveal / re-cover
+        if (progress in 0.03f..0.93f) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val cx = tapOrigin?.x ?: (size.width * 0.5f)
+                val cy = tapOrigin?.y ?: (size.height * 0.5f)
+                val maxCornerDist = hypot(
+                    max(cx, size.width - cx),
+                    max(cy, size.height - cy)
+                ) + 20.dp.toPx()
+                val currentRadius = maxCornerDist * progress
+                val ringAlpha = sin(progress * PI).toFloat().coerceIn(0f, 1f) * 0.48f
+                drawCircle(
+                    color = rippleRingColor.copy(alpha = ringAlpha),
+                    radius = currentRadius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
-            },
-            modifier = Modifier.matchParentSize()
-        )
+            }
+        }
     }
 }
 
 /**
- * Compact closed capsule for "Mensaje con llave" (voice-note footprint: lock icon left + 1 line),
- * with lock-open micro-animation, rejection shake, and sender discreet quick-preview toggle.
+ * Clean single-bubble integrated card for "Mensaje con llave" (Time / Location locked):
+ * - Zero nested double-box: integrates naturally inside the chat bubble with crisp 2-line hierarchy.
+ * - Left: 42dp luminous lock medallion with proportional unclipped animated padlock.
+ * - Early tap: 250 ms horizontal padlock shake + gentle haptic pulse + animated inline status hint.
+ * - Unlock sequence:
+ *   1. Padlock arch lifts & pivots smoothly inside safe bounds while medallion glows emerald.
+ *   2. Soft radial glow burst + diagonal silk light sweep glide across the bubble.
+ *   3. Smoothly morphs (opacity + scale 0.96f -> 1.0f) into the unlocked message content.
  */
 @Composable
 fun LockedMessageCapsuleContent(
@@ -1064,6 +1364,10 @@ fun LockedMessageCapsuleContent(
     onTapCapsule: () -> Unit,
     senderPreviewTextContent: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val vybColors = LocalVybColors.current
+
     val evaluation = remember(config, nowMs, currentUserCoords) {
         MessageUnlockEvaluator.evaluate(
             config = config,
@@ -1073,7 +1377,7 @@ fun LockedMessageCapsuleContent(
         )
     }
     val isReadyForReceiver = !isMine && evaluation.canUnlockNow
-    val singleLineLabel = remember(config, nowMs, isReadyForReceiver) {
+    val conditionLine = remember(config, nowMs, isReadyForReceiver) {
         MessageUnlockEvaluator.formatCompactClosedLine(
             config = config,
             nowMs = nowMs,
@@ -1082,121 +1386,259 @@ fun LockedMessageCapsuleContent(
     }
 
     var shakeNonce by remember(messageId) { mutableIntStateOf(0) }
+    var earlyTapHintText by remember(messageId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(shakeNonce) {
+        if (shakeNonce > 0) {
+            delay(2_200L)
+            earlyTapHintText = null
+        }
+    }
+
+    // Unlock glow burst & diagonal sheen sweep
+    val unlockGlowProgress = remember(messageId) { Animatable(0f) }
+    val shimmerSweep = remember(messageId) { Animatable(-0.4f) }
+    LaunchedEffect(isUnlockingAnimation) {
+        if (isUnlockingAnimation) {
+            unlockGlowProgress.snapTo(0f)
+            shimmerSweep.snapTo(-0.35f)
+            launch {
+                unlockGlowProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 420, easing = EaseOutCubicEasing)
+                )
+            }
+            launch {
+                delay(80L)
+                shimmerSweep.animateTo(
+                    targetValue = 1.35f,
+                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                )
+            }
+        } else {
+            unlockGlowProgress.snapTo(0f)
+            shimmerSweep.snapTo(-0.4f)
+        }
+    }
 
     val lockBadgeBg by animateColorAsState(
         targetValue = when {
             isUnlockingAnimation -> Color(0xFF10B981)
             isReadyForReceiver -> MaterialTheme.colorScheme.primary
-            useDarkGlassForeground -> Color.White.copy(alpha = 0.18f)
+            useDarkGlassForeground -> Color.White.copy(alpha = 0.22f)
             else -> MaterialTheme.colorScheme.primaryContainer
         },
         animationSpec = tween(220),
         label = "lock_badge_bg"
     )
+    val lockBadgeRing = when {
+        isUnlockingAnimation -> Color(0xFF6EE7B7).copy(alpha = 0.85f)
+        isReadyForReceiver -> Color.White.copy(alpha = 0.45f)
+        useDarkGlassForeground -> Color.White.copy(alpha = 0.34f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    }
     val lockIconTint = when {
         isUnlockingAnimation || isReadyForReceiver -> Color.White
         useDarkGlassForeground -> Color.White
         else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
-    val primaryTextColor = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
+    val titleColor = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
+    val subtitleColor = if (useDarkGlassForeground) {
+        Color.White.copy(alpha = 0.82f)
+    } else {
+        vybColors.secondaryText
+    }
+    val statusTitle = when {
+        isUnlockingAnimation -> "Desbloqueando..."
+        isReadyForReceiver -> "Listo para abrir"
+        else -> "Mensaje con candado"
+    }
 
     Column(
         modifier = Modifier
-            .widthIn(min = 212.dp, max = 274.dp)
+            .widthIn(min = 210.dp, max = 276.dp)
             .testTag("locked_capsule_$messageId"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(enabled = !isUnlockingAnimation) {
-                    if (!isMine && !evaluation.canUnlockNow) {
+                    if (!evaluation.canUnlockNow) {
                         shakeNonce += 1
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        triggerSubtleLockRejectVibration(context)
+                        earlyTapHintText = "Aún cerrado · ${MessageUnlockEvaluator.formatBlockedFeedback(config, evaluation)}"
                     }
                     onTapCapsule()
                 }
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(lockBadgeBg),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (isCheckingLocation && config.requiresLocation() && !isUnlockingAnimation) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = lockIconTint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    val tintArgb = lockIconTint.toArgb()
-                    val bgArgb = lockBadgeBg.toArgb()
-                    AndroidView(
-                        factory = { ctx ->
-                            LockUnlockAnimatorView(ctx).apply {
-                                configure(
-                                    isUnlocking = isUnlockingAnimation,
-                                    isReadyForReceiver = isReadyForReceiver,
-                                    tintColor = tintArgb,
-                                    badgeBgColor = bgArgb,
-                                    shakeNonce = shakeNonce
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Clean circular lock medallion with soft expanding glow ring on unlock
+                    Box(
+                        modifier = Modifier.size(44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isUnlockingAnimation && unlockGlowProgress.value > 0.01f) {
+                            val glowT = unlockGlowProgress.value
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val burstRadius = size.minDimension * (0.45f + 0.55f * glowT)
+                                val burstAlpha = (1f - glowT).coerceIn(0f, 1f) * 0.55f
+                                drawCircle(
+                                    color = Color(0xFF34D399).copy(alpha = burstAlpha),
+                                    radius = burstRadius
                                 )
                             }
-                        },
-                        update = { view ->
-                            view.configure(
-                                isUnlocking = isUnlockingAnimation,
-                                isReadyForReceiver = isReadyForReceiver,
-                                tintColor = tintArgb,
-                                badgeBgColor = bgArgb,
-                                shakeNonce = shakeNonce
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(lockBadgeBg)
+                                .border(1.dp, lockBadgeRing, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isCheckingLocation && config.requiresLocation() && !isUnlockingAnimation) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = lockIconTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                val tintArgb = lockIconTint.toArgb()
+                                val bgArgb = lockBadgeBg.toArgb()
+                                AndroidView(
+                                    factory = { ctx ->
+                                        LockUnlockAnimatorView(ctx).apply {
+                                            configure(
+                                                isUnlocking = isUnlockingAnimation,
+                                                isReadyForReceiver = isReadyForReceiver,
+                                                tintColor = tintArgb,
+                                                badgeBgColor = bgArgb,
+                                                shakeNonce = shakeNonce
+                                            )
+                                        }
+                                    },
+                                    update = { view ->
+                                        view.configure(
+                                            isUnlocking = isUnlockingAnimation,
+                                            isReadyForReceiver = isReadyForReceiver,
+                                            tintColor = tintArgb,
+                                            badgeBgColor = bgArgb,
+                                            shakeNonce = shakeNonce
+                                        )
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = statusTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = titleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = conditionLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isReadyForReceiver) FontWeight.SemiBold else FontWeight.Normal,
+                            color = subtitleColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (isMine) {
+                        IconButton(
+                            onClick = onToggleSenderPreview,
+                            modifier = Modifier.testTag("sender_quick_preview_$messageId")
+                        ) {
+                            Icon(
+                                imageVector = if (isSenderPreviewExpanded) {
+                                    Icons.Outlined.VisibilityOff
+                                } else {
+                                    Icons.Outlined.Visibility
+                                },
+                                contentDescription = if (isSenderPreviewExpanded) {
+                                    "Ocultar vista previa"
+                                } else {
+                                    "Vista previa rápida"
+                                },
+                                tint = if (useDarkGlassForeground) {
+                                    Color.White.copy(alpha = 0.88f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+                }
+
+                // Clean animated status feedback when tapped before unlock time/place
+                AnimatedVisibility(
+                    visible = earlyTapHintText != null && !isUnlockingAnimation,
+                    enter = fadeIn(tween(160)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(240)) + shrinkVertically(tween(200))
+                ) {
+                    Text(
+                        text = earlyTapHintText.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (useDarkGlassForeground) {
+                            Color.White.copy(alpha = 0.92f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
                         },
-                        modifier = Modifier.size(22.dp)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 56.dp, end = 4.dp, bottom = 2.dp)
                     )
                 }
             }
 
-            Text(
-                text = if (isUnlockingAnimation) "Abriendo..." else singleLineLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isReadyForReceiver) FontWeight.SemiBold else FontWeight.Medium,
-                color = primaryTextColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            if (isMine) {
-                IconButton(
-                    onClick = onToggleSenderPreview,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("sender_quick_preview_$messageId")
-                ) {
-                    Icon(
-                        imageVector = if (isSenderPreviewExpanded) {
-                            Icons.Outlined.VisibilityOff
-                        } else {
-                            Icons.Outlined.Visibility
-                        },
-                        contentDescription = if (isSenderPreviewExpanded) {
-                            "Ocultar vista previa"
-                        } else {
-                            "Vista previa rápida"
-                        },
-                        tint = if (useDarkGlassForeground) {
-                            Color.White.copy(alpha = 0.84f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(19.dp)
+            // Soft diagonal silk light sweep during unlock
+            if (isUnlockingAnimation && shimmerSweep.value in -0.34f..1.34f) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val t = shimmerSweep.value
+                    val bandW = size.width * 0.45f
+                    val startX = t * (size.width + bandW) - bandW
+                    val sheenColor = if (useDarkGlassForeground || vybColors.isDark) {
+                        Color.White.copy(alpha = 0.36f)
+                    } else {
+                        Color.White.copy(alpha = 0.68f)
+                    }
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                sheenColor,
+                                Color.Transparent
+                            ),
+                            start = Offset(startX, 0f),
+                            end = Offset(startX + bandW, size.height * 0.75f)
+                        )
                     )
                 }
             }
