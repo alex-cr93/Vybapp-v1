@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -78,13 +79,25 @@ class CallViewModel(
     private var answerApplied = false
 
     private val _historyRetryTrigger = MutableStateFlow(0)
+    private val _olderCalls = MutableStateFlow<List<CallSession>>(emptyList())
+    private val _hasMoreCalls = MutableStateFlow(true)
+    private val _isLoadingMoreCalls = MutableStateFlow(false)
+    val isLoadingMoreCalls: StateFlow<Boolean> = _isLoadingMoreCalls.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val callHistoryState: StateFlow<UiState<List<CallSession>>> =
         _historyRetryTrigger
             .flatMapLatest {
-                callRepository.observeCalls(currentUserId)
-                    .map<List<CallSession>, UiState<List<CallSession>>> { UiState.Success(it) }
+                combine(
+                    callRepository.observeCalls(currentUserId, pageSize = CallRepository.CALLS_PAGE_SIZE),
+                    _olderCalls
+                ) { liveCalls, olderCalls ->
+                    val merged = buildMap<String, CallSession> {
+                        olderCalls.forEach { put(it.id, it) }
+                        liveCalls.forEach { put(it.id, it) }
+                    }.values.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    UiState.Success(merged) as UiState<List<CallSession>>
+                }
                     .catch { error ->
                         val fsError = generateSequence(error) { it.cause }
                             .filterIsInstance<FirebaseFirestoreException>()
@@ -96,6 +109,47 @@ class CallViewModel(
                     }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val canLoadMoreCalls: StateFlow<Boolean> = combine(
+        callHistoryState,
+        _hasMoreCalls
+    ) { state, hasMore ->
+        if (!hasMore) false
+        else {
+            val calls = (state as? UiState.Success)?.data.orEmpty()
+            calls.size >= CallRepository.CALLS_PAGE_SIZE.toInt() && calls.any { it.createdAt != null }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    fun loadMoreCalls() {
+        if (_isLoadingMoreCalls.value || !_hasMoreCalls.value) return
+        val currentCalls = (callHistoryState.value as? UiState.Success)?.data.orEmpty()
+        val oldestTs = currentCalls.mapNotNull { it.createdAt }
+            .minByOrNull { it.seconds * 1_000_000_000L + it.nanoseconds }
+            ?: return
+        viewModelScope.launch {
+            _isLoadingMoreCalls.value = true
+            try {
+                val fetched = callRepository.fetchOlderCalls(
+                    uid = currentUserId,
+                    beforeTimestamp = oldestTs,
+                    pageSize = CallRepository.CALLS_PAGE_SIZE
+                ).getOrNull().orEmpty()
+                if (fetched.size < CallRepository.CALLS_PAGE_SIZE.toInt()) {
+                    _hasMoreCalls.value = false
+                }
+                if (fetched.isNotEmpty()) {
+                    _olderCalls.update { curr ->
+                        (curr + fetched)
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                }
+            } finally {
+                _isLoadingMoreCalls.value = false
+            }
+        }
+    }
 
     val activeGroupCallByChatId: StateFlow<Map<String, CallSession>> = callHistoryState
         .map { state ->
@@ -118,6 +172,8 @@ class CallViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     fun retryCallHistory() {
+        _olderCalls.value = emptyList()
+        _hasMoreCalls.value = true
         _historyRetryTrigger.value = _historyRetryTrigger.value + 1
     }
 

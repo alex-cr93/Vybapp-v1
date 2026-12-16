@@ -70,6 +70,16 @@ class FeedViewModel(
     private val _activeCommentPostId = MutableStateFlow<String?>(null)
     private val _feedRefreshTick = MutableStateFlow(0)
 
+    private val _olderFeedPosts = MutableStateFlow<List<Post>>(emptyList())
+    private val _hasMoreFeedPosts = MutableStateFlow(true)
+    private val _isLoadingMoreFeedPosts = MutableStateFlow(false)
+    val isLoadingMoreFeedPosts: StateFlow<Boolean> = _isLoadingMoreFeedPosts.asStateFlow()
+
+    private val _olderCommentsByPost = MutableStateFlow<Map<String, List<PostComment>>>(emptyMap())
+    private val _exhaustedCommentPosts = MutableStateFlow<Set<String>>(emptySet())
+    private val _isLoadingMoreComments = MutableStateFlow(false)
+    val isLoadingMoreComments: StateFlow<Boolean> = _isLoadingMoreComments.asStateFlow()
+
     private val _authorProfiles = MutableStateFlow<Map<String, PublicUser>>(emptyMap())
     val authorProfiles: StateFlow<Map<String, PublicUser>> = _authorProfiles.asStateFlow()
     private val authorObserverJobs = mutableMapOf<String, Job>()
@@ -163,10 +173,17 @@ class FeedViewModel(
             if (allowedIds == null) {
                 flowOf<UiState<List<Post>>>(UiState.Loading)
             } else {
-                feedRepository.observePostsForAuthors(allowedIds.toList(), currentUserId)
-                    .map<List<Post>, UiState<List<Post>>> { posts ->
-                        UiState.Success(filterVisiblePosts(posts, allowedIds))
-                    }
+                combine(
+                    feedRepository.observePostsForAuthors(allowedIds.toList(), currentUserId),
+                    _olderFeedPosts
+                ) { livePosts, olderPosts ->
+                    val merged = buildMap<String, Post> {
+                        olderPosts.forEach { put(it.id, it) }
+                        livePosts.forEach { put(it.id, it) }
+                    }.values
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    UiState.Success(filterVisiblePosts(merged, allowedIds)) as UiState<List<Post>>
+                }
                     .catch { error ->
                         val fsError = generateSequence(error) { it.cause }
                             .filterIsInstance<FirebaseFirestoreException>()
@@ -179,6 +196,50 @@ class FeedViewModel(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val canLoadMoreFeedPosts: StateFlow<Boolean> = combine(
+        rawPostsState,
+        _hasMoreFeedPosts
+    ) { state, hasMore ->
+        if (!hasMore) false
+        else {
+            val posts = (state as? UiState.Success)?.data.orEmpty()
+            posts.size >= FeedRepository.FEED_POSTS_PER_AUTHOR_LIMIT.toInt() && posts.any { it.createdAt != null }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    fun loadMoreFeedPosts() {
+        if (_isLoadingMoreFeedPosts.value || !_hasMoreFeedPosts.value) return
+        val currentPosts = (rawPostsState.value as? UiState.Success)?.data.orEmpty()
+        val oldestTs = currentPosts.mapNotNull { it.createdAt }
+            .minByOrNull { it.seconds * 1_000_000_000L + it.nanoseconds }
+            ?: return
+        val allowed = allowedAuthorIds.value
+        if (allowed.isEmpty()) return
+        viewModelScope.launch {
+            _isLoadingMoreFeedPosts.value = true
+            try {
+                val fetched = feedRepository.fetchOlderPostsForAuthors(
+                    authorIds = allowed.toList(),
+                    beforeTimestamp = oldestTs,
+                    perAuthorLimit = 10L
+                ).getOrNull() ?: return@launch
+                val existingIds = currentPosts.mapTo(HashSet()) { it.id }
+                val genuinelyNew = fetched.filter { it.id !in existingIds }
+                if (genuinelyNew.isEmpty()) {
+                    _hasMoreFeedPosts.value = false
+                } else {
+                    _olderFeedPosts.update { curr ->
+                        (curr + genuinelyNew)
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    }
+                }
+            } finally {
+                _isLoadingMoreFeedPosts.value = false
+            }
+        }
+    }
 
     val filteredPostsState: StateFlow<UiState<List<Post>>> = combine(
         rawPostsState,
@@ -257,7 +318,15 @@ class FeedViewModel(
     val commentsState: StateFlow<List<PostComment>> = _activeCommentPostId
         .flatMapLatest { postId ->
             if (postId.isNullOrBlank()) flowOf(emptyList())
-            else feedRepository.observeComments(postId)
+            else combine(
+                feedRepository.observeComments(postId, pageSize = FeedRepository.COMMENTS_PAGE_SIZE),
+                _olderCommentsByPost.map { it[postId].orEmpty() }
+            ) { liveComments, olderComments ->
+                buildMap<String, PostComment> {
+                    olderComments.forEach { put(it.id, it) }
+                    liveComments.forEach { put(it.id, it) }
+                }.values.sortedBy { it.createdAt?.seconds ?: 0L }
+            }
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -267,6 +336,47 @@ class FeedViewModel(
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val canLoadMoreComments: StateFlow<Boolean> = combine(
+        _activeCommentPostId,
+        commentsState,
+        _exhaustedCommentPosts
+    ) { postId, comments, exhausted ->
+        if (postId.isNullOrBlank() || postId in exhausted) false
+        else comments.size >= FeedRepository.COMMENTS_PAGE_SIZE.toInt() && comments.any { it.createdAt != null }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    fun loadMoreComments() {
+        val postId = _activeCommentPostId.value ?: return
+        if (_isLoadingMoreComments.value || postId in _exhaustedCommentPosts.value) return
+        val current = commentsState.value
+        val oldestTs = current.mapNotNull { it.createdAt }
+            .minByOrNull { it.seconds * 1_000_000_000L + it.nanoseconds }
+            ?: return
+        viewModelScope.launch {
+            _isLoadingMoreComments.value = true
+            try {
+                val fetched = feedRepository.fetchOlderComments(
+                    postId = postId,
+                    beforeTimestamp = oldestTs,
+                    pageSize = FeedRepository.COMMENTS_PAGE_SIZE
+                ).getOrNull() ?: return@launch
+                if (fetched.size < FeedRepository.COMMENTS_PAGE_SIZE.toInt()) {
+                    _exhaustedCommentPosts.update { it + postId }
+                }
+                if (fetched.isNotEmpty()) {
+                    _olderCommentsByPost.update { curr ->
+                        val merged = (curr[postId].orEmpty() + fetched)
+                            .distinctBy { it.id }
+                            .sortedBy { it.createdAt?.seconds ?: 0L }
+                        curr + (postId to merged)
+                    }
+                }
+            } finally {
+                _isLoadingMoreComments.value = false
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -388,6 +498,8 @@ class FeedViewModel(
     }
 
     fun refreshFeed() {
+        _olderFeedPosts.value = emptyList()
+        _hasMoreFeedPosts.value = true
         _feedRefreshTick.update { it + 1 }
     }
 

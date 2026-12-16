@@ -58,6 +58,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -134,6 +135,8 @@ fun CallsScreen(
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
     val historyState by callViewModel.callHistoryState.collectAsStateWithLifecycle()
     val peerProfiles by callViewModel.peerProfiles.collectAsStateWithLifecycle()
+    val canLoadMoreCalls by callViewModel.canLoadMoreCalls.collectAsStateWithLifecycle()
+    val isLoadingMoreCalls by callViewModel.isLoadingMoreCalls.collectAsStateWithLifecycle()
     var selectedFilter by remember { mutableStateOf(CallHistoryFilter.ALL) }
 
     val allCalls = (historyState as? UiState.Success)?.data ?: emptyList()
@@ -375,6 +378,36 @@ fun CallsScreen(
                                         },
                                         onJoinGroupCall = { onJoinGroupCallWithPermissions(call) }
                                     )
+                                }
+                            }
+
+                            if (canLoadMoreCalls) {
+                                item(key = "load_more_calls_btn", contentType = "pagination_control") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { callViewModel.loadMoreCalls() },
+                                            enabled = !isLoadingMoreCalls,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("load_more_calls_button")
+                                        ) {
+                                            if (isLoadingMoreCalls) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Cargando llamadas...")
+                                            } else {
+                                                Text("Cargar llamadas anteriores")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

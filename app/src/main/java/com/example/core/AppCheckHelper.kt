@@ -3,6 +3,7 @@ package com.example.core
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -27,6 +28,42 @@ enum class ReleaseAppCheckProvider {
     PLAY_INTEGRITY
 }
 
+@Immutable
+data class AppCheckDiagnosticsSnapshot(
+    val buildMode: String,
+    val firebaseProjectId: String,
+    val packageName: String,
+    val installedSha256: String,
+    val recaptchaKeySource: String,
+    val recaptchaKeyPrefix: String,
+    val activeProviderLabel: String,
+    val lastRecaptchaResult: String,
+    val lastPlayIntegrityResult: String,
+    val lastAiErrorRaw: String
+) {
+    fun toShareableReport(): String = buildString {
+        appendLine("VYB · Diagnóstico de IA y App Check")
+        appendLine("Compilación: $buildMode (v${BuildConfig.VERSION_NAME} / ${BuildConfig.VERSION_CODE})")
+        appendLine("Paquete: $packageName")
+        appendLine("Proyecto Firebase: $firebaseProjectId")
+        appendLine("Proveedor activo: $activeProviderLabel")
+        appendLine("Clave reCAPTCHA: $recaptchaKeySource ($recaptchaKeyPrefix)")
+        appendLine("Estado reCAPTCHA Enterprise: $lastRecaptchaResult")
+        appendLine("Estado Play Integrity: $lastPlayIntegrityResult")
+        appendLine("SHA-256 instalado: $installedSha256")
+        if (lastAiErrorRaw.isNotBlank()) {
+            appendLine("Último error Firebase: $lastAiErrorRaw")
+        }
+    }.trim()
+}
+
+@Immutable
+data class AppCheckProbeResult(
+    val success: Boolean,
+    val summary: String,
+    val snapshot: AppCheckDiagnosticsSnapshot
+)
+
 private val appCheckLock = Any()
 
 @Volatile
@@ -34,6 +71,40 @@ private var cachedAppContext: Context? = null
 
 @Volatile
 private var activeReleaseProvider: ReleaseAppCheckProvider = ReleaseAppCheckProvider.NONE
+
+@Volatile
+private var lastRecaptchaStatus: String = "Sin probar aún"
+
+@Volatile
+private var lastPlayIntegrityStatus: String = "Sin probar aún"
+
+@Volatile
+private var lastAiErrorRaw: String = ""
+
+internal fun maskSiteKeyPrefix(key: String?): String {
+    val clean = key?.trim().orEmpty()
+    if (clean.isEmpty()) return "Ninguna"
+    val visible = clean.take(8)
+    return if (clean.length > 8) "$visible..." else visible
+}
+
+fun recordAiFailureDiagnostic(rawError: String) {
+    val sanitized = rawError.trim().replace('\n', ' ').take(320)
+    if (sanitized.isNotEmpty()) {
+        lastAiErrorRaw = sanitized
+    }
+}
+
+fun recordAiSuccessDiagnostic() {
+    lastAiErrorRaw = ""
+    if (!BuildConfig.DEBUG) {
+        when (activeReleaseProvider) {
+            ReleaseAppCheckProvider.RECAPTCHA -> lastRecaptchaStatus = "OK (solicitud IA aceptada)"
+            ReleaseAppCheckProvider.PLAY_INTEGRITY -> lastPlayIntegrityStatus = "OK (solicitud IA aceptada)"
+            ReleaseAppCheckProvider.NONE -> Unit
+        }
+    }
+}
 
 /**
  * Configures Firebase App Check for both Debug (emulator + GitHub Actions CI APKs)
@@ -106,12 +177,15 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
                     activeReleaseProvider = ReleaseAppCheckProvider.RECAPTCHA
+                    lastRecaptchaStatus = "Instalado (primario, pendiente de token)"
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for Release build.")
                 } else {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         PlayIntegrityAppCheckProviderFactory.getInstance()
                     )
                     activeReleaseProvider = ReleaseAppCheckProvider.PLAY_INTEGRITY
+                    lastRecaptchaStatus = "Omitido (sin site key)"
+                    lastPlayIntegrityStatus = "Instalado (primario, pendiente de token)"
                     Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed for Release build.")
                 }
             }
@@ -119,6 +193,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     } catch (e: VirtualMachineError) {
         throw e
     } catch (t: Throwable) {
+        recordAiFailureDiagnostic("Init App Check (${t.javaClass.simpleName}): ${t.message.orEmpty()}")
         Log.e(TAG, "Failed to initialize Firebase App Check (${t.javaClass.simpleName})", t)
     }
 }
@@ -143,6 +218,46 @@ internal fun nextReleaseAppCheckProvider(
     }
 }
 
+private suspend fun fetchFreshAppCheckTokenStatus(): Pair<Boolean, String> {
+    return withTimeoutOrNull(TOKEN_REFRESH_TIMEOUT_MS) {
+        suspendCancellableCoroutine { cont ->
+            try {
+                FirebaseAppCheck.getInstance()
+                    .getAppCheckToken(true)
+                    .addOnSuccessListener { result ->
+                        val ok = result.token.isNotBlank()
+                        val status = if (ok) {
+                            "OK (token emitido)"
+                        } else {
+                            "Error: Firebase devolvió token vacío"
+                        }
+                        if (cont.isActive) cont.resume(ok to status)
+                    }
+                    .addOnFailureListener { err ->
+                        val detail = buildString {
+                            append(err.javaClass.simpleName)
+                            val msg = err.message?.trim().orEmpty()
+                            if (msg.isNotEmpty()) append(": ").append(msg)
+                        }.take(220)
+                        if (cont.isActive) cont.resume(false to "Error ($detail)")
+                    }
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                val detail = "${t.javaClass.simpleName}: ${t.message.orEmpty()}".take(220)
+                if (cont.isActive) cont.resume(false to "Error ($detail)")
+            }
+        }
+    } ?: (false to "Tiempo agotado al solicitar token (${TOKEN_REFRESH_TIMEOUT_MS / 1000}s)")
+}
+
+private fun updateProviderStatus(provider: ReleaseAppCheckProvider, status: String) {
+    when (provider) {
+        ReleaseAppCheckProvider.RECAPTCHA -> lastRecaptchaStatus = status
+        ReleaseAppCheckProvider.PLAY_INTEGRITY -> lastPlayIntegrityStatus = status
+        ReleaseAppCheckProvider.NONE -> Unit
+    }
+}
+
 /**
  * Attempts a one-time runtime switch to the alternate Release App Check provider and forces a
  * token refresh so Firebase AI Logic calls can recover cleanly on physical devices.
@@ -151,6 +266,7 @@ suspend fun trySwitchReleaseAppCheckProvider(context: Context? = cachedAppContex
     if (BuildConfig.DEBUG) return false
     val appCtx = context?.applicationContext ?: return false
     val siteKey = resolveRecaptchaSiteKey(appCtx)
+    val previousProvider = activeReleaseProvider
     val nextProvider = synchronized(appCheckLock) {
         val candidate = nextReleaseAppCheckProvider(
             current = activeReleaseProvider,
@@ -183,48 +299,141 @@ suspend fun trySwitchReleaseAppCheckProvider(context: Context? = cachedAppContex
         } catch (e: VirtualMachineError) {
             throw e
         } catch (t: Throwable) {
+            val detail = "Error al cambiar proveedor (${t.javaClass.simpleName}): ${t.message.orEmpty()}"
+            updateProviderStatus(candidate, detail.take(220))
             Log.e(TAG, "Failed to switch Release App Check provider (${t.javaClass.simpleName})", t)
             return false
         }
     }
 
-    // Best-effort token pre-fetch using the newly installed factory before retrying Gemini AI
-    val refreshed = withTimeoutOrNull(TOKEN_REFRESH_TIMEOUT_MS) {
-        suspendCancellableCoroutine { cont ->
-            try {
-                FirebaseAppCheck.getInstance()
-                    .getAppCheckToken(true)
-                    .addOnSuccessListener { result ->
-                        if (cont.isActive) cont.resume(result.token.isNotBlank())
-                    }
-                    .addOnFailureListener { err ->
-                        Log.w(TAG, "Token refresh after fallback to $nextProvider failed: ${err.message}")
-                        if (cont.isActive) cont.resume(false)
-                    }
-            } catch (t: Throwable) {
-                if (t is VirtualMachineError) throw t
-                if (cont.isActive) cont.resume(false)
-            }
-        }
-    } ?: false
+    if (previousProvider != ReleaseAppCheckProvider.NONE && lastAiErrorRaw.isNotBlank()) {
+        updateProviderStatus(previousProvider, "Rechazado: ${lastAiErrorRaw.take(180)}")
+    }
 
-    Log.d(TAG, "Release App Check fallback ($nextProvider) token pre-fetch ok=$refreshed")
+    val (refreshed, statusText) = fetchFreshAppCheckTokenStatus()
+    updateProviderStatus(nextProvider, statusText)
+    if (!refreshed) {
+        recordAiFailureDiagnostic("$nextProvider -> $statusText")
+    }
+    Log.d(TAG, "Release App Check fallback ($nextProvider) token pre-fetch ok=$refreshed ($statusText)")
     return true
 }
 
-fun resolveRecaptchaSiteKey(context: Context): String? {
+/**
+ * Runs a live App Check token check directly against Firebase on the current device.
+ * On Release builds, if the active provider fails, it also tests the alternate Release provider
+ * so diagnostics show the exact Firebase response for both reCAPTCHA Enterprise and Play Integrity.
+ */
+suspend fun runLiveAppCheckProbe(context: Context): AppCheckProbeResult {
+    val appCtx = context.applicationContext
+    cachedAppContext = appCtx
+    runCatching {
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
+            FirebaseApp.initializeApp(appCtx)
+        }
+    }
+
+    if (BuildConfig.DEBUG) {
+        val (ok, status) = fetchFreshAppCheckTokenStatus()
+        if (!ok) {
+            recordAiFailureDiagnostic("Debug App Check -> $status")
+        } else {
+            lastAiErrorRaw = ""
+        }
+        val snapshot = getAppCheckDiagnostics(appCtx)
+        val summary = if (ok) {
+            "App Check Debug verificó el token correctamente."
+        } else {
+            "App Check Debug falló: $status"
+        }
+        return AppCheckProbeResult(success = ok, summary = summary, snapshot = snapshot)
+    }
+
+    if (activeReleaseProvider == ReleaseAppCheckProvider.NONE) {
+        configureAppCheck(appCtx, null)
+    }
+
+    val firstProvider = activeReleaseProvider
+    val (firstOk, firstStatus) = fetchFreshAppCheckTokenStatus()
+    updateProviderStatus(firstProvider, firstStatus)
+    if (firstOk) {
+        lastAiErrorRaw = ""
+        val snapshot = getAppCheckDiagnostics(appCtx)
+        return AppCheckProbeResult(
+            success = true,
+            summary = "App Check verificado con ${describeAppCheckMode(appCtx)}.",
+            snapshot = snapshot
+        )
+    }
+
+    recordAiFailureDiagnostic("$firstProvider -> $firstStatus")
+    val switched = trySwitchReleaseAppCheckProvider(appCtx)
+    val secondOk = if (switched) {
+        val activeAfterSwitch = activeReleaseProvider
+        val secondStatus = when (activeAfterSwitch) {
+            ReleaseAppCheckProvider.RECAPTCHA -> lastRecaptchaStatus
+            ReleaseAppCheckProvider.PLAY_INTEGRITY -> lastPlayIntegrityStatus
+            ReleaseAppCheckProvider.NONE -> ""
+        }
+        secondStatus.startsWith("OK")
+    } else {
+        false
+    }
+
+    val snapshot = getAppCheckDiagnostics(appCtx)
+    val summary = if (secondOk) {
+        "App Check recuperado usando ${describeAppCheckMode(appCtx)}."
+    } else {
+        "App Check no pudo emitir un token válido. Revisa Firebase Console → App Check → Apps (proyecto ${snapshot.firebaseProjectId})."
+    }
+    return AppCheckProbeResult(success = secondOk, summary = summary, snapshot = snapshot)
+}
+
+fun resolveRecaptchaSiteKeyInfo(context: Context): Pair<String?, String> {
     val buildConfigSiteKey = BuildConfig.RECAPTCHA_SITE_KEY.trim().takeIf { it.isNotEmpty() }
-    if (buildConfigSiteKey != null) return buildConfigSiteKey
+    if (buildConfigSiteKey != null) {
+        return buildConfigSiteKey to "GitHub Secret (RECAPTCHA_SITE_KEY)"
+    }
     val resId = context.resources.getIdentifier(
         RECAPTCHA_SITE_KEY_RES,
         "string",
         context.packageName
     )
-    return if (resId != 0) {
-        context.getString(resId).trim().takeIf { it.isNotEmpty() }
-    } else {
-        null
+    if (resId != 0) {
+        val resKey = context.getString(resId).trim().takeIf { it.isNotEmpty() }
+        if (resKey != null) {
+            return resKey to "Configuración integrada"
+        }
     }
+    return null to "No configurada"
+}
+
+fun resolveRecaptchaSiteKey(context: Context): String? = resolveRecaptchaSiteKeyInfo(context).first
+
+fun getAppCheckDiagnostics(context: Context): AppCheckDiagnosticsSnapshot {
+    val appCtx = context.applicationContext
+    val projectId = runCatching {
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
+            FirebaseApp.initializeApp(appCtx)
+        }
+        FirebaseApp.getInstance().options.projectId?.trim()?.takeIf { it.isNotEmpty() }
+    }.getOrNull() ?: "No inicializado"
+
+    val (siteKey, keySource) = resolveRecaptchaSiteKeyInfo(appCtx)
+    val installedSha256 = BuildDiagnosticsHelper.getInstalledSigningSha256(appCtx)
+
+    return AppCheckDiagnosticsSnapshot(
+        buildMode = if (BuildConfig.DEBUG) "Debug" else "Release",
+        firebaseProjectId = projectId,
+        packageName = appCtx.packageName,
+        installedSha256 = installedSha256,
+        recaptchaKeySource = keySource,
+        recaptchaKeyPrefix = maskSiteKeyPrefix(siteKey),
+        activeProviderLabel = describeAppCheckMode(appCtx),
+        lastRecaptchaResult = if (BuildConfig.DEBUG) "N/A (modo Debug)" else lastRecaptchaStatus,
+        lastPlayIntegrityResult = if (BuildConfig.DEBUG) "N/A (modo Debug)" else lastPlayIntegrityStatus,
+        lastAiErrorRaw = lastAiErrorRaw
+    )
 }
 
 /**

@@ -11,12 +11,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.AppCheckDiagnosticsSnapshot
 import com.example.core.PreferencesStore
 import com.example.core.ReleaseAppCheckProvider
 import com.example.core.VybPermissionGroup
 import com.example.core.VybPermissionsHelper
 import com.example.core.VybPermissionsSnapshot
+import com.example.core.maskSiteKeyPrefix
 import com.example.core.nextReleaseAppCheckProvider
+import com.example.core.recordAiFailureDiagnostic
 import com.example.data.model.AiModelChoice
 import com.example.data.model.ChatMessage
 import com.example.data.repository.AiRepository
@@ -204,5 +207,28 @@ class PermissionsAndAiHardeningRobolectricTest : BaseRobolectricTest() {
         assertEquals("Buenas tardes", parsed.getString("formal"))
         assertEquals("Hola!", parsed.getString("casual"))
         assertEquals("Listo", parsed.getString("directo"))
+
+        assertEquals("Ninguna", maskSiteKeyPrefix(null))
+        assertEquals("6LfuXiUu...", maskSiteKeyPrefix("6LfuXiUuAAAAACuyFhmPYoAwgQQjwf_RTGsfELBK"))
+
+        recordAiFailureDiagnostic("HTTP 403 App Check token rejected")
+        val snapshot = AppCheckDiagnosticsSnapshot(
+            buildMode = "Release",
+            firebaseProjectId = "gen-lang-client-0659736154",
+            packageName = "com.aistudio.vyb.krxmvp",
+            installedSha256 = "AA:BB:CC",
+            recaptchaKeySource = "Configuración integrada",
+            recaptchaKeyPrefix = "6LfuXiUu...",
+            activeProviderLabel = "Release (reCAPTCHA Enterprise)",
+            lastRecaptchaResult = "Error (403)",
+            lastPlayIntegrityResult = "Error (unregistered)",
+            lastAiErrorRaw = "HTTP 403 App Check token rejected"
+        )
+        val report = snapshot.toShareableReport()
+        assertTrue(report.contains("gen-lang-client-0659736154"))
+        assertTrue(report.contains("AA:BB:CC"))
+        assertTrue(report.contains("6LfuXiUu..."))
+        assertTrue(report.contains("HTTP 403 App Check token rejected"))
+        assertFalse(report.contains("AAAAACuyFhmPYoAwgQQjwf_RTGsfELBK"))
     }
 }

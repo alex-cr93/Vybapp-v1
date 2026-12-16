@@ -14,6 +14,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -50,12 +51,14 @@ class CallRepository(
         )
     )
 
-    fun observeCalls(uid: String): Flow<List<CallSession>> = flow {
+    fun observeCalls(uid: String, pageSize: Long = CALLS_PAGE_SIZE): Flow<List<CallSession>> = flow {
         val activeUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() && it == uid }
             ?: throw IllegalStateException("Tu sesión aún se está verificando. Toca Reintentar.")
         emitAll(
             db.collection("calls")
                 .whereArrayContains("participantUids", activeUid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(pageSize.coerceIn(1L, MAX_CALLS_LIMIT))
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -76,6 +79,32 @@ class CallRepository(
         )
     }
 
+    suspend fun fetchOlderCalls(
+        uid: String,
+        beforeTimestamp: Timestamp,
+        pageSize: Long = CALLS_PAGE_SIZE
+    ): Result<List<CallSession>> {
+        val activeUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() && it == uid }
+            ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val snap = db.collection("calls")
+                .whereArrayContains("participantUids", activeUid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeTimestamp)
+                .limit(pageSize.coerceIn(1L, MAX_CALLS_LIMIT))
+                .get()
+                .await()
+            val items = snap.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.groupCall || it.callerId == activeUid || it.calleeId == activeUid }
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "calls")
+            Result.failure(e)
+        }
+    }
+
     fun observeCallDocument(callId: String): Flow<CallSession?> =
         db.collection("calls").document(callId)
             .snapshots()
@@ -84,6 +113,7 @@ class CallRepository(
     fun observePeerSignals(callId: String, uid: String): Flow<List<CallSignalPayload>> =
         db.collection("calls").document(callId).collection("signals")
             .whereArrayContains("participantUids", uid)
+            .limit(MAX_SIGNALS_LIMIT)
             .snapshots()
             .map { snap ->
                 snap.documents.mapNotNull { doc ->
@@ -105,6 +135,8 @@ class CallRepository(
     fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidatePayload>> =
         db.collection("calls").document(callId).collection("iceCandidates")
             .whereArrayContains("participantUids", uid)
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(MAX_ICE_CANDIDATES_LIMIT)
             .snapshots()
             .map { snap ->
                 snap.documents.mapNotNull { doc ->
@@ -416,5 +448,12 @@ class CallRepository(
             handleFirestoreError(e, OperationType.CREATE, "calls/$callId/iceCandidates")
             Result.failure(e)
         }
+    }
+
+    companion object {
+        const val CALLS_PAGE_SIZE = 30L
+        const val MAX_CALLS_LIMIT = 50L
+        const val MAX_SIGNALS_LIMIT = 50L
+        const val MAX_ICE_CANDIDATES_LIMIT = 200L
     }
 }

@@ -29,11 +29,16 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -108,6 +113,8 @@ class UserRepository(
         val path = "users/$uid/contacts"
         emitAll(
             db.collection("users").document(uid).collection("contacts")
+                .orderBy("displayName", Query.Direction.ASCENDING)
+                .limit(200L)
                 .snapshots()
                 .map { snap ->
                     deduplicateContacts(
@@ -242,12 +249,16 @@ class UserRepository(
                 "Ingresa un correo electrónico válido."
             }
 
-            val existingPublic = db.collection("users_public").document(uid).get().await()
-            val existingPrivate = db.collection("users_private").document(uid).get().await()
-            val existingSinpe = try {
-                db.collection("sinpe_profiles").document(uid).get().await()
-            } catch (_: Exception) {
-                null
+            val (existingPublic, existingPrivate, existingSinpe, usernameDoc) = coroutineScope {
+                val pubDef = async { db.collection("users_public").document(uid).get().await() }
+                val privDef = async { db.collection("users_private").document(uid).get().await() }
+                val sinpeDef = async { runCatching { db.collection("sinpe_profiles").document(uid).get().await() }.getOrNull() }
+                val userLookupDef = async { db.collection("directory_lookup").document("user_$cleanUser").get().await() }
+                Quad(pubDef.await(), privDef.await(), sinpeDef.await(), userLookupDef.await())
+            }
+
+            if (usernameDoc.exists() && usernameDoc.getString("uid") != uid) {
+                return Result.failure(IllegalStateException("Ese @usuario ya está en uso."))
             }
 
             val cleanVisibility = SinpeVisibility.fromKey(
@@ -265,14 +276,54 @@ class UserRepository(
             val effectiveAuthEmail = (authEmail ?: providerPasswordEmail ?: existingPrivate.getString("authEmail"))
                 ?.trim()?.lowercase()?.take(160)?.takeIf { it.isNotBlank() }
             val effectiveHasPasswordAuth = hasPasswordAuth ?: if (hasEmailPasswordProvider()) true else null
+            val formattedPhone = cleanPhone?.let { formatCrPhone(it) }
 
-            val usernameDoc = db.collection("directory_lookup").document("user_$cleanUser").get().await()
-            if (usernameDoc.exists() && usernameDoc.getString("uid") != uid) {
-                return Result.failure(IllegalStateException("Ese @usuario ya está en uso."))
+            // Prefetch remaining directory_lookup and auth_aliases docs concurrently before a single atomic batch commit
+            val dirKeysToFetch = buildList {
+                if (!oldUsername.isNullOrBlank() && oldUsername != cleanUser) add("user_$oldUsername")
+                if (!oldPhone.isNullOrBlank() && oldPhone != cleanPhone) add("phone_$oldPhone")
+                if (cleanPhone != null) add("phone_$cleanPhone")
+            }.distinct()
+
+            val aliasHashesToDelete = buildList {
+                if (!effectiveAuthEmail.isNullOrBlank()) {
+                    if (!oldUsername.isNullOrBlank() && oldUsername != cleanUser) add(sha256Hex("username:$oldUsername"))
+                    if (!oldPhone.isNullOrBlank() && oldPhone != cleanPhone) add(sha256Hex("phone:$oldPhone"))
+                    if (!oldEmail.isNullOrBlank() && oldEmail != cleanEmail) add(sha256Hex("email:$oldEmail"))
+                }
+            }.distinct()
+
+            val aliasEntriesToUpsert = buildList {
+                if (!effectiveAuthEmail.isNullOrBlank()) {
+                    if (cleanUser.length >= 3) add(sha256Hex("username:$cleanUser") to "username")
+                    if (!cleanPhone.isNullOrBlank()) add(sha256Hex("phone:$cleanPhone") to "phone")
+                    if (!cleanEmail.isNullOrBlank()) add(sha256Hex("email:$cleanEmail") to "email")
+                    if (!effectiveAuthEmail.equals(cleanEmail, ignoreCase = true) && !effectiveAuthEmail.endsWith("@vyb.cr")) {
+                        add(sha256Hex("email:${effectiveAuthEmail.lowercase()}") to "email")
+                    }
+                }
+            }.distinctBy { it.first }
+
+            val allAliasHashesToFetch = (aliasHashesToDelete + aliasEntriesToUpsert.map { it.first }).distinct()
+
+            val (dirSnaps, aliasSnaps) = coroutineScope {
+                val dirMapDef = async {
+                    dirKeysToFetch.map { key ->
+                        async { key to runCatching { db.collection("directory_lookup").document(key).get().await() }.getOrNull() }
+                    }.awaitAll().toMap()
+                }
+                val aliasMapDef = async {
+                    allAliasHashesToFetch.map { hash ->
+                        async { hash to runCatching { db.collection("auth_aliases").document(hash).get().await() }.getOrNull() }
+                    }.awaitAll().toMap()
+                }
+                dirMapDef.await() to aliasMapDef.await()
             }
 
+            val batch = db.batch()
             val safeAvatarUrl = avatarUrl?.takeIf { it.isNotBlank() && it.length <= 200_000 }
             val safeCoverUrl = coverPhotoUrl?.takeIf { it.isNotBlank() && it.length <= 300_000 }
+            val publicRef = db.collection("users_public").document(uid)
             if (existingPublic.exists()) {
                 val publicUpdates = mutableMapOf<String, Any>(
                     "displayName" to displayName.trim().take(60),
@@ -301,7 +352,7 @@ class UserRepository(
                 } else if (existingPublic.contains("sinpeBank")) {
                     publicUpdates["sinpeBank"] = FieldValue.delete()
                 }
-                db.collection("users_public").document(uid).update(publicUpdates).await()
+                batch.update(publicRef, publicUpdates)
             } else {
                 val publicCreate = mapOf<String, Any?>(
                     "userId" to uid,
@@ -319,10 +370,10 @@ class UserRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                db.collection("users_public").document(uid).set(publicCreate).await()
+                batch.set(publicRef, publicCreate)
             }
 
-            val formattedPhone = cleanPhone?.let { formatCrPhone(it) }
+            val privateRef = db.collection("users_private").document(uid)
             if (existingPrivate.exists()) {
                 val privUpdates = mutableMapOf<String, Any>(
                     "sinpeBank" to cleanBank,
@@ -337,7 +388,7 @@ class UserRepository(
                 }
                 if (effectiveHasPasswordAuth != null) privUpdates["hasPasswordAuth"] = effectiveHasPasswordAuth
                 if (effectiveAuthEmail != null) privUpdates["authEmail"] = effectiveAuthEmail
-                db.collection("users_private").document(uid).update(privUpdates).await()
+                batch.update(privateRef, privUpdates)
             } else {
                 val privCreate = mapOf<String, Any?>(
                     "userId" to uid,
@@ -360,10 +411,11 @@ class UserRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                db.collection("users_private").document(uid).set(privCreate).await()
+                batch.set(privateRef, privCreate)
             }
 
-            upsertSinpeProfile(
+            addSinpeProfileToBatch(
+                batch = batch,
                 uid = uid,
                 visibility = cleanVisibility,
                 sinpeBank = cleanBank,
@@ -373,12 +425,15 @@ class UserRepository(
 
             // Update directory_lookup for username
             if (!oldUsername.isNullOrBlank() && oldUsername != cleanUser) {
-                try {
-                    db.collection("directory_lookup").document("user_$oldUsername").delete().await()
-                } catch (_: Exception) {}
+                val oldUserSnap = dirSnaps["user_$oldUsername"]
+                if (oldUserSnap != null && oldUserSnap.exists() && oldUserSnap.getString("uid") == uid) {
+                    batch.delete(db.collection("directory_lookup").document("user_$oldUsername"))
+                }
             }
-            upsertDirectoryKey(
+            addDirectoryKeyToBatch(
+                batch = batch,
                 key = "user_$cleanUser",
+                existingSnap = usernameDoc,
                 uid = uid,
                 displayName = displayName.trim().take(60),
                 username = cleanUser,
@@ -391,13 +446,16 @@ class UserRepository(
 
             // Update directory_lookup for +506 phone
             if (!oldPhone.isNullOrBlank() && oldPhone != cleanPhone) {
-                try {
-                    db.collection("directory_lookup").document("phone_$oldPhone").delete().await()
-                } catch (_: Exception) {}
+                val oldPhoneSnap = dirSnaps["phone_$oldPhone"]
+                if (oldPhoneSnap != null && oldPhoneSnap.exists() && oldPhoneSnap.getString("uid") == uid) {
+                    batch.delete(db.collection("directory_lookup").document("phone_$oldPhone"))
+                }
             }
             if (cleanPhone != null) {
-                upsertDirectoryKey(
+                addDirectoryKeyToBatch(
+                    batch = batch,
                     key = "phone_$cleanPhone",
+                    existingSnap = dirSnaps["phone_$cleanPhone"],
                     uid = uid,
                     displayName = displayName.trim().take(60),
                     username = cleanUser,
@@ -411,18 +469,26 @@ class UserRepository(
 
             // Sync SHA-256 auth_aliases for cross-device login if authEmail is set
             if (!effectiveAuthEmail.isNullOrBlank()) {
-                syncAuthAliases(
-                    uid = uid,
-                    authEmail = effectiveAuthEmail,
-                    username = cleanUser,
-                    oldUsername = oldUsername,
-                    phone8 = cleanPhone,
-                    oldPhone8 = oldPhone,
-                    contactEmail = cleanEmail,
-                    oldContactEmail = oldEmail
-                )
+                val upsertHashSet = aliasEntriesToUpsert.map { it.first }.toSet()
+                aliasHashesToDelete.filter { it !in upsertHashSet }.forEach { hash ->
+                    val oldAliasSnap = aliasSnaps[hash]
+                    if (oldAliasSnap != null && oldAliasSnap.exists() && oldAliasSnap.getString("uid") == uid) {
+                        batch.delete(db.collection("auth_aliases").document(hash))
+                    }
+                }
+                aliasEntriesToUpsert.forEach { (hash, entryType) ->
+                    addAuthAliasToBatch(
+                        batch = batch,
+                        aliasHash = hash,
+                        existingSnap = aliasSnaps[hash],
+                        uid = uid,
+                        authEmail = effectiveAuthEmail,
+                        entryType = entryType
+                    )
+                }
             }
 
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -432,16 +498,18 @@ class UserRepository(
         }
     }
 
-    private suspend fun upsertSinpeProfile(
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun addSinpeProfileToBatch(
+        batch: WriteBatch,
         uid: String,
         visibility: String,
         sinpeBank: String,
         formattedPhone: String?,
-        existingSinpe: DocumentSnapshot? = null
+        existingSinpe: DocumentSnapshot?
     ) {
         val sinpeRef = db.collection("sinpe_profiles").document(uid)
-        val snap = existingSinpe ?: sinpeRef.get().await()
-        if (snap.exists()) {
+        if (existingSinpe != null && existingSinpe.exists()) {
             val updates = mutableMapOf<String, Any>(
                 "visibility" to visibility,
                 "sinpeBank" to sinpeBank,
@@ -449,10 +517,10 @@ class UserRepository(
             )
             if (!formattedPhone.isNullOrBlank()) {
                 updates["sinpePhone"] = formattedPhone
-            } else if (snap.contains("sinpePhone")) {
+            } else if (existingSinpe.contains("sinpePhone")) {
                 updates["sinpePhone"] = FieldValue.delete()
             }
-            sinpeRef.update(updates).await()
+            batch.update(sinpeRef, updates)
         } else {
             val create = mapOf<String, Any?>(
                 "userId" to uid,
@@ -463,7 +531,91 @@ class UserRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
-            sinpeRef.set(create).await()
+            batch.set(sinpeRef, create)
+        }
+    }
+
+    private fun addDirectoryKeyToBatch(
+        batch: WriteBatch,
+        key: String,
+        existingSnap: DocumentSnapshot?,
+        uid: String,
+        displayName: String,
+        username: String,
+        avatarUrl: String?,
+        sinpeBank: String,
+        sinpeVisibility: String,
+        phone: String?,
+        entryType: String
+    ) {
+        val exposePublic = sinpeVisibility == SinpeVisibility.EVERYONE.key
+        val docRef = db.collection("directory_lookup").document(key)
+        if (existingSnap != null && existingSnap.exists() && existingSnap.getString("uid") == uid) {
+            val updates = mutableMapOf<String, Any>(
+                "displayName" to displayName,
+                "username" to username,
+                "sinpeVisibility" to sinpeVisibility,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            avatarUrl?.takeIf { it.isNotBlank() }?.let { updates["avatarUrl"] = it }
+            if (exposePublic) {
+                updates["sinpeBank"] = sinpeBank
+                if (!phone.isNullOrBlank()) {
+                    updates["phone"] = phone
+                } else if (existingSnap.contains("phone")) {
+                    updates["phone"] = FieldValue.delete()
+                }
+            } else {
+                if (existingSnap.contains("sinpeBank")) updates["sinpeBank"] = FieldValue.delete()
+                if (existingSnap.contains("phone")) updates["phone"] = FieldValue.delete()
+            }
+            batch.update(docRef, updates)
+        } else if (existingSnap == null || !existingSnap.exists()) {
+            val create = mapOf<String, Any?>(
+                "uid" to uid,
+                "displayName" to displayName,
+                "username" to username,
+                "avatarUrl" to avatarUrl?.takeIf { it.isNotBlank() },
+                "sinpeBank" to if (exposePublic) sinpeBank else null,
+                "sinpeVisibility" to sinpeVisibility,
+                "phone" to if (exposePublic) phone else null,
+                "entryType" to entryType,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.set(docRef, create)
+        }
+    }
+
+    private fun addAuthAliasToBatch(
+        batch: WriteBatch,
+        aliasHash: String,
+        existingSnap: DocumentSnapshot?,
+        uid: String,
+        authEmail: String,
+        entryType: String
+    ) {
+        val docRef = db.collection("auth_aliases").document(aliasHash)
+        if (existingSnap != null && existingSnap.exists() && existingSnap.getString("uid") == uid) {
+            batch.update(
+                docRef,
+                mapOf(
+                    "authEmail" to authEmail.take(160),
+                    "entryType" to entryType,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        } else if (existingSnap == null || !existingSnap.exists()) {
+            batch.set(
+                docRef,
+                mapOf(
+                    "uid" to uid,
+                    "authEmail" to authEmail.take(160),
+                    "entryType" to entryType,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
         }
     }
 
@@ -472,12 +624,11 @@ class UserRepository(
         val cleanVisibility = SinpeVisibility.fromKey(visibility).key
         val exposePublic = cleanVisibility == SinpeVisibility.EVERYONE.key
         return try {
-            val pubSnap = db.collection("users_public").document(uid).get().await()
-            val privSnap = db.collection("users_private").document(uid).get().await()
-            val sinpeSnap = try {
-                db.collection("sinpe_profiles").document(uid).get().await()
-            } catch (_: Exception) {
-                null
+            val (pubSnap, privSnap, sinpeSnap) = coroutineScope {
+                val pubDef = async { db.collection("users_public").document(uid).get().await() }
+                val privDef = async { db.collection("users_private").document(uid).get().await() }
+                val sinpeDef = async { runCatching { db.collection("sinpe_profiles").document(uid).get().await() }.getOrNull() }
+                Triple(pubDef.await(), privDef.await(), sinpeDef.await())
             }
 
             val resolvedBank = (
@@ -489,14 +640,35 @@ class UserRepository(
             val rawPhone = privSnap.getString("phone") ?: sinpeSnap?.getString("sinpePhone")
             val formattedPhone = normalizeCrPhone(rawPhone)?.let { formatCrPhone(it) }
 
+            val username = pubSnap.getString("username")?.trim().orEmpty()
+            val displayName = pubSnap.getString("displayName")?.trim().orEmpty().ifBlank { "Usuario VYB" }
+            val avatarUrl = pubSnap.getString("avatarUrl")
+            val phone8 = normalizeCrPhone(rawPhone)
+
+            val (userDirSnap, phoneDirSnap) = coroutineScope {
+                val userDef = async {
+                    if (username.length >= 3) {
+                        runCatching { db.collection("directory_lookup").document("user_$username").get().await() }.getOrNull()
+                    } else null
+                }
+                val phoneDef = async {
+                    if (phone8 != null && username.length >= 3) {
+                        runCatching { db.collection("directory_lookup").document("phone_$phone8").get().await() }.getOrNull()
+                    } else null
+                }
+                userDef.await() to phoneDef.await()
+            }
+
+            val batch = db.batch()
             if (privSnap.exists()) {
-                db.collection("users_private").document(uid).update(
+                batch.update(
+                    db.collection("users_private").document(uid),
                     mapOf(
                         "sinpeVisibility" to cleanVisibility,
                         "sinpeBank" to resolvedBank,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
 
             if (pubSnap.exists()) {
@@ -509,10 +681,11 @@ class UserRepository(
                 } else if (pubSnap.contains("sinpeBank")) {
                     pubUpdates["sinpeBank"] = FieldValue.delete()
                 }
-                db.collection("users_public").document(uid).update(pubUpdates).await()
+                batch.update(db.collection("users_public").document(uid), pubUpdates)
             }
 
-            upsertSinpeProfile(
+            addSinpeProfileToBatch(
+                batch = batch,
                 uid = uid,
                 visibility = cleanVisibility,
                 sinpeBank = resolvedBank,
@@ -520,12 +693,11 @@ class UserRepository(
                 existingSinpe = sinpeSnap
             )
 
-            val username = pubSnap.getString("username")?.trim().orEmpty()
-            val displayName = pubSnap.getString("displayName")?.trim().orEmpty().ifBlank { "Usuario VYB" }
-            val avatarUrl = pubSnap.getString("avatarUrl")
             if (username.length >= 3) {
-                upsertDirectoryKey(
+                addDirectoryKeyToBatch(
+                    batch = batch,
                     key = "user_$username",
+                    existingSnap = userDirSnap,
                     uid = uid,
                     displayName = displayName,
                     username = username,
@@ -536,10 +708,11 @@ class UserRepository(
                     entryType = "username"
                 )
             }
-            val phone8 = normalizeCrPhone(rawPhone)
             if (phone8 != null && username.length >= 3) {
-                upsertDirectoryKey(
+                addDirectoryKeyToBatch(
+                    batch = batch,
                     key = "phone_$phone8",
+                    existingSnap = phoneDirSnap,
                     uid = uid,
                     displayName = displayName,
                     username = username,
@@ -551,6 +724,7 @@ class UserRepository(
                 )
             }
 
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1104,13 +1278,14 @@ class UserRepository(
         try {
             val metaRef = db.collection("vybmedia_files").document(cleanId)
             val metaSnap = metaRef.get().await()
+            if (!metaSnap.exists()) return
             val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 60)
+            val batch = db.batch()
             for (i in 0 until totalChunks) {
-                runCatching {
-                    metaRef.collection("chunks").document("chunk_$i").delete().await()
-                }
+                batch.delete(metaRef.collection("chunks").document("chunk_$i"))
             }
-            runCatching { metaRef.delete().await() }
+            batch.delete(metaRef)
+            batch.commit().await()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -1226,7 +1401,9 @@ class UserRepository(
         return try {
             val anyPresenceVisible =
                 lastSeenVisibility != PrivacyVisibility.NOBODY || onlineStatusVisibility != PrivacyVisibility.NOBODY
-            db.collection("users_private").document(uid).update(
+            val batch = db.batch()
+            batch.update(
+                db.collection("users_private").document(uid),
                 mapOf(
                     "lastSeenVisibility" to lastSeenVisibility.key,
                     "onlineStatusVisibility" to onlineStatusVisibility.key,
@@ -1234,7 +1411,7 @@ class UserRepository(
                     "showOnlineStatus" to anyPresenceVisible,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
             val pubUpdates = buildMap<String, Any> {
                 put("lastSeenVisibility", lastSeenVisibility.key)
                 put("onlineStatusVisibility", onlineStatusVisibility.key)
@@ -1251,7 +1428,8 @@ class UserRepository(
                 )
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            db.collection("users_public").document(uid).update(pubUpdates).await()
+            batch.update(db.collection("users_public").document(uid), pubUpdates)
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1498,13 +1676,16 @@ class UserRepository(
             val normalizedNewPhone = normalizeCrPhone(resolvedPhone)
             if (normalizedNewPhone != null) {
                 runCatching {
-                    val existingDocs = contactsCol.get().await().documents
-                    existingDocs.forEach { doc ->
+                    val existingDocs = contactsCol.limit(200L).get().await().documents
+                    val duplicates = existingDocs.filter { doc ->
                         val docContactUid = doc.getString("contactUid").orEmpty()
                         val docPhone = normalizeCrPhone(doc.getString("sinpePhone"))
-                        if (doc.id != entry.uid && (docContactUid == entry.uid || docPhone == normalizedNewPhone)) {
-                            doc.reference.delete().await()
-                        }
+                        doc.id != entry.uid && (docContactUid == entry.uid || docPhone == normalizedNewPhone)
+                    }
+                    if (duplicates.isNotEmpty()) {
+                        val cleanupBatch = db.batch()
+                        duplicates.forEach { cleanupBatch.delete(it.reference) }
+                        cleanupBatch.commit().await()
                     }
                 }
             }
@@ -1521,8 +1702,20 @@ class UserRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         val path = "users/$uid/contacts/$contactUid"
         return try {
-            db.collection("users").document(uid).collection("contacts").document(contactUid).delete().await()
-            revokePeerForSinpe(contactUid)
+            val sinpeRef = db.collection("sinpe_profiles").document(uid)
+            val sinpeSnap = runCatching { sinpeRef.get().await() }.getOrNull()
+            val batch = db.batch()
+            batch.delete(db.collection("users").document(uid).collection("contacts").document(contactUid))
+            if (sinpeSnap != null && sinpeSnap.exists() && contactUid.isNotBlank() && contactUid != uid) {
+                batch.update(
+                    sinpeRef,
+                    mapOf(
+                        "approvedUids" to FieldValue.arrayRemove(contactUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1553,6 +1746,55 @@ class UserRepository(
             val phone = user.phoneNumber?.trim()?.takeIf { it.isNotBlank() }
             val formattedPhone = formatCrPhone(phone)
 
+            val privateRef = db.collection("users_private").document(uid)
+            val (privateSnap, publicSnap) = coroutineScope {
+                val privDef = async { privateRef.get().await() }
+                val pubDef = async { runCatching { db.collection("users_public").document(uid).get().await() }.getOrNull() }
+                privDef.await() to pubDef.await()
+            }
+
+            val effectiveAuthEmail = (
+                passwordProviderEmail
+                    ?: privateSnap.getString("authEmail")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ?: primaryEmail
+                )?.take(160)
+
+            val aliasKeysToUpsert = buildList {
+                if (hasPassword && !effectiveAuthEmail.isNullOrBlank()) {
+                    val username = publicSnap?.getString("username")?.let { normalizeUsername(it) }.orEmpty()
+                    if (username.length >= 3) {
+                        add(sha256Hex("username:$username") to "username")
+                    }
+                    val candidateEmails = listOfNotNull(
+                        effectiveAuthEmail.takeIf { !it.endsWith("@vyb.cr") },
+                        primaryEmail,
+                        privateSnap.getString("email")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                    ).distinct()
+                    candidateEmails.forEach { emailKey ->
+                        add(sha256Hex("email:$emailKey") to "email")
+                    }
+                    val candidatePhones = listOfNotNull(
+                        normalizeCrPhone(phone),
+                        normalizeCrPhone(privateSnap.getString("phone")),
+                        normalizeCrPhone(privateSnap.getString("phoneNumber"))
+                    ).distinct()
+                    candidatePhones.forEach { crDigits ->
+                        add(sha256Hex("phone:$crDigits") to "phone")
+                    }
+                }
+            }.distinctBy { it.first }
+
+            val aliasSnaps = if (aliasKeysToUpsert.isNotEmpty()) {
+                coroutineScope {
+                    aliasKeysToUpsert.map { (hash, _) ->
+                        async { hash to runCatching { db.collection("auth_aliases").document(hash).get().await() }.getOrNull() }
+                    }.awaitAll().toMap()
+                }
+            } else {
+                emptyMap()
+            }
+
+            val batch = db.batch()
             // 1. Update single users/{uid} document with phoneNumber, email, and linkedProviders
             val identityDoc = mutableMapOf<String, Any>(
                 "userId" to uid,
@@ -1561,20 +1803,9 @@ class UserRepository(
             )
             if (!effectiveEmail.isNullOrBlank()) identityDoc["email"] = effectiveEmail.take(160)
             if (!phone.isNullOrBlank()) identityDoc["phoneNumber"] = phone.take(24)
-            db.collection("users").document(uid)
-                .set(identityDoc, SetOptions.merge())
-                .await()
+            batch.set(db.collection("users").document(uid), identityDoc, SetOptions.merge())
 
             // 2. Keep users_private/{uid} aligned if it exists
-            val privateRef = db.collection("users_private").document(uid)
-            val privateSnap = privateRef.get().await()
-            val publicSnap = runCatching { db.collection("users_public").document(uid).get().await() }.getOrNull()
-            val effectiveAuthEmail = (
-                passwordProviderEmail
-                    ?: privateSnap.getString("authEmail")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                    ?: primaryEmail
-                )?.take(160)
-
             if (privateSnap.exists()) {
                 val privateUpdates = mutableMapOf<String, Any>(
                     "linkedProviders" to linked,
@@ -1593,33 +1824,24 @@ class UserRepository(
                         privateUpdates["phone"] = formattedPhone.take(20)
                     }
                 }
-                privateRef.update(privateUpdates).await()
+                batch.update(privateRef, privateUpdates)
             }
 
             // 3. Keep ALL auth_aliases (username, phone, email) aligned with the exact password provider email
             if (hasPassword && !effectiveAuthEmail.isNullOrBlank()) {
-                val username = publicSnap?.getString("username")?.let { normalizeUsername(it) }.orEmpty()
-                if (username.length >= 3) {
-                    writeAuthAlias(uid = uid, key = "username:$username", authEmail = effectiveAuthEmail, entryType = "username")
-                }
-                val candidateEmails = listOfNotNull(
-                    effectiveAuthEmail.takeIf { !it.endsWith("@vyb.cr") },
-                    primaryEmail,
-                    privateSnap.getString("email")?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                ).distinct()
-                candidateEmails.forEach { emailKey ->
-                    writeAuthAlias(uid = uid, key = "email:$emailKey", authEmail = effectiveAuthEmail, entryType = "email")
-                }
-                val candidatePhones = listOfNotNull(
-                    normalizeCrPhone(phone),
-                    normalizeCrPhone(privateSnap.getString("phone")),
-                    normalizeCrPhone(privateSnap.getString("phoneNumber"))
-                ).distinct()
-                candidatePhones.forEach { crDigits ->
-                    writeAuthAlias(uid = uid, key = "phone:$crDigits", authEmail = effectiveAuthEmail, entryType = "phone")
+                aliasKeysToUpsert.forEach { (hash, entryType) ->
+                    addAuthAliasToBatch(
+                        batch = batch,
+                        aliasHash = hash,
+                        existingSnap = aliasSnaps[hash],
+                        uid = uid,
+                        authEmail = effectiveAuthEmail,
+                        entryType = entryType
+                    )
                 }
             }
 
+            batch.commit().await()
             Result.success(linked)
         } catch (e: CancellationException) {
             throw e

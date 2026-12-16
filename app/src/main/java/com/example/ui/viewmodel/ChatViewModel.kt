@@ -131,6 +131,11 @@ class ChatViewModel(
     private val _isStartingLiveLocation = MutableStateFlow(false)
     val isStartingLiveLocation: StateFlow<Boolean> = _isStartingLiveLocation.asStateFlow()
 
+    private val _olderMessagesByChat = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    private val _exhaustedOlderMessagesChats = MutableStateFlow<Set<String>>(emptySet())
+    private val _isLoadingOlderMessages = MutableStateFlow(false)
+    val isLoadingOlderMessages: StateFlow<Boolean> = _isLoadingOlderMessages.asStateFlow()
+
     val rawChatsState: StateFlow<UiState<List<Chat>>> = chatRepository.observeChats(currentUserId)
         .map<List<Chat>, UiState<List<Chat>>> { UiState.Success(it) }
         .catch { error ->
@@ -252,9 +257,10 @@ class ChatViewModel(
                 flowOf(UiState.Success(emptyList()))
             } else {
                 combine(
-                    chatRepository.observeMessages(chatId, currentUserId),
+                    chatRepository.observeMessages(chatId, currentUserId, pageSize = 50L),
+                    _olderMessagesByChat.map { it[chatId].orEmpty() },
                     _explodedBombTombstones.map { it[chatId].orEmpty() }
-                ) { liveMessages, tombstones ->
+                ) { liveMessages, olderMessages, tombstones ->
                     val currentLiveById = liveMessages.associateBy { it.id }
                     val prevLiveBombs = lastLiveBombsByChat[chatId].orEmpty()
                     val vanishedTriggered = prevLiveBombs.values.filter { prev ->
@@ -269,9 +275,13 @@ class ChatViewModel(
                             markBombExplodedTombstone(chatId, vanished)
                         }
                     }
+                    val mergedOlderAndLive = buildMap<String, ChatMessage> {
+                        olderMessages.forEach { put(it.id, it) }
+                        liveMessages.forEach { put(it.id, it) }
+                    }.values.sortedBy { it.createdAt ?: Timestamp(0, 0) }
                     val mergedTombstones = (_explodedBombTombstones.value[chatId].orEmpty() + tombstones)
                         .distinctBy { it.id }
-                    val mergedList = mergeMessagesWithBombTombstones(liveMessages, mergedTombstones)
+                    val mergedList = mergeMessagesWithBombTombstones(mergedOlderAndLive, mergedTombstones)
                     cachedMessagesByChat[chatId] = mergedList
                     UiState.Success(mergedList) as UiState<List<ChatMessage>>
                 }
@@ -297,13 +307,61 @@ class ChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val canLoadOlderMessages: StateFlow<Boolean> = combine(
+        _selectedChatId,
+        messagesState,
+        _exhaustedOlderMessagesChats
+    ) { chatId, state, exhausted ->
+        if (chatId.isNullOrBlank() || chatId in exhausted) {
+            false
+        } else {
+            val msgs = (state as? UiState.Success)?.data.orEmpty()
+            msgs.size >= 50 && msgs.any { it.createdAt != null }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    fun loadOlderMessages() {
+        val chatId = _selectedChatId.value ?: return
+        if (_isLoadingOlderMessages.value || chatId in _exhaustedOlderMessagesChats.value) return
+        val currentMsgs = (messagesState.value as? UiState.Success)?.data.orEmpty()
+        val oldestTs = currentMsgs.mapNotNull { it.createdAt }.minByOrNull { it.seconds * 1_000_000_000L + it.nanoseconds }
+            ?: return
+        val watermark = selectedChat.value?.clearedBeforeAt?.get(currentUserId)
+        viewModelScope.launch {
+            _isLoadingOlderMessages.value = true
+            try {
+                val res = chatRepository.fetchOlderMessages(
+                    chatId = chatId,
+                    uid = currentUserId,
+                    beforeTimestamp = oldestTs,
+                    watermark = watermark,
+                    pageSize = 50L
+                )
+                val fetched = res.getOrNull().orEmpty()
+                if (fetched.size < 50) {
+                    _exhaustedOlderMessagesChats.update { it + chatId }
+                }
+                if (fetched.isNotEmpty()) {
+                    _olderMessagesByChat.update { curr ->
+                        val merged = ((curr[chatId].orEmpty()) + fetched)
+                            .distinctBy { it.id }
+                            .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                        curr + (chatId to merged)
+                    }
+                }
+            } finally {
+                _isLoadingOlderMessages.value = false
+            }
+        }
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val activeLiveLocations: StateFlow<List<LiveLocationShare>> = _selectedChatId
         .flatMapLatest { chatId ->
             if (chatId.isNullOrBlank()) {
                 flowOf(emptyList())
             } else {
-                chatRepository.observeChatLiveLocations(chatId)
+                chatRepository.observeChatLiveLocations(chatId, currentUserId)
                     .catch { error ->
                         if (error is CancellationException) throw error
                         emit(emptyList())

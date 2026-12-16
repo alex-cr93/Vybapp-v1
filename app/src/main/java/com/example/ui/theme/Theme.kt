@@ -3,6 +3,7 @@ package com.example.ui.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -601,11 +602,14 @@ fun VYBTheme(
         }
     }
 
-    CompositionLocalProvider(LocalVybColors provides extendedColors) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = VybTypography,
-            shapes = VybShapes,
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = VybTypography,
+        shapes = VybShapes
+    ) {
+        CompositionLocalProvider(
+            LocalVybColors provides extendedColors,
+            LocalContentColor provides colorScheme.onBackground,
             content = content
         )
     }

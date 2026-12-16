@@ -208,6 +208,8 @@ fun HomeFeedScreen(
     val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
     val hasAddedContacts by feedViewModel.hasAddedContacts.collectAsStateWithLifecycle()
     val recentMediaUris by feedViewModel.recentComposerMediaUris.collectAsStateWithLifecycle()
+    val canLoadMoreFeedPosts by feedViewModel.canLoadMoreFeedPosts.collectAsStateWithLifecycle()
+    val isLoadingMoreFeedPosts by feedViewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
 
     var showSearchBar by remember { mutableStateOf(false) }
     var quickPostText by remember { mutableStateOf("") }
@@ -692,6 +694,36 @@ fun HomeFeedScreen(
                                         },
                                         modifier = Modifier.animateItem()
                                     )
+                                }
+                            }
+
+                            if (canLoadMoreFeedPosts) {
+                                item(key = "load_more_posts_btn", contentType = "pagination_control") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { feedViewModel.loadMoreFeedPosts() },
+                                            enabled = !isLoadingMoreFeedPosts,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("load_more_posts_button")
+                                        ) {
+                                            if (isLoadingMoreFeedPosts) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Cargando publicaciones...")
+                                            } else {
+                                                Text("Cargar más publicaciones")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

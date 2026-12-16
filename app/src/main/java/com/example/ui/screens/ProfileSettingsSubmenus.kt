@@ -362,6 +362,11 @@ fun ProfileSettingsNavigator(
                                     }
                                 }
                             }
+                            item(key = "settings_ai_appcheck_diagnostics") {
+                                com.example.ui.components.SettingsAiAppCheckDiagnosticsCard(
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
+                            }
                             item(key = "settings_brand_footer") {
                                 Surface(
                                     shape = RoundedCornerShape(20.dp),

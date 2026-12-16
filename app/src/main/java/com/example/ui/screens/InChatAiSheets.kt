@@ -380,17 +380,9 @@ fun InChatAiSheet(
                         }
                     }
 
-                    // Error card with 1-tap Debug App Check token copy helper when applicable
+                    // Error card with expandable Firebase App Check diagnostics & 1-tap copy actions
                     AnimatedVisibility(visible = uiState.errorMessage != null, enter = fadeIn(), exit = fadeOut()) {
                         uiState.errorMessage?.let { err ->
-                            val isAppCheckError = err.contains("App Check", ignoreCase = true)
-                            val localDebugToken = remember(isAppCheckError) {
-                                if (isAppCheckError && BuildConfig.DEBUG) {
-                                    getActiveDebugAppCheckToken(context)
-                                } else {
-                                    null
-                                }
-                            }
                             Surface(
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 shape = RoundedCornerShape(18.dp),
@@ -399,7 +391,7 @@ fun InChatAiSheet(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
@@ -413,37 +405,7 @@ fun InChatAiSheet(
                                             Text("Cerrar", color = MaterialTheme.colorScheme.onErrorContainer)
                                         }
                                     }
-                                    if (!localDebugToken.isNullOrBlank()) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                cm.setPrimaryClip(ClipData.newPlainText("App Check Debug Token", localDebugToken))
-                                                Toast.makeText(
-                                                    context,
-                                                    "Token debug copiado. Regístralo en Firebase App Check o GitHub Secrets.",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.35f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(44.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Key,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = "Copiar token de depuración",
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                        }
-                                    }
+                                    com.example.ui.components.AiAppCheckDiagnosticPanel(errorMessage = err)
                                 }
                             }
                         }

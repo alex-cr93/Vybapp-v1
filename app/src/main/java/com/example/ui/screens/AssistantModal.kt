@@ -470,34 +470,39 @@ fun AssistantModal(
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                             .testTag("assistant_error_banner")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (uiState.lastFailedPrompt != null) {
-                                TextButton(
-                                    onClick = {
-                                        assistantViewModel.retryLastMessage(
-                                            context = context,
-                                            modelChoice = modelChoice,
-                                            privateAreaLabel = privateAreaLabel
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("assistant_retry_button")
-                                ) {
-                                    Text("Reintentar")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (uiState.lastFailedPrompt != null) {
+                                    TextButton(
+                                        onClick = {
+                                            assistantViewModel.retryLastMessage(
+                                                context = context,
+                                                modelChoice = modelChoice,
+                                                privateAreaLabel = privateAreaLabel
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("assistant_retry_button")
+                                    ) {
+                                        Text("Reintentar", color = MaterialTheme.colorScheme.onErrorContainer)
+                                    }
+                                }
+                                TextButton(onClick = { assistantViewModel.clearError() }) {
+                                    Text("Cerrar", color = MaterialTheme.colorScheme.onErrorContainer)
                                 }
                             }
-                            TextButton(onClick = { assistantViewModel.clearError() }) {
-                                Text("Cerrar")
-                            }
+                            com.example.ui.components.AiAppCheckDiagnosticPanel(errorMessage = err)
                         }
                     }
                 }

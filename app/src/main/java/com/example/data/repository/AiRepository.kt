@@ -3,9 +3,13 @@ package com.example.data.repository
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.BuildConfig
+import com.example.core.recordAiFailureDiagnostic
+import com.example.core.recordAiSuccessDiagnostic
 import com.example.core.trySwitchReleaseAppCheckProvider
 import com.example.data.model.AiModelChoice
 import com.example.data.model.ScannedReceipt
+import com.example.data.model.StrategistAnalysis
+import com.example.data.model.StrategistOption
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.ToneVariants
 import com.google.firebase.Firebase
@@ -211,6 +215,7 @@ class AiRepository(
                 }
 
                 if (accumulated.isNotBlank()) {
+                    recordAiSuccessDiagnostic()
                     return@flow
                 }
                 lastError = IllegalStateException("El asistente no generó texto en este intento.")
@@ -244,6 +249,9 @@ class AiRepository(
 
     internal fun formatAiError(error: Throwable?): String {
         val raw = collectErrorMessageChain(error)
+        if (raw.isNotBlank()) {
+            recordAiFailureDiagnostic(raw)
+        }
         runCatching { Log.e(TAG, "Formatting AI error (${error?.javaClass?.simpleName}): $raw", error) }
         val isAppCheck = isAppCheckFailure(error)
         return when {
@@ -252,9 +260,9 @@ class AiRepository(
             isAppCheck && isDebugBuild ->
                 "No se pudo verificar App Check en modo depuración. Copia el token de depuración abajo y regístralo en Firebase Console → App Check."
             isAppCheck && !isDebugBuild ->
-                "No se pudo verificar la seguridad de esta compilación (App Check). Comprueba tu conexión o verifica en Firebase Console que el SHA-256 de tu firma Release esté registrado en App Check."
+                "App Check bloqueó la solicitud IA en esta compilación Release. Verifica en Firebase Console → App Check → Apps que tu SHA-256 esté registrado en Play Integrity o que reCAPTCHA Enterprise pertenezca al mismo proyecto (no solo en Configuración del proyecto)."
             raw.contains("403", ignoreCase = true) ->
-                "El servicio de Gemini IA rechazó la solicitud (403). Revisa tu conexión e inténtalo nuevamente en unos momentos."
+                "El servicio de Gemini IA rechazó la solicitud (403). Verifica App Check en Firebase Console → App Check → Apps e inténtalo nuevamente."
             raw.contains("429", ignoreCase = true) || raw.contains("quota", ignoreCase = true) || raw.contains("resource exhausted", ignoreCase = true) ->
                 "El asistente está recibiendo muchas consultas en este momento. Intenta en unos segundos."
             raw.contains("Unable to resolve host", ignoreCase = true) ||
@@ -282,6 +290,7 @@ class AiRepository(
             val attemptTimeout = if (index > 0) FALLBACK_TIMEOUT_MS else PRIMARY_TIMEOUT_MS
             try {
                 val res = withTimeout(attemptTimeout) { block(modelId) }
+                recordAiSuccessDiagnostic()
                 return Result.success(res)
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
@@ -492,4 +501,153 @@ class AiRepository(
             )
         }
     }
+
+    private val strategistSystemInstruction by lazy {
+        content {
+            text(
+                """
+Eres un estratega experto en psicología de la comunicación y dinámicas interpersonales. Analiza el historial de este chat, detecta el tono real, la intención oculta y si la otra persona está intentando generar culpa, probar límites o manipular la conversación. Responde ÚNICAMENTE en formato JSON válido con esta estructura exacta:
+{
+  "analisis": "Resumen directo en máximo 2 líneas de lo que realmente está pasando en la dinámica de la conversación.",
+  "opciones": [
+    {
+      "tipo": "desapego",
+      "enfoque": "DESAPEGO SERENO",
+      "respuesta": "Texto exacto listo para enviar, natural y humano, sin sonar robótico.",
+      "estrategia": "Explicación de 1 línea de por qué esta respuesta te da el control."
+    },
+    {
+      "tipo": "inversion",
+      "enfoque": "INVERSIÓN TÁCTICA",
+      "respuesta": "Texto exacto listo para enviar.",
+      "estrategia": "Explicación de 1 línea."
+    },
+    {
+      "tipo": "limite",
+      "enfoque": "LÍMITE FIRME",
+      "respuesta": "Texto exacto listo para enviar.",
+      "estrategia": "Explicación de 1 línea."
+    }
+  ]
 }
+Las 3 opciones deben cubrir siempre estos 3 enfoques:
+1) Desapego Sereno: desactiva reproches o drama con calma, sin justificarse ni disculparse.
+2) Inversión Táctica: devuelve la carga emocional o la pregunta de forma neutra para exigir claridad.
+3) Límite Firme: corta la dinámica reactiva de inmediato y marca espacio propio.
+                """.trimIndent()
+            )
+        }
+    }
+
+    suspend fun analyzeChatDynamics(
+        modelChoice: AiModelChoice,
+        formattedHistory: String,
+        variationSeed: Int = 0
+    ): Result<StrategistAnalysis> {
+        val optionSchema = Schema.obj(
+            properties = mapOf(
+                "tipo" to Schema.enumeration(
+                    values = listOf("desapego", "inversion", "limite"),
+                    description = "Identificador del enfoque táctico"
+                ),
+                "enfoque" to Schema.string("Título corto en mayúsculas del enfoque"),
+                "respuesta" to Schema.string("Texto exacto listo para enviar, natural y humano"),
+                "estrategia" to Schema.string("Explicación en 1 línea de por qué esta respuesta da el control")
+            )
+        )
+        val schema = Schema.obj(
+            properties = mapOf(
+                "analisis" to Schema.string("Resumen directo en máximo 2 líneas de lo que pasa en la dinámica"),
+                "opciones" to Schema.array(
+                    items = optionSchema,
+                    description = "Exactamente 3 opciones tácticas: desapego, inversion y limite"
+                )
+            )
+        )
+        val isRegeneration = variationSeed > 0
+        return withModelFallback(modelChoice) { modelId ->
+            val level = thinkingLevelForModel(modelId)
+            val model = Firebase.ai.generativeModel(
+                modelName = modelId,
+                generationConfig = generationConfig {
+                    temperature = if (isRegeneration) 0.85f else 0.55f
+                    maxOutputTokens = STRUCTURED_JSON_MAX_OUTPUT_TOKENS
+                    responseMimeType = "application/json"
+                    responseSchema = schema
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
+                },
+                systemInstruction = strategistSystemInstruction
+            )
+            val regenerationDirective = if (isRegeneration) {
+                "\n\nNota: Esta es una regeneración (#$variationSeed). Propón 3 respuestas completamente nuevas, frescas y distintas en redacción, manteniendo exactamente los 3 enfoques."
+            } else {
+                ""
+            }
+            val raw = streamStructuredJson(
+                model = model,
+                prompt = content {
+                    text(
+                        "Historial reciente del chat (los mensajes marcados como [TÚ] son del usuario y los marcados como [CONTACTO] son de la otra persona):\n\n$formattedHistory$regenerationDirective"
+                    )
+                }
+            )
+            if (raw.isBlank()) throw IllegalStateException("No se recibió análisis de la conversación.")
+            val json = parseJsonObjectPayload(raw)
+            val analisis = json.optString("analisis", "").trim()
+            if (analisis.isBlank()) {
+                throw IllegalStateException("El análisis estratégico llegó incompleto. Intenta nuevamente.")
+            }
+            val optionsArray = json.optJSONArray("opciones")
+                ?: throw IllegalStateException("No se generaron opciones estratégicas. Intenta nuevamente.")
+
+            val parsedOptions = mutableListOf<StrategistOption>()
+            for (i in 0 until optionsArray.length()) {
+                val obj = optionsArray.optJSONObject(i) ?: continue
+                val rawTipo = obj.optString("tipo", "").trim().lowercase()
+                val normalizedTipo = when {
+                    rawTipo.contains("desapego") -> "desapego"
+                    rawTipo.contains("inver") -> "inversion"
+                    rawTipo.contains("limit") || rawTipo.contains("límit") -> "limite"
+                    else -> when (i) {
+                        0 -> "desapego"
+                        1 -> "inversion"
+                        else -> "limite"
+                    }
+                }
+                val defaultEnfoque = when (normalizedTipo) {
+                    "desapego" -> "DESAPEGO SERENO"
+                    "inversion" -> "INVERSIÓN TÁCTICA"
+                    else -> "LÍMITE FIRME"
+                }
+                val enfoque = obj.optString("enfoque", "").trim().uppercase().ifBlank { defaultEnfoque }
+                val respuesta = obj.optString("respuesta", "").trim()
+                val estrategia = obj.optString("estrategia", "").trim()
+                if (respuesta.isNotBlank()) {
+                    parsedOptions.add(
+                        StrategistOption(
+                            tipo = normalizedTipo,
+                            enfoque = enfoque,
+                            respuesta = respuesta,
+                            estrategia = estrategia
+                        )
+                    )
+                }
+            }
+            if (parsedOptions.isEmpty()) {
+                throw IllegalStateException("No se pudieron interpretar las opciones de respuesta.")
+            }
+            val order = mapOf("desapego" to 0, "inversion" to 1, "limite" to 2)
+            val orderedOptions = parsedOptions
+                .distinctBy { it.tipo }
+                .sortedBy { order[it.tipo] ?: 99 }
+
+            StrategistAnalysis(
+                analisis = analisis,
+                opciones = orderedOptions
+            )
+        }
+    }
+}
+

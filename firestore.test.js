@@ -47,7 +47,7 @@ test("Unauthenticated users are denied everywhere", async () => {
 });
 
 test("Public & private user profiles enforce PII isolation and ownership", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email_verified: true }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate();
 
@@ -215,13 +215,13 @@ test("Posts, likes, shares, and comments require added contact relationship and 
     })
   );
   await assertSucceeds(
-    bobDb.collection("posts").doc("post_1").collection("comments").where("postId", "==", "post_1").get()
+    bobDb.collection("posts").doc("post_1").collection("comments").where("postId", "==", "post_1").limit(30).get()
   );
 
   // Non-contact Charlie is still strictly denied on posts and comments
   await assertFails(charlieDb.collection("posts").doc("post_1").get());
   await assertFails(charlieDb.collection("posts").doc("post_1").collection("comments").doc("c_1").get());
-  await assertFails(charlieDb.collection("posts").doc("post_1").collection("comments").where("postId", "==", "post_1").get());
+  await assertFails(charlieDb.collection("posts").doc("post_1").collection("comments").where("postId", "==", "post_1").limit(30).get());
 });
 
 test("Stories enforce contacts-only visibility, author-scoped query, and view-only updates", async () => {
@@ -246,10 +246,10 @@ test("Stories enforce contacts-only visibility, author-scoped query, and view-on
   );
 
   // Author can query her own stories; non-contacts Bob & Charlie are denied
-  await assertSucceeds(aliceDb.collection("stories").where("authorId", "==", ALICE_UID).limit(60).get());
+  await assertSucceeds(aliceDb.collection("stories").where("authorId", "==", ALICE_UID).limit(15).get());
   await assertFails(bobDb.collection("stories").doc("story_1").get());
-  await assertFails(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(60).get());
-  await assertFails(bobDb.collection("stories").where("authorId", "in", [BOB_UID, ALICE_UID]).limit(60).get());
+  await assertFails(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(15).get());
+  await assertFails(bobDb.collection("stories").where("authorId", "in", [BOB_UID, ALICE_UID]).limit(15).get());
   await assertFails(bobDb.collection("stories").doc("story_1").update({ viewerUids: [BOB_UID] }));
   await assertFails(charlieDb.collection("stories").doc("story_1").get());
 
@@ -264,8 +264,8 @@ test("Stories enforce contacts-only visibility, author-scoped query, and view-on
     })
   );
 
-  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", BOB_UID).limit(60).get());
-  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(60).get());
+  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", BOB_UID).limit(15).get());
+  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(15).get());
   await assertSucceeds(bobDb.collection("stories").doc("story_1").update({ viewerUids: [BOB_UID] }));
   await assertFails(bobDb.collection("stories").doc("story_1").update({ caption: "Hack" }));
   await assertFails(bobDb.collection("stories").doc("story_1").delete());
@@ -318,11 +318,11 @@ test("Chats & SINPE cards enforce participant isolation, missing-doc get, delete
     })
   );
 
-  // Bob marks chat as read with lastReadAt timestamp; Charlie cannot update it
+  // Bob marks chat as read with his own lastReadAt timestamp; Charlie cannot update it
   await assertSucceeds(
     bobDb.collection("chats").doc("chat_ab").update({
       unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
-      lastReadAt: { [ALICE_UID]: ts, [BOB_UID]: pastDate() },
+      lastReadAt: { [BOB_UID]: pastDate() },
       updatedAt: pastDate(),
     })
   );
@@ -453,10 +453,10 @@ test("Chat requests support send, accept, reject, delete, and prevent spoofing",
     })
   );
 
-  // Both Alice and Bob can list participant requests; Charlie cannot list or read
-  await assertSucceeds(bobDb.collection("chat_requests").where("participantUids", "array-contains", BOB_UID).get());
+  // Both Alice and Bob can list participant requests with limit; Charlie cannot list or read
+  await assertSucceeds(bobDb.collection("chat_requests").where("participantUids", "array-contains", BOB_UID).limit(40).get());
   await assertFails(charlieDb.collection("chat_requests").doc("req_alice_bob").get());
-  await assertFails(charlieDb.collection("chat_requests").get());
+  await assertFails(charlieDb.collection("chat_requests").limit(40).get());
 
   // Sender Alice cannot self-accept her own outgoing request
   await assertFails(
@@ -1115,10 +1115,11 @@ test("15. Per-user chat deletion hides for deleter and purges all messages when 
   );
 
   // Alice hides/clears the chat for herself; Bob cannot yet delete Alice's message
+  const aliceClearTs = pastDate();
   await assertSucceeds(
     aliceDb.collection("chats").doc("chat_wipe").update({
       hiddenForUids: [ALICE_UID],
-      clearedBeforeAt: { [ALICE_UID]: pastDate() },
+      clearedBeforeAt: { [ALICE_UID]: aliceClearTs },
       unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
       updatedAt: pastDate(),
     })
@@ -1127,11 +1128,11 @@ test("15. Per-user chat deletion hides for deleter and purges all messages when 
     bobDb.collection("chats").doc("chat_wipe").collection("messages").doc("m_alice").delete()
   );
 
-  // Bob also deletes the chat -> all participants are in hiddenForUids -> Bob can purge every message & the chat doc
+  // Bob also deletes the chat -> preserves Alice's clearedBeforeAt and appends his own
   await assertSucceeds(
     bobDb.collection("chats").doc("chat_wipe").update({
       hiddenForUids: [ALICE_UID, BOB_UID],
-      clearedBeforeAt: { [ALICE_UID]: ts, [BOB_UID]: pastDate() },
+      clearedBeforeAt: { [ALICE_UID]: aliceClearTs, [BOB_UID]: pastDate() },
       unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
       updatedAt: pastDate(),
     })
@@ -1392,7 +1393,7 @@ test("17. Document, location, contact, and live poll messages enforce participan
 });
 
 test("18. SINPE privacy protects bank/phone via /sinpe_profiles and aiSummaryTopic works on summary messages", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email_verified: true }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const ts = pastDate();
@@ -1803,9 +1804,19 @@ test("21. Real-time live location sharing enforces 15-user group cap, participan
     })
   );
 
-  // Participants can read/list live_locations; outsider is denied; Bob cannot spoof Alice's location
-  await assertSucceeds(bobDb.collection("chats").doc("grp_loc_16").collection("live_locations").get());
-  await assertFails(outsiderDb.collection("chats").doc("grp_loc_16").collection("live_locations").get());
+  // Participants can read/list live_locations with participantUids filter + limit; outsider is denied; Bob cannot spoof Alice's location
+  await assertSucceeds(
+    bobDb.collection("chats").doc("grp_loc_16").collection("live_locations")
+      .where("participantUids", "array-contains", BOB_UID)
+      .limit(15)
+      .get()
+  );
+  await assertFails(
+    outsiderDb.collection("chats").doc("grp_loc_16").collection("live_locations")
+      .where("participantUids", "array-contains", "outsider_uid")
+      .limit(15)
+      .get()
+  );
   await assertFails(
     bobDb.collection("chats").doc("grp_loc_16").collection("live_locations").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -1968,8 +1979,8 @@ test("23. Removing a contact immediately revokes access to their posts and stori
   );
   await assertSucceeds(bobDb.collection("posts").where("authorId", "==", BOB_UID).limit(30).get());
   await assertSucceeds(bobDb.collection("posts").where("authorId", "==", ALICE_UID).limit(30).get());
-  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", BOB_UID).limit(60).get());
-  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(60).get());
+  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", BOB_UID).limit(15).get());
+  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(15).get());
 
   // Bob removes Alicia -> all access to Alicia's posts and stories is revoked immediately
   await assertSucceeds(
@@ -1978,10 +1989,10 @@ test("23. Removing a contact immediately revokes access to their posts and stori
   await assertFails(bobDb.collection("posts").doc("post_priv").get());
   await assertFails(bobDb.collection("posts").where("authorId", "==", ALICE_UID).limit(30).get());
   await assertFails(bobDb.collection("stories").doc("story_priv").get());
-  await assertFails(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(60).get());
+  await assertFails(bobDb.collection("stories").where("authorId", "==", ALICE_UID).limit(15).get());
   // Bob can still query his own posts & stories cleanly
   await assertSucceeds(bobDb.collection("posts").where("authorId", "==", BOB_UID).limit(30).get());
-  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", BOB_UID).limit(60).get());
+  await assertSucceeds(bobDb.collection("stories").where("authorId", "==", BOB_UID).limit(15).get());
 });
 
 test("24. Chunked media uploads (vybmedia_files) enforce owner writes, scope reads, and missing-doc get safety", async () => {
@@ -2182,13 +2193,28 @@ test("26. Live location sharing supports atomic transaction updates, coordinate 
     })
   );
 
-  // Participant Bob can read Alice's live location; non-participant Charlie is denied
+  // Participant Bob can read Alice's live location via participant-scoped bounded query; outsider is denied unfiltered reads & direct get
   await assertSucceeds(
-    bobDb.collection("chats").doc("chat_live_1").collection("live_locations").get()
+    bobDb.collection("chats").doc("chat_live_1").collection("live_locations")
+      .where("participantUids", "array-contains", BOB_UID)
+      .limit(15)
+      .get()
   );
   await assertFails(
-    charlieDb.collection("chats").doc("chat_live_1").collection("live_locations").get()
+    charlieDb.collection("chats").doc("chat_live_1").collection("live_locations").limit(15).get()
   );
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_live_1").collection("live_locations").doc(ALICE_UID).get()
+  );
+  const charlieSnap = await assertSucceeds(
+    charlieDb.collection("chats").doc("chat_live_1").collection("live_locations")
+      .where("participantUids", "array-contains", CHARLIE_UID)
+      .limit(15)
+      .get()
+  );
+  if (!charlieSnap.empty) {
+    throw new Error("Expected empty live_locations snapshot for non-participant Charlie");
+  }
   await assertFails(
     charlieDb.collection("chats").doc("chat_live_1").collection("live_locations").doc(CHARLIE_UID).set({
       userId: CHARLIE_UID,
@@ -2742,6 +2768,367 @@ test("32. Private user chat wallpaper fields enforce owner-only access and size 
     })
   );
 });
+
+test("33. Hardened profile & directory rules prevent verified spoofing, private listing, and non-public SINPE leaks", async () => {
+  const unverifiedAliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedAliceDb = testEnv.authenticatedContext(ALICE_UID, { email_verified: true }).firestore();
+  const ts = pastDate();
+
+  // Unverified token cannot self-assign verified: true
+  await assertFails(
+    unverifiedAliceDb.collection("users_public").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      quickStatus: "Disponible",
+      verified: true,
+      postsCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Verified token CAN set verified: true
+  await assertSucceeds(
+    verifiedAliceDb.collection("users_public").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      quickStatus: "Disponible",
+      verified: true,
+      postsCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Listing /users_private or /users is always denied
+  await assertFails(verifiedAliceDb.collection("users_private").limit(10).get());
+  await assertFails(verifiedAliceDb.collection("users").limit(10).get());
+
+  // directory_lookup rejects writing phone/sinpeBank when sinpeVisibility != 'everyone'
+  await assertFails(
+    verifiedAliceDb.collection("directory_lookup").doc("user_alicia_priv").set({
+      uid: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      sinpeVisibility: "contacts_only",
+      sinpeBank: "BAC Credomatic",
+      phone: "+50688887777",
+      entryType: "username",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    verifiedAliceDb.collection("directory_lookup").doc("user_alicia_pub").set({
+      uid: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      sinpeVisibility: "everyone",
+      sinpeBank: "BAC Credomatic",
+      phone: "+50688887777",
+      entryType: "username",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("34. Posts likedBy enforces self-only toggles and prevents removing another user's like", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_like_guard").set({
+      authorId: ALICE_UID,
+      authorName: "Alicia",
+      authorUsername: "alicia_cr",
+      authorVerified: false,
+      text: "Probando likes",
+      hashtags: ["vyb"],
+      mediaType: "none",
+      likedBy: [ALICE_UID],
+      commentsCount: 0,
+      shareCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("contacts").doc(ALICE_UID).set({
+      contactUid: ALICE_UID,
+      displayName: "Alicia",
+      username: "alicia_cr",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot wipe Alice's like or spoof Charlie's UID
+  await assertFails(
+    bobDb.collection("posts").doc("post_like_guard").update({
+      likedBy: [BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("posts").doc("post_like_guard").update({
+      likedBy: [ALICE_UID, CHARLIE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob CAN add and then remove only his own UID
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_like_guard").update({
+      likedBy: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_like_guard").update({
+      likedBy: [ALICE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("35. Chats enforce self-only metadata maps and protect direct/group participant lists", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("dm_guard").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alicia", [BOB_UID]: "Bob" },
+      chatType: "direct",
+      lastMessageText: "Hola",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Direct chat participantUids cannot be mutated
+  await assertFails(
+    bobDb.collection("chats").doc("dm_guard").update({
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob cannot spoof Alice's lastReadAt or hide the chat for Alice
+  await assertFails(
+    bobDb.collection("chats").doc("dm_guard").update({
+      lastReadAt: { [ALICE_UID]: pastDate() },
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("dm_guard").update({
+      hiddenForUids: [ALICE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Group chat: non-creator Bob cannot kick Charlie, but creator Alice can
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("grp_guard").set({
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      participantNames: { [ALICE_UID]: "Alicia", [BOB_UID]: "Bob", [CHARLIE_UID]: "Charlie" },
+      chatType: "group",
+      title: "Grupo",
+      lastMessageText: "Hola",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0, [CHARLIE_UID]: 0 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("grp_guard").update({
+      participantUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("grp_guard").update({
+      participantUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("36. Messages lock immutable headers and enforce self-only pollVotes, sinpePaidByUids, and billSplitSettledUids", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_msg_guard").set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alicia", [BOB_UID]: "Bob" },
+      chatType: "direct",
+      lastMessageText: "Encuesta",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_poll_guard").set({
+      chatId: "chat_msg_guard",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "poll",
+      text: "¿Dónde almorzamos?",
+      pollQuestion: "¿Dónde almorzamos?",
+      pollOptions: ["Soda", "Café"],
+      pollVotes: { "0": [ALICE_UID] },
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot tamper with participantUids, messageType, or overwrite Alice's poll vote
+  await assertFails(
+    bobDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_poll_guard").update({
+      participantUids: [BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_poll_guard").update({
+      pollVotes: { "0": [], "1": [BOB_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+  // Bob CAN cast his own vote while preserving Alice's
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_poll_guard").update({
+      pollVotes: { "0": [ALICE_UID], "1": [BOB_UID] },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bill split enforces self-only toggle on billSplitSettledUids
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_bill_guard").set({
+      chatId: "chat_msg_guard",
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "bill_split",
+      text: "Cuenta dividida",
+      billSplitTotal: 10000,
+      billSplitPerPerson: 5000,
+      billSplitCount: 2,
+      billSplitStatus: "pending",
+      billSplitSettledUids: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_bill_guard").update({
+      billSplitSettledUids: [BOB_UID],
+      billSplitStatus: "pending",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_msg_guard").collection("messages").doc("msg_bill_guard").update({
+      billSplitSettledUids: [ALICE_UID, BOB_UID],
+      billSplitStatus: "completed",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("37. Calls lock participantUids and enforce self-only activeParticipantUids and declinedUids", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_guard").set({
+      callerId: ALICE_UID,
+      callerName: "Alicia",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      participantUids: [ALICE_UID, BOB_UID],
+      callType: "audio",
+      status: "ringing",
+      durationSeconds: 0,
+      activeParticipantUids: [ALICE_UID],
+      declinedUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot mutate participantUids or remove Alice from activeParticipantUids while ringing/active
+  await assertFails(
+    bobDb.collection("calls").doc("call_guard").update({
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("calls").doc("call_guard").update({
+      activeParticipantUids: [BOB_UID],
+      status: "active",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("calls").doc("call_guard").update({
+      declinedUids: [ALICE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob CAN join with his own UID
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_guard").update({
+      activeParticipantUids: [ALICE_UID, BOB_UID],
+      status: "active",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("38. Bounded query limits reject unbounded or oversized list queries across collections", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Unbounded or over-limit list queries are rejected
+  await assertFails(aliceDb.collection("chats").where("participantUids", "array-contains", ALICE_UID).get());
+  await assertFails(aliceDb.collection("chats").where("participantUids", "array-contains", ALICE_UID).limit(101).get());
+  await assertFails(aliceDb.collection("calls").where("participantUids", "array-contains", ALICE_UID).get());
+  await assertFails(aliceDb.collection("calls").where("participantUids", "array-contains", ALICE_UID).limit(51).get());
+  await assertFails(aliceDb.collection("stories").where("authorId", "==", ALICE_UID).limit(60).get());
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("contacts").get());
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("contacts").limit(251).get());
+  await assertFails(aliceDb.collection("chat_requests").where("participantUids", "array-contains", ALICE_UID).limit(51).get());
+
+  // Bounded queries within caps succeed
+  await assertSucceeds(aliceDb.collection("chats").where("participantUids", "array-contains", ALICE_UID).limit(50).get());
+  await assertSucceeds(aliceDb.collection("calls").where("participantUids", "array-contains", ALICE_UID).limit(30).get());
+  await assertSucceeds(aliceDb.collection("stories").where("authorId", "==", ALICE_UID).limit(15).get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("contacts").limit(200).get());
+  await assertSucceeds(aliceDb.collection("chat_requests").where("participantUids", "array-contains", ALICE_UID).limit(40).get());
+});
+
 
 
 

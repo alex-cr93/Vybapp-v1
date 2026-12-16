@@ -20,8 +20,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -45,6 +49,18 @@ class FeedRepository(
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Debes iniciar sesión.")
 
+    private fun prioritizeAndCapAuthors(authorIds: List<String>, effectiveUid: String): List<String> {
+        val distinct = authorIds.filter { it.isNotBlank() }.distinct()
+        if (distinct.size <= MAX_OBSERVED_AUTHORS) return distinct
+        val prioritized = buildList {
+            if (effectiveUid in distinct) add(effectiveUid)
+            distinct.forEach { id ->
+                if (id != effectiveUid && size < MAX_OBSERVED_AUTHORS) add(id)
+            }
+        }
+        return prioritized
+    }
+
     fun observeActiveStoriesForAuthors(
         authorIds: List<String>,
         currentUserId: String = auth.currentUser?.uid.orEmpty()
@@ -52,12 +68,14 @@ class FeedRepository(
         val activeUid = auth.currentUser?.uid
         if (activeUid.isNullOrBlank()) return flowOf(emptyList())
         val effectiveUid = currentUserId.ifBlank { activeUid }
-        val cleanIds = authorIds.filter { it.isNotBlank() }.distinct()
+        val cleanIds = prioritizeAndCapAuthors(authorIds, effectiveUid)
         if (cleanIds.isEmpty()) return flowOf(emptyList())
         val authorFlows = cleanIds.map { authorId ->
             val baseFlow = db.collection("stories")
                 .whereEqualTo("authorId", authorId)
-                .limit(60)
+                .whereEqualTo("active", true)
+                .orderBy("expiresAt", Query.Direction.DESCENDING)
+                .limit(STORIES_PER_AUTHOR_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     val now = Timestamp.now()
@@ -85,17 +103,20 @@ class FeedRepository(
 
     fun observePostsForAuthors(
         authorIds: List<String>,
-        currentUserId: String = auth.currentUser?.uid.orEmpty()
+        currentUserId: String = auth.currentUser?.uid.orEmpty(),
+        perAuthorLimit: Long = FEED_POSTS_PER_AUTHOR_LIMIT
     ): Flow<List<Post>> {
         val activeUid = auth.currentUser?.uid
         if (activeUid.isNullOrBlank()) return flowOf(emptyList())
         val effectiveUid = currentUserId.ifBlank { activeUid }
-        val cleanIds = authorIds.filter { it.isNotBlank() }.distinct()
+        val cleanIds = prioritizeAndCapAuthors(authorIds, effectiveUid)
         if (cleanIds.isEmpty()) return flowOf(emptyList())
+        val safeLimit = perAuthorLimit.coerceIn(1L, MAX_POSTS_QUERY_LIMIT)
         val authorFlows = cleanIds.map { authorId ->
             val baseFlow = db.collection("posts")
                 .whereEqualTo("authorId", authorId)
-                .limit(30)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -119,11 +140,53 @@ class FeedRepository(
         }
     }
 
-    fun observePostsByAuthor(authorId: String): Flow<List<Post>> {
+    suspend fun fetchOlderPostsForAuthors(
+        authorIds: List<String>,
+        beforeTimestamp: Timestamp,
+        perAuthorLimit: Long = 10L
+    ): Result<List<Post>> {
+        val activeUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val cleanIds = prioritizeAndCapAuthors(authorIds, activeUid)
+        if (cleanIds.isEmpty()) return Result.success(emptyList())
+        val safeLimit = perAuthorLimit.coerceIn(1L, MAX_POSTS_QUERY_LIMIT)
+        return try {
+            val collected = coroutineScope {
+                cleanIds.chunked(10).flatMap { authorChunk ->
+                    authorChunk.map { authorId ->
+                        async {
+                            runCatching {
+                                db.collection("posts")
+                                    .whereEqualTo("authorId", authorId)
+                                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                                    .startAfter(beforeTimestamp)
+                                    .limit(safeLimit)
+                                    .get()
+                                    .await()
+                                    .toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            }.getOrElse { emptyList() }
+                        }
+                    }.awaitAll().flatten()
+                }
+            }
+            Result.success(
+                collected
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    fun observePostsByAuthor(authorId: String, pageSize: Long = PROFILE_POSTS_PAGE_SIZE): Flow<List<Post>> {
         if (authorId.isBlank() || auth.currentUser?.uid.isNullOrBlank()) return flowOf(emptyList())
         return db.collection("posts")
             .whereEqualTo("authorId", authorId)
-            .limit(50)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(pageSize.coerceIn(1L, MAX_POSTS_QUERY_LIMIT))
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -131,30 +194,88 @@ class FeedRepository(
             }
     }
 
+    suspend fun fetchOlderPostsByAuthor(
+        authorId: String,
+        beforeTimestamp: Timestamp,
+        pageSize: Long = PROFILE_POSTS_PAGE_SIZE
+    ): Result<List<Post>> {
+        if (authorId.isBlank() || auth.currentUser?.uid.isNullOrBlank()) return Result.success(emptyList())
+        return try {
+            val snap = db.collection("posts")
+                .whereEqualTo("authorId", authorId)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeTimestamp)
+                .limit(pageSize.coerceIn(1L, MAX_POSTS_QUERY_LIMIT))
+                .get()
+                .await()
+            Result.success(
+                snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
     suspend fun getPostsByIds(postIds: List<String>): List<Post> {
         if (auth.currentUser?.uid.isNullOrBlank()) return emptyList()
         val cleanIds = postIds.filter { it.isNotBlank() }.distinct().take(50)
         if (cleanIds.isEmpty()) return emptyList()
-        return cleanIds.mapNotNull { postId ->
-            runCatching {
-                val snap = db.collection("posts").document(postId).get().await()
-                if (snap.exists()) {
-                    snap.toObject(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                } else {
-                    null
-                }
-            }.getOrNull()
+        return coroutineScope {
+            cleanIds.chunked(10).flatMap { batchIds ->
+                batchIds.map { postId ->
+                    async {
+                        runCatching {
+                            val snap = db.collection("posts").document(postId).get().await()
+                            if (snap.exists()) {
+                                snap.toObject(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            } else {
+                                null
+                            }
+                        }.getOrNull()
+                    }
+                }.awaitAll().filterNotNull()
+            }
         }
     }
 
-    fun observeComments(postId: String): Flow<List<PostComment>> =
+    fun observeComments(postId: String, pageSize: Long = COMMENTS_PAGE_SIZE): Flow<List<PostComment>> =
         db.collection("posts").document(postId).collection("comments")
             .whereEqualTo("postId", postId)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(pageSize.coerceIn(1L, MAX_COMMENTS_QUERY_LIMIT))
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(PostComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .sortedBy { it.createdAt ?: Timestamp(0, 0) }
             }
+
+    suspend fun fetchOlderComments(
+        postId: String,
+        beforeTimestamp: Timestamp,
+        pageSize: Long = COMMENTS_PAGE_SIZE
+    ): Result<List<PostComment>> {
+        if (postId.isBlank() || auth.currentUser?.uid.isNullOrBlank()) return Result.success(emptyList())
+        return try {
+            val snap = db.collection("posts").document(postId).collection("comments")
+                .whereEqualTo("postId", postId)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeTimestamp)
+                .limit(pageSize.coerceIn(1L, MAX_COMMENTS_QUERY_LIMIT))
+                .get()
+                .await()
+            val items = snap.toObjects(PostComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "posts/$postId/comments")
+            Result.failure(e)
+        }
+    }
 
     suspend fun uploadChunkedMedia(
         payload: EncodedMediaPayload,
@@ -208,18 +329,26 @@ class FeedRepository(
 
     suspend fun downloadChunkedMedia(mediaId: String): Result<Pair<String, ByteArray>> {
         return try {
-            val metaSnap = db.collection("vybmedia_files").document(mediaId).get().await()
+            val metaRef = db.collection("vybmedia_files").document(mediaId)
+            val metaSnap = metaRef.get().await()
             if (!metaSnap.exists()) {
                 return Result.failure(IllegalStateException("Archivo multimedia no encontrado."))
             }
             val mimeType = metaSnap.getString("mimeType") ?: "image/jpeg"
-            val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt()
+            val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 40)
             val out = ByteArrayOutputStream()
-            for (i in 0 until totalChunks) {
-                val chunkSnap = db.collection("vybmedia_files").document(mediaId)
-                    .collection("chunks").document("chunk_$i").get().await()
-                val b64 = chunkSnap.getString("dataBase64") ?: continue
-                out.write(Base64.decode(b64, Base64.DEFAULT))
+            coroutineScope {
+                (0 until totalChunks).chunked(6).forEach { window ->
+                    val chunkBytes = window.map { idx ->
+                        async {
+                            val chunkSnap = metaRef.collection("chunks").document("chunk_$idx").get().await()
+                            chunkSnap.getString("dataBase64")?.let { Base64.decode(it, Base64.DEFAULT) }
+                        }
+                    }.awaitAll()
+                    chunkBytes.forEach { bytes ->
+                        if (bytes != null) out.write(bytes)
+                    }
+                }
             }
             Result.success(mimeType to out.toByteArray())
         } catch (e: CancellationException) {
@@ -235,13 +364,14 @@ class FeedRepository(
         try {
             val metaRef = db.collection("vybmedia_files").document(mediaId)
             val metaSnap = metaRef.get().await()
-            val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 200)
+            if (!metaSnap.exists()) return
+            val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 40)
+            val batch = db.batch()
             for (i in 0 until totalChunks) {
-                runCatching {
-                    metaRef.collection("chunks").document("chunk_$i").delete().await()
-                }
+                batch.delete(metaRef.collection("chunks").document("chunk_$i"))
             }
-            runCatching { metaRef.delete().await() }
+            batch.delete(metaRef)
+            batch.commit().await()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -396,15 +526,18 @@ class FeedRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            db.collection("posts").document().set(postData).await()
-            runCatching {
-                db.collection("users_public").document(uid).update(
-                    mapOf(
-                        "postsCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
+            val postRef = db.collection("posts").document()
+            val userPubRef = db.collection("users_public").document(uid)
+            val batch = db.batch()
+            batch.set(postRef, postData)
+            batch.update(
+                userPubRef,
+                mapOf(
+                    "postsCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -463,6 +596,14 @@ class FeedRepository(
     }
 
     companion object {
+        const val MAX_OBSERVED_AUTHORS = 50
+        const val STORIES_PER_AUTHOR_LIMIT = 15L
+        const val FEED_POSTS_PER_AUTHOR_LIMIT = 15L
+        const val PROFILE_POSTS_PAGE_SIZE = 20L
+        const val MAX_POSTS_QUERY_LIMIT = 50L
+        const val COMMENTS_PAGE_SIZE = 30L
+        const val MAX_COMMENTS_QUERY_LIMIT = 50L
+
         private val VALID_REACTION_KEYS = ReactionCatalog.getAll().map { it.key }.toSet()
 
         private fun extractReactionsMap(raw: Any?): Map<String, List<String>> {
@@ -545,13 +686,18 @@ class FeedRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            db.collection("posts").document(postId).collection("comments").document().set(commentData).await()
-            db.collection("posts").document(postId).update(
+            val postRef = db.collection("posts").document(postId)
+            val commentRef = postRef.collection("comments").document()
+            val batch = db.batch()
+            batch.set(commentRef, commentData)
+            batch.update(
+                postRef,
                 mapOf(
                     "commentsCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -564,10 +710,11 @@ class FeedRepository(
     suspend fun deleteComment(postId: String, commentId: String): Result<Unit> {
         requireUserId()
         return try {
-            db.collection("posts").document(postId).collection("comments").document(commentId).delete().await()
             val postRef = db.collection("posts").document(postId)
+            val commentRef = postRef.collection("comments").document(commentId)
             db.runTransaction { tx ->
                 val postSnap = tx.get(postRef)
+                tx.delete(commentRef)
                 if (postSnap.exists()) {
                     val count = postSnap.getLong("commentsCount") ?: 0L
                     if (count > 0L) {
@@ -597,52 +744,47 @@ class FeedRepository(
             return Result.failure(IllegalStateException("Solo el autor puede eliminar esta publicación."))
         }
         return try {
-            // Delete child comments (allowed for parent post author by rules)
+            val postRef = db.collection("posts").document(post.id)
+            // Delete child comments in bounded batched pages (matching rule limit <= 50)
             runCatching {
-                val commentSnaps = db.collection("posts").document(post.id)
-                    .collection("comments")
-                    .whereEqualTo("postId", post.id)
-                    .get()
-                    .await()
-                commentSnaps.documents.forEach { doc ->
-                    doc.reference.delete().await()
+                while (true) {
+                    val commentSnaps = postRef.collection("comments")
+                        .whereEqualTo("postId", post.id)
+                        .limit(MAX_COMMENTS_QUERY_LIMIT)
+                        .get()
+                        .await()
+                    if (commentSnaps.isEmpty) break
+                    val batch = db.batch()
+                    commentSnaps.documents.forEach { doc -> batch.delete(doc.reference) }
+                    batch.commit().await()
+                    if (commentSnaps.size() < MAX_COMMENTS_QUERY_LIMIT) break
                 }
             }
 
-            // Delete owned chunked media if attached
+            // Delete owned chunked media atomically if attached
             post.mediaId?.takeIf { it.isNotBlank() }?.let { medId ->
-                runCatching {
-                    val metaSnap = db.collection("vybmedia_files").document(medId).get().await()
-                    val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt()
-                    for (idx in 0 until totalChunks) {
-                        db.collection("vybmedia_files").document(medId)
-                            .collection("chunks").document("chunk_$idx").delete().await()
-                    }
-                    db.collection("vybmedia_files").document(medId).delete().await()
-                }
+                deleteChunkedMedia(medId)
             }
 
-            db.collection("posts").document(post.id).delete().await()
-
+            // Delete post and decrement user's postsCount atomically
             val publicRef = db.collection("users_public").document(uid)
-            runCatching {
-                db.runTransaction { tx ->
-                    val snap = tx.get(publicRef)
-                    if (snap.exists()) {
-                        val current = snap.getLong("postsCount") ?: 0L
-                        if (current > 0L) {
-                            tx.update(
-                                publicRef,
-                                mapOf(
-                                    "postsCount" to current - 1L,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
+            db.runTransaction { tx ->
+                val pubSnap = tx.get(publicRef)
+                tx.delete(postRef)
+                if (pubSnap.exists()) {
+                    val current = pubSnap.getLong("postsCount") ?: 0L
+                    if (current > 0L) {
+                        tx.update(
+                            publicRef,
+                            mapOf(
+                                "postsCount" to current - 1L,
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
-                        }
+                        )
                     }
-                    null
-                }.await()
-            }
+                }
+                null
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

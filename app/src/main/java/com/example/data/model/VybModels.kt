@@ -579,3 +579,18 @@ data class PrivateLocationInfo(
     val areaLabel: String,
     val suggestions: List<String>
 )
+
+@Immutable
+data class StrategistOption(
+    val tipo: String,
+    val enfoque: String,
+    val respuesta: String,
+    val estrategia: String
+)
+
+@Immutable
+data class StrategistAnalysis(
+    val analisis: String,
+    val opciones: List<StrategistOption>
+)
+

@@ -28,8 +28,11 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -64,9 +67,11 @@ class ChatRepository(
         return "req_${safeIdPart(sorted[0])}_${safeIdPart(sorted[1])}"
     }
 
-    fun observeChats(uid: String): Flow<List<Chat>> =
+    fun observeChats(uid: String, pageSize: Long = 50L): Flow<List<Chat>> =
         db.collection("chats")
             .whereArrayContains("participantUids", uid)
+            .orderBy("lastMessageAt", Query.Direction.DESCENDING)
+            .limit(pageSize.coerceIn(1L, 100L))
             .snapshots()
             .map { snap ->
                 snap.toObjects(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -74,20 +79,24 @@ class ChatRepository(
                     .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: Timestamp(0, 0) }
             }
 
-    fun observeChatRequests(uid: String): Flow<List<ChatRequest>> =
+    fun observeChatRequests(uid: String, pageSize: Long = 40L): Flow<List<ChatRequest>> =
         db.collection("chat_requests")
             .whereArrayContains("participantUids", uid)
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(pageSize.coerceIn(1L, 50L))
             .snapshots()
             .map { snap ->
                 snap.toObjects(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
             }
 
-    fun observeMessages(chatId: String, uid: String): Flow<List<ChatMessage>> =
+    fun observeMessages(chatId: String, uid: String, pageSize: Long = 50L): Flow<List<ChatMessage>> =
         combine(
             db.collection("chats").document(chatId).snapshots(),
             db.collection("chats").document(chatId).collection("messages")
                 .whereArrayContains("participantUids", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(pageSize.coerceIn(1L, 100L))
                 .snapshots()
         ) { chatSnap, msgsSnap ->
             if (!chatSnap.exists()) return@combine emptyList()
@@ -113,6 +122,47 @@ class ChatRepository(
                 }
                 .sortedBy { it.createdAt ?: Timestamp(0, 0) }
         }
+
+    suspend fun fetchOlderMessages(
+        chatId: String,
+        uid: String,
+        beforeTimestamp: Timestamp,
+        watermark: Timestamp? = null,
+        pageSize: Long = 50L
+    ): Result<List<ChatMessage>> {
+        if (chatId.isBlank() || uid.isBlank()) return Result.success(emptyList())
+        return try {
+            val snap = db.collection("chats").document(chatId).collection("messages")
+                .whereArrayContains("participantUids", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeTimestamp)
+                .limit(pageSize.coerceIn(1L, 100L))
+                .get()
+                .await()
+            val messages = snap.documents
+                .mapNotNull { doc ->
+                    val msg = doc.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: return@mapNotNull null
+                    if (watermark == null) {
+                        msg
+                    } else {
+                        val created = msg.createdAt
+                        val isAfter = created != null && (
+                            created.seconds > watermark.seconds ||
+                                (created.seconds == watermark.seconds && created.nanoseconds > watermark.nanoseconds)
+                            )
+                        if (isAfter) msg else null
+                    }
+                }
+                .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(messages)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "chats/$chatId/messages")
+            Result.failure(e)
+        }
+    }
 
     suspend fun sendChatRequest(
         currentUser: PublicUser,
@@ -187,76 +237,84 @@ class ChatRepository(
                 peerAvatarUrl = request.fromAvatarUrl
             ).getOrThrow()
 
-            db.collection("chat_requests").document(request.id).update(
+            val sinpeRef = db.collection("sinpe_profiles").document(uid)
+            val (sinpeSnap, privSnap, peerSinpe) = coroutineScope {
+                val sinpeDef = async { runCatching { sinpeRef.get().await() }.getOrNull() }
+                val privDef = async { runCatching { db.collection("users_private").document(uid).get().await() }.getOrNull() }
+                val peerSinpeDef = async {
+                    runCatching {
+                        db.collection("sinpe_profiles").document(request.fromUid).get().await()
+                            .toObject(SinpeProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrNull()
+                }
+                Triple(sinpeDef.await(), privDef.await(), peerSinpeDef.await())
+            }
+
+            val batch = db.batch()
+            batch.update(
+                db.collection("chat_requests").document(request.id),
                 mapOf(
                     "status" to "accepted",
                     "chatId" to chat.id,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
 
             // Grant requester access to acceptor's /sinpe_profiles/{uid} when visibility allows contacts
-            try {
-                val sinpeRef = db.collection("sinpe_profiles").document(uid)
-                val sinpeSnap = sinpeRef.get().await()
-                if (sinpeSnap.exists()) {
-                    sinpeRef.update(
-                        mapOf(
-                            "approvedUids" to FieldValue.arrayUnion(request.fromUid),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                } else {
-                    val privSnap = db.collection("users_private").document(uid).get().await()
-                    val visibility = SinpeVisibility.fromKey(
-                        privSnap.getString("sinpeVisibility") ?: currentUser.sinpeVisibility
-                    ).key
-                    val bank = (
-                        privSnap.getString("sinpeBank")?.takeIf { it.isNotBlank() }
-                            ?: currentUser.sinpeBank.takeIf { it.isNotBlank() }
-                            ?: ""
-                        ).take(60)
-                    val phone = UserRepository.normalizeCrPhone(privSnap.getString("phone"))
-                        ?.let { UserRepository.formatCrPhone(it) }
-                    val createSinpe = mapOf<String, Any?>(
-                        "userId" to uid,
-                        "visibility" to visibility,
-                        "sinpeBank" to bank,
-                        "sinpePhone" to phone,
-                        "approvedUids" to listOf(request.fromUid),
-                        "createdAt" to FieldValue.serverTimestamp(),
+            if (sinpeSnap != null && sinpeSnap.exists()) {
+                batch.update(
+                    sinpeRef,
+                    mapOf(
+                        "approvedUids" to FieldValue.arrayUnion(request.fromUid),
                         "updatedAt" to FieldValue.serverTimestamp()
-                    ).filterValues { it != null }
-                    sinpeRef.set(createSinpe).await()
-                }
-            } catch (_: Exception) {
-            }
-
-            // Best-effort: save requester to local user's contacts without exposing protected bank data
-            try {
-                val peerSinpe = try {
-                    db.collection("sinpe_profiles").document(request.fromUid).get().await()
-                        .toObject(SinpeProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                } catch (_: Exception) {
-                    null
-                }
-                val peerBank = peerSinpe?.sinpeBank?.takeIf { it.isNotBlank() }
-                    ?: request.fromSinpeBank?.takeIf { it.isNotBlank() }
-                val peerPhone = peerSinpe?.sinpePhone?.takeIf { it.isNotBlank() }
-                val contactPayload = mapOf<String, Any?>(
-                    "contactUid" to request.fromUid,
-                    "displayName" to request.fromName.take(60),
-                    "username" to request.fromUsername.take(30),
-                    "avatarUrl" to request.fromAvatarUrl?.takeIf { it.isNotBlank() && it.length <= 200000 },
-                    "sinpeBank" to peerBank?.take(60),
-                    "sinpePhone" to peerPhone?.take(20),
+                    )
+                )
+            } else {
+                val visibility = SinpeVisibility.fromKey(
+                    privSnap?.getString("sinpeVisibility") ?: currentUser.sinpeVisibility
+                ).key
+                val bank = (
+                    privSnap?.getString("sinpeBank")?.takeIf { it.isNotBlank() }
+                        ?: currentUser.sinpeBank.takeIf { it.isNotBlank() }
+                        ?: ""
+                    ).take(60)
+                val phone = UserRepository.normalizeCrPhone(privSnap?.getString("phone"))
+                    ?.let { UserRepository.formatCrPhone(it) }
+                val createSinpe = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "visibility" to visibility,
+                    "sinpeBank" to bank,
+                    "sinpePhone" to phone,
+                    "approvedUids" to listOf(request.fromUid),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                db.collection("users").document(uid).collection("contacts").document(request.fromUid)
-                    .set(contactPayload).await()
-            } catch (_: Exception) {
+                batch.set(sinpeRef, createSinpe)
             }
+
+            // Save requester to local user's contacts atomically in the same batch
+            val peerBank = peerSinpe?.sinpeBank?.takeIf { it.isNotBlank() }
+                ?: request.fromSinpeBank?.takeIf { it.isNotBlank() }
+            val peerPhone = peerSinpe?.sinpePhone?.takeIf { it.isNotBlank() }
+            val safeContactName = request.fromName.trim().ifBlank { "Contacto VYB" }.take(60)
+            val safeContactUsername = request.fromUsername.trim().ifBlank { "vyb_user" }
+                .let { if (it.length < 3) it.padEnd(3, '_') else it }
+                .take(30)
+            val contactPayload = mapOf<String, Any?>(
+                "contactUid" to request.fromUid,
+                "displayName" to safeContactName,
+                "username" to safeContactUsername,
+                "avatarUrl" to request.fromAvatarUrl?.takeIf { it.isNotBlank() && it.length <= 200000 },
+                "sinpeBank" to peerBank?.take(60),
+                "sinpePhone" to peerPhone?.take(20),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.set(
+                db.collection("users").document(uid).collection("contacts").document(request.fromUid),
+                contactPayload
+            )
+            batch.commit().await()
 
             Result.success(chat.id)
         } catch (e: CancellationException) {
@@ -350,33 +408,29 @@ class ChatRepository(
             }.await()
 
             if (allParticipantsDeleted) {
-                val msgSnaps = chatRef.collection("messages")
-                    .whereArrayContains("participantUids", uid)
-                    .get()
-                    .await()
+                for (page in 0 until 50) {
+                    val msgSnaps = chatRef.collection("messages")
+                        .whereArrayContains("participantUids", uid)
+                        .limit(100L)
+                        .get()
+                        .await()
+                    if (msgSnaps.isEmpty) break
 
-                val ownedMediaIds = msgSnaps.documents.mapNotNull { doc ->
-                    val senderId = doc.getString("senderId")
-                    val mediaId = doc.getString("mediaId")?.takeIf { it.isNotBlank() }
-                    if (senderId == uid && mediaId != null) mediaId else null
-                }.distinct()
+                    val ownedMediaIds = msgSnaps.documents.mapNotNull { doc ->
+                        val senderId = doc.getString("senderId")
+                        val mediaId = doc.getString("mediaId")?.takeIf { it.isNotBlank() }
+                        if (senderId == uid && mediaId != null) mediaId else null
+                    }.distinct()
 
-                ownedMediaIds.forEach { medId ->
-                    runCatching {
-                        val metaSnap = db.collection("vybmedia_files").document(medId).get().await()
-                        val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt()
-                        for (idx in 0 until totalChunks) {
-                            db.collection("vybmedia_files").document(medId)
-                                .collection("chunks").document("chunk_$idx").delete().await()
-                        }
-                        db.collection("vybmedia_files").document(medId).delete().await()
+                    ownedMediaIds.forEach { medId ->
+                        runCatching { feedRepository.deleteChunkedMedia(medId) }
                     }
-                }
 
-                msgSnaps.documents.chunked(400).forEach { chunk ->
                     val batch = db.batch()
-                    chunk.forEach { doc -> batch.delete(doc.reference) }
+                    msgSnaps.documents.forEach { doc -> batch.delete(doc.reference) }
                     batch.commit().await()
+
+                    if (msgSnaps.size() < 100) break
                 }
 
                 chatRef.delete().await()
@@ -606,8 +660,11 @@ class ChatRepository(
         }
     }
 
-    fun observeChatLiveLocations(chatId: String): Flow<List<LiveLocationShare>> =
+    fun observeChatLiveLocations(chatId: String, uid: String): Flow<List<LiveLocationShare>> =
         db.collection("chats").document(chatId).collection("live_locations")
+            .whereArrayContains("participantUids", uid)
+            .whereEqualTo("active", true)
+            .limit(15L)
             .snapshots()
             .map { snap ->
                 val nowMs = System.currentTimeMillis()
@@ -856,40 +913,42 @@ class ChatRepository(
             require(chatType == "group") { "Esta acción solo aplica a grupos." }
             require(createdBy == uid) { "Solo la persona creadora puede eliminar el grupo para todos." }
 
-            val liveSnaps = runCatching { chatRef.collection("live_locations").get().await() }.getOrNull()
-            liveSnaps?.documents?.chunked(400)?.forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { batch.delete(it.reference) }
-                batch.commit().await()
+            val liveSnaps = runCatching {
+                chatRef.collection("live_locations")
+                    .whereArrayContains("participantUids", uid)
+                    .limit(20L)
+                    .get()
+                    .await()
+            }.getOrNull()
+            if (liveSnaps != null && !liveSnaps.isEmpty) {
+                val liveBatch = db.batch()
+                liveSnaps.documents.forEach { liveBatch.delete(it.reference) }
+                liveBatch.commit().await()
             }
 
-            val msgSnaps = chatRef.collection("messages")
-                .whereArrayContains("participantUids", uid)
-                .get()
-                .await()
+            for (page in 0 until 50) {
+                val msgSnaps = chatRef.collection("messages")
+                    .whereArrayContains("participantUids", uid)
+                    .limit(100L)
+                    .get()
+                    .await()
+                if (msgSnaps.isEmpty) break
 
-            val ownedMediaIds = msgSnaps.documents.mapNotNull { doc ->
-                val senderId = doc.getString("senderId")
-                val mediaId = doc.getString("mediaId")?.takeIf { it.isNotBlank() }
-                if (senderId == uid && mediaId != null) mediaId else null
-            }.distinct()
+                val ownedMediaIds = msgSnaps.documents.mapNotNull { doc ->
+                    val senderId = doc.getString("senderId")
+                    val mediaId = doc.getString("mediaId")?.takeIf { it.isNotBlank() }
+                    if (senderId == uid && mediaId != null) mediaId else null
+                }.distinct()
 
-            ownedMediaIds.forEach { medId ->
-                runCatching {
-                    val metaSnap = db.collection("vybmedia_files").document(medId).get().await()
-                    val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt()
-                    for (idx in 0 until totalChunks) {
-                        db.collection("vybmedia_files").document(medId)
-                            .collection("chunks").document("chunk_$idx").delete().await()
-                    }
-                    db.collection("vybmedia_files").document(medId).delete().await()
+                ownedMediaIds.forEach { medId ->
+                    runCatching { feedRepository.deleteChunkedMedia(medId) }
                 }
-            }
 
-            msgSnaps.documents.chunked(400).forEach { chunk ->
                 val batch = db.batch()
-                chunk.forEach { doc -> batch.delete(doc.reference) }
+                msgSnaps.documents.forEach { doc -> batch.delete(doc.reference) }
                 batch.commit().await()
+
+                if (msgSnaps.size() < 100) break
             }
 
             chatRef.delete().await()
@@ -954,7 +1013,8 @@ class ChatRepository(
             } else {
                 val recentSnaps = chatRef.collection("messages")
                     .whereArrayContains("participantUids", uid)
-                    .limit(15)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(15L)
                     .get()
                     .await()
                 recentSnaps.documents.mapNotNull { doc ->
@@ -965,15 +1025,18 @@ class ChatRepository(
                 }
             }
 
-            targetMsgIds.forEach { msgId ->
-                runCatching {
-                    chatRef.collection("messages").document(msgId).update(
+            if (targetMsgIds.isNotEmpty()) {
+                val batch = db.batch()
+                targetMsgIds.forEach { msgId ->
+                    batch.update(
+                        chatRef.collection("messages").document(msgId),
                         mapOf(
                             "deliveredTo" to FieldValue.arrayUnion(uid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    )
                 }
+                runCatching { batch.commit().await() }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -994,18 +1057,18 @@ class ChatRepository(
         if (chatId.isBlank() || cleanIds.isEmpty()) return Result.success(Unit)
         val msgsCol = db.collection("chats").document(chatId).collection("messages")
         return try {
-            cleanIds.forEach { msgId ->
-                val updates = mutableMapOf<String, Any>(
-                    "deliveredTo" to FieldValue.arrayUnion(uid),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (sendReadReceipt) {
-                    updates["readBy"] = FieldValue.arrayUnion(uid)
-                }
-                runCatching {
-                    msgsCol.document(msgId).update(updates).await()
-                }
+            val batch = db.batch()
+            val updates = mutableMapOf<String, Any>(
+                "deliveredTo" to FieldValue.arrayUnion(uid),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (sendReadReceipt) {
+                updates["readBy"] = FieldValue.arrayUnion(uid)
             }
+            cleanIds.forEach { msgId ->
+                batch.update(msgsCol.document(msgId), updates)
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -1,5 +1,15 @@
 <resources>
     <string name="app_name">VYB</string>
     <string name="default_web_client_id">667624526909-35521u29ppt973iveu62tt8pcpsgsaqg.apps.googleusercontent.com</string>
+    <string name="strategist_title">ESTRATEGA VYB</string>
+    <string name="strategist_badge">ANÁLISIS DE DINÁMICA</string>
+    <string name="strategist_open_cd">Abrir Estratega VYB</string>
+    <string name="strategist_close_cd">Cerrar Estratega VYB</string>
+    <string name="strategist_loading_label">Analizando tono, subtexto y dinámica…</string>
+    <string name="strategist_analysis_label">Lectura de la dinámica</string>
+    <string name="strategist_strategy_prefix">Estrategia:</string>
+    <string name="strategist_use_button">Usar</string>
+    <string name="strategist_regenerate_button">Regenerar alternativas</string>
+    <string name="strategist_retry_button">Reintentar análisis</string>
 
 </resources>

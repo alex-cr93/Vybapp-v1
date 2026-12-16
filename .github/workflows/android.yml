@@ -466,11 +466,15 @@ jobs:
           echo "VERIFIED EMBEDDED APK SHA-1: $APK_SHA1 ($APK_SHA1_HEX)"
           echo "VERIFIED EMBEDDED APK SHA-256: $APK_SHA256 ($APK_SHA256_HEX)"
           APK_SIZE=$(ls -lh "${{ env.APK_PATH }}" | awk '{print $5}')
+          FIREBASE_PROJECT_ID=$(python3 -c "import json; d=json.load(open('app/google-services.json')); print(d.get('project_info',{}).get('project_id','desconocido'))" 2>/dev/null || echo "desconocido")
           if [ "$BUILD_VARIANT" = "release" ]; then
             if [ -n "${{ secrets.RECAPTCHA_SITE_KEY }}" ]; then
-              APP_CHECK_STATUS="Release · reCAPTCHA Enterprise (RECAPTCHA_SITE_KEY configurado)"
+              APP_CHECK_STATUS="Release · reCAPTCHA Enterprise (RECAPTCHA_SITE_KEY configurado para ${FIREBASE_PROJECT_ID})"
+            elif [ "$FIREBASE_PROJECT_ID" != "gen-lang-client-0659736154" ]; then
+              APP_CHECK_STATUS="⚠️ Release · Proyecto ${FIREBASE_PROJECT_ID} distinto al integrado: configura RECAPTCHA_SITE_KEY en GitHub Secrets o registra Play Integrity + SHA-256 en Firebase Console → App Check → Apps"
+              echo "::warning::[app-check] google-services.json usa el proyecto '${FIREBASE_PROJECT_ID}' sin secret RECAPTCHA_SITE_KEY. Registra Play Integrity (con el SHA-256 Release) en Firebase Console -> App Check -> Apps, o agrega RECAPTCHA_SITE_KEY de este proyecto en GitHub Secrets."
             else
-              APP_CHECK_STATUS="Release · Play Integrity (registra SHA-256 en Firebase App Check)"
+              APP_CHECK_STATUS="Release · reCAPTCHA Enterprise integrado + respaldo Play Integrity (verifica Firebase Console → App Check → Apps)"
             fi
           else
             if [ -n "${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}" ]; then
@@ -488,7 +492,7 @@ jobs:
             echo "| Versión | \`${VYB_VERSION_NAME}\` (\`versionCode ${VYB_VERSION_CODE}\`) |"
             echo "| Artefacto | \`${APK_ARTIFACT_NAME}\` (${APK_SIZE}) |"
             echo "| Verificación APK | ${APKSIGNER_STATUS} |"
-            echo "| Origen de google-services.json | ${FIREBASE_JSON_SOURCE} |"
+            echo "| Proyecto Firebase | \`${FIREBASE_PROJECT_ID}\` (${FIREBASE_JSON_SOURCE}) |"
             echo "| Origen de firma | ${SIGNING_SOURCE} |"
             echo "| App Check IA | ${APP_CHECK_STATUS} |"
             echo "| SHA-1 Bloqueado | \`${EXPECTED_SHA1_LOCK}\` |"

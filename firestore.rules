@@ -31,6 +31,22 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function hasVerifiedAuthClaim() {
+      return isSignedIn() && (
+        request.auth.token.get('email_verified', false) == true ||
+        ('phone_number' in request.auth.token &&
+         request.auth.token.phone_number is string &&
+         request.auth.token.phone_number.size() > 0)
+      );
+    }
+
+    function isValidSelfArrayToggle(oldList, newList, uid) {
+      return newList is list &&
+             newList.toSet().size() == newList.size() &&
+             newList.toSet().difference(oldList.toSet()).hasOnly([uid]) &&
+             oldList.toSet().difference(newList.toSet()).hasOnly([uid]);
+    }
+
     function isAuthorOrContact(authorId) {
       return isSignedIn() && (
         authorId == request.auth.uid ||
@@ -56,6 +72,7 @@ service cloud.firestore {
              (!('sinpeBank' in data) || (data.sinpeBank is string && data.sinpeBank.size() <= 60)) &&
              (!('sinpeVisibility' in data) || data.sinpeVisibility in ['contacts_only', 'everyone', 'hidden']) &&
              data.verified is bool &&
+             (!data.verified || hasVerifiedAuthClaim()) &&
              data.postsCount is int && data.postsCount >= 0 &&
              (!('isOnline' in data) || data.isOnline is bool) &&
              (!('lastSeenAt' in data) || isValidTimestamp(data.lastSeenAt)) &&
@@ -142,7 +159,8 @@ service cloud.firestore {
     }
 
     match /users_private/{userId} {
-      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
@@ -168,19 +186,28 @@ service cloud.firestore {
              (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
              (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 24)) &&
              isBoundedStringList(data.linkedProviders, 10) &&
+             (!('createdAt' in data) || isValidTimestamp(data.createdAt)) &&
              isValidTimestamp(data.updatedAt);
     }
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
-      allow create, update: if isSignedIn() &&
-                               isValidId(userId) &&
-                               request.auth.uid == userId &&
-                               incoming().userId == request.auth.uid &&
-                               incoming().keys().hasAll(['userId', 'linkedProviders', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['userId', 'email', 'phoneNumber', 'linkedProviders', 'createdAt', 'updatedAt']) &&
-                               isValidUserIdentityDoc(incoming());
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'linkedProviders', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phoneNumber', 'linkedProviders', 'createdAt', 'updatedAt']) &&
+                       isValidUserIdentityDoc(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phoneNumber', 'linkedProviders', 'createdAt', 'updatedAt']) &&
+                       isValidUserIdentityDoc(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'linkedProviders', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -200,6 +227,7 @@ service cloud.firestore {
     }
 
     match /auth_aliases/{aliasHash} {
+      // Exact 64-hex SHA-256 lookup is required pre-login to map username/phone to Firebase auth email; listing is strictly denied.
       allow get: if aliasHash is string && aliasHash.matches('^[a-f0-9]{64}$');
       allow list: if false;
       allow create: if isSignedIn() &&
@@ -258,13 +286,14 @@ service cloud.firestore {
 
     // 3. /directory_lookup/{lookupKey}
     function isValidDirectoryEntry(data) {
+      let isPublicSinpe = ('sinpeVisibility' in data) && data.sinpeVisibility == 'everyone';
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
              data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
              (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 200000)) &&
-             (!('sinpeBank' in data) || (data.sinpeBank is string && data.sinpeBank.size() <= 60)) &&
              (!('sinpeVisibility' in data) || data.sinpeVisibility in ['contacts_only', 'everyone', 'hidden']) &&
-             (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+             (!('sinpeBank' in data) || (data.sinpeBank is string && data.sinpeBank.size() <= 60 && (!('sinpeVisibility' in data) || isPublicSinpe))) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 20 && (!('sinpeVisibility' in data) || isPublicSinpe))) &&
              data.entryType in ['username', 'phone'] &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -303,7 +332,7 @@ service cloud.firestore {
 
     match /users/{userId}/contacts/{contactUid} {
       allow get: if isSignedIn() && isValidId(contactUid) && request.auth.uid == userId;
-      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId && request.query.limit <= 250;
       allow create: if isSignedIn() &&
                        isValidId(contactUid) &&
                        request.auth.uid == userId &&
@@ -340,7 +369,7 @@ service cloud.firestore {
 
     match /stories/{storyId} {
       allow get: if isSignedIn() && isValidId(storyId) && (resource == null || isAuthorOrContact(existing().authorId));
-      allow list: if isSignedIn() && request.query.limit <= 60 && isAuthorOrContact(resource.data.authorId);
+      allow list: if isSignedIn() && request.query.limit <= 30 && isAuthorOrContact(resource.data.authorId);
       allow create: if isSignedIn() &&
                        isValidId(storyId) &&
                        incoming().authorId == request.auth.uid &&
@@ -400,6 +429,38 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function canUpdatePost() {
+      let old = resource.data;
+      let cur = request.resource.data;
+      let changed = cur.diff(old).affectedKeys();
+      return isValidTimestamp(cur.updatedAt) && (
+        (old.authorId == request.auth.uid &&
+         changed.hasOnly(['text', 'hashtags', 'locationLabel', 'updatedAt']) &&
+         cur.text is string && cur.text.size() <= 2000 &&
+         isBoundedStringList(cur.hashtags, 15) &&
+         (!('locationLabel' in cur) || (cur.locationLabel is string && cur.locationLabel.size() <= 100))) ||
+        (changed.hasOnly(['likedBy', 'updatedAt']) &&
+         isAuthorOrContact(old.authorId) &&
+         isBoundedStringList(cur.likedBy, 500) &&
+         isValidSelfArrayToggle(old.likedBy, cur.likedBy, request.auth.uid)) ||
+        (changed.hasOnly(['reactions', 'updatedAt']) &&
+         isAuthorOrContact(old.authorId) &&
+         'reactions' in cur &&
+         isValidPostReactionsMap(cur.reactions) &&
+         isValidReactionsUpdate(('reactions' in old && old.reactions is map) ? old.reactions : {}, cur.reactions, request.auth.uid)) ||
+        (changed.hasOnly(['shareCount', 'updatedAt']) &&
+         isAuthorOrContact(old.authorId) &&
+         cur.shareCount is int &&
+         cur.shareCount == old.shareCount + 1) ||
+        (changed.hasOnly(['commentsCount', 'updatedAt']) &&
+         isAuthorOrContact(old.authorId) &&
+         cur.commentsCount is int && (
+           cur.commentsCount == old.commentsCount + 1 ||
+           (old.commentsCount > 0 && cur.commentsCount == old.commentsCount - 1)
+         ))
+      );
+    }
+
     match /posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId) && (resource == null || isAuthorOrContact(existing().authorId));
       allow list: if isSignedIn() && request.query.limit <= 50 && isAuthorOrContact(resource.data.authorId);
@@ -411,21 +472,9 @@ service cloud.firestore {
                        isValidPost(incoming());
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
-                       incoming().authorId == existing().authorId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidPost(incoming()) && (
-                         (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'hashtags', 'locationLabel', 'updatedAt'])) ||
-                         (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['likedBy', 'updatedAt'])) ||
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
-                          isAuthorOrContact(existing().authorId) &&
-                          'reactions' in incoming() &&
-                          isValidReactionsUpdate(('reactions' in existing() && existing().reactions is map) ? existing().reactions : {}, incoming().reactions, request.auth.uid)) ||
-                         (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['shareCount', 'updatedAt']) && incoming().shareCount == existing().shareCount + 1) ||
-                         (isAuthorOrContact(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) && (
-                           incoming().commentsCount == existing().commentsCount + 1 ||
-                           (existing().commentsCount > 0 && incoming().commentsCount == existing().commentsCount - 1)
-                         ))
-                       );
+                       request.resource.data.authorId == resource.data.authorId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       canUpdatePost();
       allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
     }
 
@@ -446,7 +495,7 @@ service cloud.firestore {
 
     match /posts/{postId}/comments/{commentId} {
       allow get: if isSignedIn() && isValidId(commentId) && canAccessParentPost(postId);
-      allow list: if isSignedIn() && resource.data.postId == postId && canAccessParentPost(postId);
+      allow list: if isSignedIn() && request.query.limit <= 50 && resource.data.postId == postId && canAccessParentPost(postId);
       allow create: if isSignedIn() &&
                        isValidId(commentId) &&
                        incoming().authorId == request.auth.uid &&
@@ -489,60 +538,96 @@ service cloud.firestore {
     }
 
     function isValidLiveLocationUidsUpdate() {
-      let touched = 'liveLocationUids' in incoming().diff(existing()).affectedKeys();
-      let oldList = ('liveLocationUids' in existing() && existing().liveLocationUids is list) ? existing().liveLocationUids : [];
-      let newList = ('liveLocationUids' in incoming() && incoming().liveLocationUids is list) ? incoming().liveLocationUids : [];
-      return !touched || (
-        isBoundedStringList(newList, 15) &&
-        newList.toSet().size() == newList.size() &&
-        newList.toSet().difference(oldList.toSet()).hasOnly([request.auth.uid]) &&
-        oldList.toSet().difference(newList.toSet()).hasOnly([request.auth.uid])
+      let oldList = resource.data.get('liveLocationUids', []);
+      let newList = request.resource.data.get('liveLocationUids', []);
+      return isBoundedStringList(newList, 15) &&
+             isValidSelfArrayToggle(oldList, newList, request.auth.uid);
+    }
+
+    function isValidHiddenForUidsUpdate(changedHasLastMsgAt) {
+      let oldList = resource.data.get('hiddenForUids', []);
+      let newList = request.resource.data.get('hiddenForUids', []);
+      return (newList is list &&
+              newList.size() == 0 &&
+              changedHasLastMsgAt &&
+              request.resource.data.get('lastMessageSenderId', '') == request.auth.uid) || (
+        isBoundedStringList(newList, 50) &&
+        isValidSelfArrayToggle(oldList, newList, request.auth.uid)
       );
     }
 
-    function isValidBuzzCountsUpdate() {
-      let touchedCounts = 'buzzCounts' in incoming().diff(existing()).affectedKeys();
-      let touchedDates = 'buzzDates' in incoming().diff(existing()).affectedKeys();
-      let oldMap = ('buzzCounts' in existing() && existing().buzzCounts is map) ? existing().buzzCounts : {};
-      let newMap = ('buzzCounts' in incoming() && incoming().buzzCounts is map) ? incoming().buzzCounts : {};
-      let oldDates = ('buzzDates' in existing() && existing().buzzDates is map) ? existing().buzzDates : {};
-      let newDates = ('buzzDates' in incoming() && incoming().buzzDates is map) ? incoming().buzzDates : {};
-      let oldVal = (request.auth.uid in oldMap && oldMap[request.auth.uid] is int) ? oldMap[request.auth.uid] : 0;
-      let newVal = (request.auth.uid in newMap && newMap[request.auth.uid] is int) ? newMap[request.auth.uid] : 0;
-      let oldDate = (request.auth.uid in oldDates && oldDates[request.auth.uid] is string) ? oldDates[request.auth.uid] : '';
-      let newDate = (request.auth.uid in newDates && newDates[request.auth.uid] is string) ? newDates[request.auth.uid] : '';
-      return (!touchedCounts && !touchedDates) || (
-        ('buzzCounts' in incoming()) &&
-        incoming().buzzCounts is map &&
-        (!touchedCounts || newMap.diff(oldMap).affectedKeys().hasOnly([request.auth.uid])) &&
-        (!touchedDates || (
-          ('buzzDates' in incoming()) &&
-          incoming().buzzDates is map &&
-          newDates.diff(oldDates).affectedKeys().hasOnly([request.auth.uid]) &&
-          newDate is string &&
-          newDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
-        )) &&
-        newVal >= 1 &&
-        newVal <= 3 &&
-        (
-          (newDate == oldDate && oldVal < 3 && newVal == oldVal + 1) ||
-          (touchedDates && newDate != '' && newDate != oldDate && newVal == 1)
-        )
-      );
+    function isValidChatParticipantsUpdate() {
+      let oldSet = resource.data.participantUids.toSet();
+      let newSet = request.resource.data.participantUids.toSet();
+      return resource.data.chatType == 'group' &&
+             isBoundedStringList(request.resource.data.participantUids, 50) &&
+             request.resource.data.participantUids.size() >= 1 &&
+             newSet.size() == request.resource.data.participantUids.size() && (
+               newSet.hasAll(oldSet) ||
+               (oldSet.hasAll(newSet) && oldSet.difference(newSet).hasOnly([request.auth.uid])) ||
+               resource.data.createdBy == request.auth.uid
+             );
+    }
+
+    function isValidBuzzCountsUpdate(touchedCounts, touchedDates) {
+      let oldCounts = resource.data.get('buzzCounts', {});
+      let newCounts = request.resource.data.get('buzzCounts', {});
+      let oldDates = resource.data.get('buzzDates', {});
+      let newDates = request.resource.data.get('buzzDates', {});
+      return ('buzzCounts' in request.resource.data) &&
+             request.resource.data.buzzCounts is map &&
+             (!touchedCounts || newCounts.diff(oldCounts).affectedKeys().hasOnly([request.auth.uid])) &&
+             (!touchedDates || (
+               ('buzzDates' in request.resource.data) &&
+               request.resource.data.buzzDates is map &&
+               newDates.diff(oldDates).affectedKeys().hasOnly([request.auth.uid]) &&
+               newDates.get(request.auth.uid, '') is string &&
+               newDates.get(request.auth.uid, '').matches('^\\d{4}-\\d{2}-\\d{2}$')
+             )) &&
+             newCounts.get(request.auth.uid, 0) is int &&
+             newCounts.get(request.auth.uid, 0) >= 1 &&
+             newCounts.get(request.auth.uid, 0) <= 3 && (
+               (newDates.get(request.auth.uid, '') == oldDates.get(request.auth.uid, '') &&
+                oldCounts.get(request.auth.uid, 0) < 3 &&
+                newCounts.get(request.auth.uid, 0) == oldCounts.get(request.auth.uid, 0) + 1) ||
+               (touchedDates &&
+                newDates.get(request.auth.uid, '') != '' &&
+                newDates.get(request.auth.uid, '') != oldDates.get(request.auth.uid, '') &&
+                newCounts.get(request.auth.uid, 0) == 1)
+             );
     }
 
     function isValidSelfChatTimestampMap(fieldName) {
-      let oldMap = (fieldName in existing() && existing()[fieldName] is map) ? existing()[fieldName] : {};
-      let newMap = (fieldName in incoming() && incoming()[fieldName] is map) ? incoming()[fieldName] : {};
-      return (fieldName in incoming()) &&
-             incoming()[fieldName] is map &&
-             newMap.diff(oldMap).affectedKeys().hasOnly([request.auth.uid]) &&
-             isValidTimestamp(newMap[request.auth.uid]);
+      return (fieldName in request.resource.data) &&
+             request.resource.data[fieldName] is map &&
+             request.resource.data[fieldName].diff(resource.data.get(fieldName, {})).affectedKeys().hasOnly([request.auth.uid]) &&
+             isValidTimestamp(request.resource.data[fieldName][request.auth.uid]);
+    }
+
+    function canUpdateChat() {
+      let cur = request.resource.data;
+      let changed = cur.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'title', 'participantUids', 'participantNames', 'participantAvatars', 'updatedAt']) &&
+             isValidTimestamp(cur.updatedAt) &&
+             (!('lastMessageText' in changed) || (cur.lastMessageText is string && cur.lastMessageText.size() <= 300)) &&
+             (!('lastMessageSenderId' in changed) || (cur.lastMessageSenderId is string && cur.lastMessageSenderId.size() <= 128)) &&
+             (!('lastMessageAt' in changed) || isValidTimestamp(cur.lastMessageAt)) &&
+             (!('unreadCounts' in changed) || cur.unreadCounts is map) &&
+             (!('title' in changed) || (cur.title is string && cur.title.size() <= 80)) &&
+             (!('participantNames' in changed) || cur.participantNames is map) &&
+             (!('participantAvatars' in changed) || cur.participantAvatars is map) &&
+             (!(('buzzCounts' in changed) || ('buzzDates' in changed)) || isValidBuzzCountsUpdate('buzzCounts' in changed, 'buzzDates' in changed)) &&
+             (!('liveLocationUids' in changed) || isValidLiveLocationUidsUpdate()) &&
+             (!('hiddenForUids' in changed) || isValidHiddenForUidsUpdate('lastMessageAt' in changed)) &&
+             (!('participantUids' in changed) || isValidChatParticipantsUpdate()) &&
+             (!('lastDeliveredAt' in changed) || isValidSelfChatTimestampMap('lastDeliveredAt')) &&
+             (!('lastReadAt' in changed) || isValidSelfChatTimestampMap('lastReadAt')) &&
+             (!('clearedBeforeAt' in changed) || isValidSelfChatTimestampMap('clearedBeforeAt'));
     }
 
     match /chats/{chatId} {
       allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow list: if isSignedIn() && request.query.limit <= 100 && request.auth.uid in resource.data.participantUids;
       allow create: if isSignedIn() &&
                        isValidId(chatId) &&
                        incoming().createdBy == request.auth.uid &&
@@ -557,14 +642,11 @@ service cloud.firestore {
                        isValidChat(incoming());
       allow update: if isSignedIn() &&
                        isValidId(chatId) &&
-                       request.auth.uid in existing().participantUids &&
-                       incoming().createdBy == existing().createdBy &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidChat(incoming()) &&
-                       isValidBuzzCountsUpdate() &&
-                       isValidLiveLocationUidsUpdate() &&
-                       (!('lastDeliveredAt' in incoming().diff(existing()).affectedKeys()) || isValidSelfChatTimestampMap('lastDeliveredAt')) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'title', 'participantUids', 'participantNames', 'participantAvatars', 'updatedAt']);
+                       request.auth.uid in resource.data.participantUids &&
+                       request.resource.data.createdBy == resource.data.createdBy &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.chatType == resource.data.chatType &&
+                       canUpdateChat();
       allow delete: if isSignedIn() && isValidId(chatId) && (
                        existing().createdBy == request.auth.uid ||
                        (existing().chatType == 'direct' && request.auth.uid in existing().participantUids) ||
@@ -587,15 +669,14 @@ service cloud.firestore {
     }
 
     function isValidReactionKeyState(o, n, uid) {
-      return n == o || (
-        (n.size() - o.size()) in [-1, 1] &&
-        n.toSet().difference(o.toSet()).union(o.toSet().difference(n.toSet())) == [uid].toSet()
-      );
+      return n is list &&
+             n.size() <= 50 &&
+             n.toSet().difference(o.toSet()).hasOnly([uid]) &&
+             o.toSet().difference(n.toSet()).hasOnly([uid]);
     }
 
     function isValidReactionsUpdate(oldMap, newMap, uid) {
-      return newMap != oldMap &&
-             newMap.diff(oldMap).affectedKeys().size() <= 2 &&
+      return newMap.diff(oldMap).affectedKeys().size() in [1, 2] &&
              isValidReactionKeyState(oldMap.get('pura_vida', []), newMap.get('pura_vida', []), uid) &&
              isValidReactionKeyState(oldMap.get('buena_vibra', []), newMap.get('buena_vibra', []), uid) &&
              isValidReactionKeyState(oldMap.get('que_rajado', []), newMap.get('que_rajado', []), uid) &&
@@ -603,6 +684,18 @@ service cloud.firestore {
              isValidReactionKeyState(oldMap.get('de_una', []), newMap.get('de_una', []), uid) &&
              isValidReactionKeyState(oldMap.get('que_aguevado', []), newMap.get('que_aguevado', []), uid) &&
              isValidReactionKeyState(oldMap.get('que_chicha', []), newMap.get('que_chicha', []), uid);
+    }
+
+    function isValidPollVotesUpdate(oldMap, newMap, uid) {
+      return newMap is map &&
+             newMap.keys().hasOnly(['0', '1', '2', '3', '4', '5']) &&
+             newMap.diff(oldMap).affectedKeys().size() in [1, 2] &&
+             isValidReactionKeyState(oldMap.get('0', []), newMap.get('0', []), uid) &&
+             isValidReactionKeyState(oldMap.get('1', []), newMap.get('1', []), uid) &&
+             isValidReactionKeyState(oldMap.get('2', []), newMap.get('2', []), uid) &&
+             isValidReactionKeyState(oldMap.get('3', []), newMap.get('3', []), uid) &&
+             isValidReactionKeyState(oldMap.get('4', []), newMap.get('4', []), uid) &&
+             isValidReactionKeyState(oldMap.get('5', []), newMap.get('5', []), uid);
     }
 
     function isValidChatMessage(data) {
@@ -659,6 +752,7 @@ service cloud.firestore {
              (!('bombDurationSec' in data) || (data.bombDurationSec is int && data.bombDurationSec >= 1 && data.bombDurationSec <= 3600)) &&
              (!('bombTriggeredAt' in data) || isValidTimestamp(data.bombTriggeredAt)) &&
              (!('unlockConfig' in data) || isValidUnlockConfig(data.unlockConfig)) &&
+             (!('reactions' in data) || isValidReactionsMap(data.reactions)) &&
              (!('deliveredTo' in data) || isBoundedStringList(data.deliveredTo, 50)) &&
              (!('readBy' in data) || isBoundedStringList(data.readBy, 50)) &&
              (!('buzzProcessedBy' in data) || isBoundedStringList(data.buzzProcessedBy, 50)) &&
@@ -673,12 +767,12 @@ service cloud.firestore {
              cfg.type in ['NONE', 'INVISIBLE_INK', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
              cfg.isUnlocked is bool &&
              ((cfg.type in ['TIME', 'TIME_AND_LOCATION'])
-               ? (('unlockTimestamp' in cfg) && cfg.unlockTimestamp is int && cfg.unlockTimestamp > 0)
+               ? (cfg.get('unlockTimestamp', 0) is int && cfg.unlockTimestamp > 0)
                : !('unlockTimestamp' in cfg)) &&
              ((cfg.type in ['LOCATION', 'TIME_AND_LOCATION'])
-               ? (('targetLat' in cfg) && cfg.targetLat is number && cfg.targetLat >= -90 && cfg.targetLat <= 90 &&
-                  ('targetLng' in cfg) && cfg.targetLng is number && cfg.targetLng >= -180 && cfg.targetLng <= 180 &&
-                  ('radiusMeters' in cfg) && cfg.radiusMeters is int && cfg.radiusMeters >= 25 && cfg.radiusMeters <= 5000)
+               ? (cfg.get('targetLat', 999) is number && cfg.targetLat >= -90 && cfg.targetLat <= 90 &&
+                  cfg.get('targetLng', 999) is number && cfg.targetLng >= -180 && cfg.targetLng <= 180 &&
+                  cfg.get('radiusMeters', 0) is int && cfg.radiusMeters >= 25 && cfg.radiusMeters <= 5000)
                : (!('targetLat' in cfg) && !('targetLng' in cfg) && !('radiusMeters' in cfg))) &&
              (!('targetLabel' in cfg) || (cfg.targetLabel is string && cfg.targetLabel.size() <= 80));
     }
@@ -697,17 +791,31 @@ service cloud.firestore {
              newList.toSet().difference(oldList.toSet()).hasOnly([uid]);
     }
 
-    function canUpdateChatMessage(old, cur, changed) {
-      let notDeleted = old.get('deletedForEveryone', false) == false;
+    function hasImmutableMessageHeader(messageId) {
+      return isSignedIn() &&
+             isValidId(messageId) &&
+             request.auth.uid in resource.data.participantUids &&
+             request.resource.data.senderId == resource.data.senderId &&
+             request.resource.data.chatId == resource.data.chatId &&
+             request.resource.data.participantUids == resource.data.participantUids &&
+             request.resource.data.messageType == resource.data.messageType &&
+             request.resource.data.createdAt == resource.data.createdAt &&
+             isValidTimestamp(request.resource.data.updatedAt);
+    }
+
+    function canUpdateMessageUnlockOrEdit() {
+      let old = resource.data;
+      let cur = request.resource.data;
+      let changed = cur.diff(old).affectedKeys();
       return (changed.hasOnly(['unlockConfig', 'updatedAt']) &&
-              notDeleted &&
-              ('unlockConfig' in cur) &&
-              isValidUnlockConfig(cur.unlockConfig) && (
+              old.get('deletedForEveryone', false) == false &&
+              ('unlockConfig' in cur) && (
                 (old.senderId == request.auth.uid &&
                  old.messageType == 'text' &&
                  !('bombDurationSec' in old) &&
                  isMessageUnreadByOthers(old) &&
                  (!('unlockConfig' in old) || old.unlockConfig.isUnlocked == false) &&
+                 isValidUnlockConfig(cur.unlockConfig) &&
                  cur.unlockConfig.type in ['INVISIBLE_INK', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
                  cur.unlockConfig.isUnlocked == false) ||
                 (request.auth.uid != old.senderId &&
@@ -715,41 +823,16 @@ service cloud.firestore {
                  old.unlockConfig is map &&
                  old.unlockConfig.type in ['TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
                  old.unlockConfig.isUnlocked == false &&
+                 cur.unlockConfig is map &&
+                 cur.unlockConfig.diff(old.unlockConfig).affectedKeys().hasOnly(['isUnlocked']) &&
                  cur.unlockConfig.isUnlocked == true &&
-                 cur.unlockConfig.type == old.unlockConfig.type &&
-                 cur.unlockConfig.get('unlockTimestamp', 0) == old.unlockConfig.get('unlockTimestamp', 0) &&
-                 cur.unlockConfig.get('targetLat', 0) == old.unlockConfig.get('targetLat', 0) &&
-                 cur.unlockConfig.get('targetLng', 0) == old.unlockConfig.get('targetLng', 0) &&
-                 cur.unlockConfig.get('radiusMeters', 0) == old.unlockConfig.get('radiusMeters', 0) &&
-                 cur.unlockConfig.get('targetLabel', '') == old.unlockConfig.get('targetLabel', '') &&
                  (!(old.unlockConfig.type in ['TIME', 'TIME_AND_LOCATION']) ||
                   request.time.toMillis() + 5000 >= old.unlockConfig.unlockTimestamp))
-              )) ||
-             (changed.hasOnly(['deliveredTo', 'readBy', 'updatedAt']) &&
-              notDeleted &&
-              request.auth.uid != old.senderId &&
-              (('deliveredTo' in changed) || ('readBy' in changed)) &&
-              isValidSelfReceiptListUpdate(old.get('deliveredTo', []), cur.get('deliveredTo', []), request.auth.uid) &&
-              isValidSelfReceiptListUpdate(old.get('readBy', []), cur.get('readBy', []), request.auth.uid)) ||
-             (changed.hasOnly(['buzzProcessedBy', 'updatedAt']) &&
-              notDeleted &&
-              old.messageType == 'buzz' &&
-              isValidSelfReceiptListUpdate(old.get('buzzProcessedBy', []), cur.get('buzzProcessedBy', []), request.auth.uid)) ||
-             (changed.hasOnly(['reactions', 'updatedAt']) &&
-              notDeleted &&
-              cur.reactions is map &&
-              cur.reactions.keys().hasOnly(['pura_vida', 'buena_vibra', 'que_rajado', 'que_chiva', 'de_una', 'que_aguevado', 'que_chicha']) && (
-                (!('reactions' in old) &&
-                 cur.reactions.size() == 1 &&
-                 cur.reactions.values().hasOnly([[request.auth.uid]])) ||
-                (('reactions' in old) &&
-                 old.reactions is map &&
-                 isValidReactionsUpdate(old.reactions, cur.reactions, request.auth.uid))
               )) ||
              (changed.hasOnly(['text', 'editedAt', 'updatedAt']) &&
               old.senderId == request.auth.uid &&
               old.messageType == 'text' &&
-              notDeleted &&
+              old.get('deletedForEveryone', false) == false &&
               !('bombDurationSec' in old) &&
               isValidTimestamp(old.createdAt) &&
               request.time <= old.createdAt + duration.value(1, 'h') &&
@@ -757,29 +840,6 @@ service cloud.firestore {
               cur.text.size() >= 1 &&
               cur.text.size() <= 4000 &&
               isValidTimestamp(cur.editedAt)) ||
-             (changed.hasOnly(['bombTriggeredAt', 'updatedAt']) &&
-              request.auth.uid != old.senderId &&
-              ('bombDurationSec' in old) &&
-              old.bombDurationSec is int &&
-              !('bombTriggeredAt' in old) &&
-              notDeleted &&
-              isValidTimestamp(cur.bombTriggeredAt)) ||
-             (changed.hasOnly(['pollVotes', 'updatedAt']) &&
-              notDeleted &&
-              old.messageType == 'poll' &&
-              cur.pollVotes is map &&
-              cur.pollVotes.keys().hasOnly(['0', '1', '2', '3', '4', '5']) &&
-              cur.pollVotes.diff(old.get('pollVotes', {})).affectedKeys().size() >= 1 &&
-              cur.pollVotes.diff(old.get('pollVotes', {})).affectedKeys().size() <= 2) ||
-             (changed.hasOnly(['sinpeStatus', 'sinpePaidByUids', 'updatedAt']) &&
-              old.messageType == 'sinpe' &&
-              old.get('sinpeStatus', '') != 'completed' &&
-              (!('sinpeStatus' in cur) || cur.sinpeStatus in ['pending', 'completed']) &&
-              (!('sinpePaidByUids' in cur) || isBoundedStringList(cur.sinpePaidByUids, 50))) ||
-             (changed.hasOnly(['billSplitStatus', 'billSplitSettledUids', 'updatedAt']) &&
-              old.messageType == 'bill_split' &&
-              (!('billSplitStatus' in cur) || cur.billSplitStatus in ['pending', 'completed']) &&
-              (!('billSplitSettledUids' in cur) || isBoundedStringList(cur.billSplitSettledUids, 50))) ||
              (('deletedForEveryone' in changed) &&
               old.senderId == request.auth.uid &&
               cur.deletedForEveryone == true &&
@@ -792,9 +852,67 @@ service cloud.firestore {
               changed.hasOnly(['deletedForEveryone', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'bombTriggeredAt', 'unlockConfig', 'editedAt', 'updatedAt']));
     }
 
+    function canUpdateMessageReceiptsOrBomb() {
+      let old = resource.data;
+      let cur = request.resource.data;
+      let changed = cur.diff(old).affectedKeys();
+      return old.get('deletedForEveryone', false) == false && (
+        (changed.hasOnly(['deliveredTo', 'readBy', 'updatedAt']) &&
+         request.auth.uid != old.senderId &&
+         (('deliveredTo' in changed) || ('readBy' in changed)) &&
+         isValidSelfReceiptListUpdate(old.get('deliveredTo', []), cur.get('deliveredTo', []), request.auth.uid) &&
+         isValidSelfReceiptListUpdate(old.get('readBy', []), cur.get('readBy', []), request.auth.uid)) ||
+        (changed.hasOnly(['buzzProcessedBy', 'updatedAt']) &&
+         old.messageType == 'buzz' &&
+         isValidSelfReceiptListUpdate(old.get('buzzProcessedBy', []), cur.get('buzzProcessedBy', []), request.auth.uid)) ||
+        (changed.hasOnly(['bombTriggeredAt', 'updatedAt']) &&
+         request.auth.uid != old.senderId &&
+         ('bombDurationSec' in old) &&
+         old.bombDurationSec is int &&
+         !('bombTriggeredAt' in old) &&
+         isValidTimestamp(cur.bombTriggeredAt))
+      );
+    }
+
+    function canUpdateMessageReactionsOrPoll() {
+      let old = resource.data;
+      let cur = request.resource.data;
+      let changed = cur.diff(old).affectedKeys();
+      return old.get('deletedForEveryone', false) == false && (
+        (changed.hasOnly(['reactions', 'updatedAt']) &&
+         cur.reactions is map &&
+         cur.reactions.keys().hasOnly(['pura_vida', 'buena_vibra', 'que_rajado', 'que_chiva', 'de_una', 'que_aguevado', 'que_chicha']) && (
+           (!('reactions' in old) &&
+            cur.reactions.size() == 1 &&
+            cur.reactions.values().hasOnly([[request.auth.uid]])) ||
+           (('reactions' in old) &&
+            old.reactions is map &&
+            isValidReactionsUpdate(old.reactions, cur.reactions, request.auth.uid))
+         )) ||
+        (changed.hasOnly(['pollVotes', 'updatedAt']) &&
+         old.messageType == 'poll' &&
+         isValidPollVotesUpdate(old.get('pollVotes', {}), cur.get('pollVotes', {}), request.auth.uid))
+      );
+    }
+
+    function canUpdateMessagePayments() {
+      let old = resource.data;
+      let cur = request.resource.data;
+      let changed = cur.diff(old).affectedKeys();
+      return (changed.hasOnly(['sinpeStatus', 'sinpePaidByUids', 'updatedAt']) &&
+              old.messageType == 'sinpe' &&
+              old.get('sinpeStatus', '') != 'completed' &&
+              (!('sinpeStatus' in cur) || cur.sinpeStatus in ['pending', 'completed']) &&
+              isValidSelfReceiptListUpdate(old.get('sinpePaidByUids', []), cur.get('sinpePaidByUids', []), request.auth.uid)) ||
+             (changed.hasOnly(['billSplitStatus', 'billSplitSettledUids', 'updatedAt']) &&
+              old.messageType == 'bill_split' &&
+              (!('billSplitStatus' in cur) || cur.billSplitStatus in ['pending', 'completed']) &&
+              isValidSelfArrayToggle(old.get('billSplitSettledUids', []), cur.get('billSplitSettledUids', []), request.auth.uid));
+    }
+
     match /chats/{chatId}/messages/{messageId} {
       allow get: if isSignedIn() && isValidId(messageId) && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow list: if isSignedIn() && request.query.limit <= 100 && request.auth.uid in resource.data.participantUids;
       allow create: if isSignedIn() &&
                        isValidId(messageId) &&
                        incoming().senderId == request.auth.uid &&
@@ -810,13 +928,12 @@ service cloud.firestore {
                        isValidChatMessage(incoming()) &&
                        exists(/databases/$(database)/documents/chats/$(chatId)) &&
                        request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
-      allow update: if isSignedIn() &&
-                       request.auth.uid in resource.data.participantUids &&
-                       request.resource.data.senderId == resource.data.senderId &&
-                       request.resource.data.chatId == resource.data.chatId &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       isValidTimestamp(request.resource.data.updatedAt) &&
-                       canUpdateChatMessage(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys());
+      allow update: if hasImmutableMessageHeader(messageId) && (
+        canUpdateMessageUnlockOrEdit() ||
+        canUpdateMessageReceiptsOrBomb() ||
+        canUpdateMessagePayments() ||
+        canUpdateMessageReactionsOrPoll()
+      );
       allow delete: if isSignedIn() && isValidId(messageId) && (
         existing().senderId == request.auth.uid ||
         (request.auth.uid in existing().participantUids &&
@@ -847,6 +964,23 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function canWriteOwnLiveLocation(chatId, userId) {
+      return isSignedIn() &&
+             isValidId(userId) &&
+             request.auth.uid == userId &&
+             incoming().userId == request.auth.uid &&
+             incoming().chatId == chatId &&
+             request.auth.uid in incoming().participantUids &&
+             incoming().keys().hasAll(['userId', 'chatId', 'participantUids', 'displayName', 'latitude', 'longitude', 'active', 'expiresAt', 'updatedAt']) &&
+             incoming().keys().hasOnly(['userId', 'chatId', 'participantUids', 'displayName', 'avatarUrl', 'latitude', 'longitude', 'accuracyMeters', 'active', 'expiresAt', 'updatedAt']) &&
+             isValidLiveLocation(incoming()) &&
+             existsAfter(/databases/$(database)/documents/chats/$(chatId)) &&
+             request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participantUids &&
+             ('liveLocationUids' in getAfter(/databases/$(database)/documents/chats/$(chatId)).data) &&
+             getAfter(/databases/$(database)/documents/chats/$(chatId)).data.liveLocationUids.size() <= 15 &&
+             request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.liveLocationUids;
+    }
+
     match /chats/{chatId}/live_locations/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
         resource == null ||
@@ -854,25 +988,11 @@ service cloud.firestore {
         (exists(/databases/$(database)/documents/chats/$(chatId)) &&
          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids)
       );
-      allow list: if isSignedIn() && (
-        request.auth.uid in resource.data.participantUids ||
-        (exists(/databases/$(database)/documents/chats/$(chatId)) &&
-         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids)
-      );
-      allow create, update: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().chatId == chatId &&
-                       request.auth.uid in incoming().participantUids &&
-                       incoming().keys().hasAll(['userId', 'chatId', 'participantUids', 'displayName', 'latitude', 'longitude', 'active', 'expiresAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'chatId', 'participantUids', 'displayName', 'avatarUrl', 'latitude', 'longitude', 'accuracyMeters', 'active', 'expiresAt', 'updatedAt']) &&
-                       isValidLiveLocation(incoming()) &&
-                       existsAfter(/databases/$(database)/documents/chats/$(chatId)) &&
-                       request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participantUids &&
-                       ('liveLocationUids' in getAfter(/databases/$(database)/documents/chats/$(chatId)).data) &&
-                       getAfter(/databases/$(database)/documents/chats/$(chatId)).data.liveLocationUids.size() <= 15 &&
-                       request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.liveLocationUids;
+      allow list: if isSignedIn() && request.query.limit <= 20 && request.auth.uid in resource.data.participantUids;
+      allow create: if canWriteOwnLiveLocation(chatId, userId);
+      allow update: if canWriteOwnLiveLocation(chatId, userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().chatId == existing().chatId;
       allow delete: if isSignedIn() && isValidId(userId) && (
         request.auth.uid == userId ||
         (exists(/databases/$(database)/documents/chats/$(chatId)) &&
@@ -905,7 +1025,7 @@ service cloud.firestore {
 
     match /chat_requests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow list: if isSignedIn() && request.query.limit <= 50 && request.auth.uid in resource.data.participantUids;
       allow create: if isSignedIn() &&
                        isValidId(requestId) &&
                        incoming().fromUid == request.auth.uid &&
@@ -935,6 +1055,7 @@ service cloud.firestore {
              data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 15728640 &&
              data.scope in ['public', 'chat'] &&
              isBoundedStringList(data.allowedUids, 50) &&
+             data.ownerId in data.allowedUids &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -960,6 +1081,7 @@ service cloud.firestore {
       return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.scope in ['public', 'chat'] &&
              isBoundedStringList(data.allowedUids, 50) &&
+             data.ownerId in data.allowedUids &&
              data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 40 &&
              data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 750000 &&
              isValidTimestamp(data.createdAt);
@@ -1007,9 +1129,24 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCallActiveParticipantsUpdate() {
+      let touched = 'activeParticipantUids' in incoming().diff(existing()).affectedKeys();
+      let oldList = ('activeParticipantUids' in existing() && existing().activeParticipantUids is list) ? existing().activeParticipantUids : [];
+      let newList = ('activeParticipantUids' in incoming() && incoming().activeParticipantUids is list) ? incoming().activeParticipantUids : [];
+      let isTerminalClear = newList.size() == 0 && incoming().status in ['ended', 'rejected', 'missed'];
+      return !touched || isTerminalClear || isValidSelfArrayToggle(oldList, newList, request.auth.uid);
+    }
+
+    function isValidCallDeclinedUpdate() {
+      let touched = 'declinedUids' in incoming().diff(existing()).affectedKeys();
+      let oldList = ('declinedUids' in existing() && existing().declinedUids is list) ? existing().declinedUids : [];
+      let newList = ('declinedUids' in incoming() && incoming().declinedUids is list) ? incoming().declinedUids : [];
+      return !touched || isValidSelfArrayToggle(oldList, newList, request.auth.uid);
+    }
+
     match /calls/{callId} {
       allow get: if isSignedIn() && isValidId(callId) && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow list: if isSignedIn() && request.query.limit <= 50 && request.auth.uid in resource.data.participantUids;
       allow create: if isSignedIn() &&
                        isValidId(callId) &&
                        incoming().callerId == request.auth.uid &&
@@ -1024,8 +1161,11 @@ service cloud.firestore {
                        !(existing().status in ['ended', 'rejected', 'missed']) &&
                        incoming().callerId == existing().callerId &&
                        incoming().calleeId == existing().calleeId &&
+                       incoming().participantUids == existing().participantUids &&
                        incoming().createdAt == existing().createdAt &&
                        isValidCall(incoming()) &&
+                       isValidCallActiveParticipantsUpdate() &&
+                       isValidCallDeclinedUpdate() &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'durationSeconds', 'activeParticipantUids', 'declinedUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantUids;
     }
@@ -1052,7 +1192,7 @@ service cloud.firestore {
 
     match /calls/{callId}/signals/{signalId} {
       allow get: if isSignedIn() && isValidId(signalId) && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow list: if isSignedIn() && request.query.limit <= 50 && request.auth.uid in resource.data.participantUids;
       allow create: if isSignedIn() &&
                        isValidId(signalId) &&
                        incoming().fromUid == request.auth.uid &&
@@ -1066,6 +1206,7 @@ service cloud.firestore {
                        existing().fromUid == request.auth.uid &&
                        incoming().fromUid == existing().fromUid &&
                        incoming().toUid == existing().toUid &&
+                       incoming().participantUids == existing().participantUids &&
                        incoming().createdAt == existing().createdAt &&
                        request.auth.uid in existing().participantUids &&
                        isValidCallSignal(incoming()) &&
@@ -1086,7 +1227,7 @@ service cloud.firestore {
 
     match /calls/{callId}/iceCandidates/{candidateId} {
       allow get: if isSignedIn() && isValidId(candidateId) && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow list: if isSignedIn() && request.query.limit <= 200 && request.auth.uid in resource.data.participantUids;
       allow create: if isSignedIn() &&
                        isValidId(candidateId) &&
                        incoming().senderId == request.auth.uid &&

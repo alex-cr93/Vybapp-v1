@@ -11,6 +11,7 @@ import com.example.data.model.AiModelChoice
 import com.example.data.model.AssistantChatEntry
 import com.example.data.model.ChatMessage
 import com.example.data.model.ScannedReceipt
+import com.example.data.model.StrategistAnalysis
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.ToneVariants
 import com.example.data.repository.AiRepository
@@ -48,7 +49,10 @@ data class AssistantUiState(
     val summaryResult: StructuredChatSummary? = null,
     val toneVariants: ToneVariants? = null,
     val scannedReceipt: ScannedReceipt? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isStrategistLoading: Boolean = false,
+    val strategistResult: StrategistAnalysis? = null,
+    val strategistError: String? = null
 )
 
 class AssistantViewModel(
@@ -78,9 +82,84 @@ class AssistantViewModel(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    private var strategistVariationCounter: Int = 0
+
     fun clearTools() {
         _uiState.update {
             it.copy(summaryResult = null, toneVariants = null, scannedReceipt = null, errorMessage = null)
+        }
+    }
+
+    fun clearStrategist() {
+        strategistVariationCounter = 0
+        _uiState.update {
+            it.copy(
+                isStrategistLoading = false,
+                strategistResult = null,
+                strategistError = null
+            )
+        }
+    }
+
+    fun analyzeChatForStrategist(
+        modelChoice: AiModelChoice,
+        messages: List<ChatMessage>,
+        currentUserId: String,
+        regenerate: Boolean = false
+    ) {
+        if (_uiState.value.isStrategistLoading) return
+        if (!isGoogleLinkedProvider()) {
+            _uiState.update {
+                it.copy(
+                    strategistError = "Vincula tu cuenta de Google para activar Estratega VYB."
+                )
+            }
+            return
+        }
+        val formattedHistory = buildStrategistTranscript(messages, currentUserId)
+        if (formattedHistory.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isStrategistLoading = false,
+                    strategistResult = null,
+                    strategistError = "Aún no hay mensajes de texto suficientes en este chat para analizar la dinámica."
+                )
+            }
+            return
+        }
+        val seed = if (regenerate) ++strategistVariationCounter else {
+            strategistVariationCounter = 0
+            0
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isStrategistLoading = true,
+                    strategistError = null
+                )
+            }
+            val res = aiRepository.analyzeChatDynamics(
+                modelChoice = modelChoice,
+                formattedHistory = formattedHistory,
+                variationSeed = seed
+            )
+            if (res.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        isStrategistLoading = false,
+                        strategistResult = res.getOrNull(),
+                        strategistError = null
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isStrategistLoading = false,
+                        strategistError = res.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo analizar la dinámica del chat."
+                    )
+                }
+            }
         }
     }
 
@@ -260,6 +339,28 @@ class AssistantViewModel(
                 }
                 .joinToString("\n")
                 .take(8000)
+        }
+
+        fun buildStrategistTranscript(
+            messages: List<ChatMessage>,
+            currentUserId: String
+        ): String {
+            return messages
+                .filter { it.deletedForEveryone != true && it.text.isNotBlank() }
+                .takeLast(15)
+                .mapNotNull { msg ->
+                    val text = sanitizeLine(msg.text, 450)
+                    if (text.isBlank()) return@mapNotNull null
+                    val rolePrefix = if (msg.senderId == currentUserId) {
+                        "[TÚ]"
+                    } else {
+                        val contactName = sanitizeLine(msg.senderName, 40).ifBlank { "Contacto" }
+                        "[CONTACTO - $contactName]"
+                    }
+                    "$rolePrefix: $text"
+                }
+                .joinToString("\n")
+                .take(6000)
         }
     }
 

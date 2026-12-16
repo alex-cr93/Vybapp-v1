@@ -1501,6 +1501,7 @@ private fun VybMainScaffold(
         Scaffold(
             snackbarHost = { VybFloatingSnackbarHost(snackbarHostState) },
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             bottomBar = {
                 AnimatedVisibility(
                     visible = !useNavRail && !isInChatRoom,

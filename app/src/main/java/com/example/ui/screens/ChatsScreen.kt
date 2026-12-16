@@ -183,10 +183,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -237,6 +239,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -254,6 +257,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.BitmapMemoryCache
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
@@ -629,6 +633,7 @@ private fun ChatListView(
                 .testTag("chats_header_container"),
             contentAlignment = Alignment.TopCenter
         ) {
+            CompositionLocalProvider(LocalContentColor provides headerTitleColor) {
             Column(
                 modifier = Modifier
                     .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
@@ -738,6 +743,7 @@ private fun ChatListView(
                         }
                     }
                 }
+            }
             }
         }
         HorizontalDivider(
@@ -1589,6 +1595,8 @@ private fun ChatRoomScreen(
     val savedContacts by chatViewModel.contactsState.collectAsStateWithLifecycle()
     val activeLiveLocations by chatViewModel.activeLiveLocations.collectAsStateWithLifecycle()
     val isStartingLiveLocation by chatViewModel.isStartingLiveLocation.collectAsStateWithLifecycle()
+    val canLoadOlderMessages by chatViewModel.canLoadOlderMessages.collectAsStateWithLifecycle()
+    val isLoadingOlderMessages by chatViewModel.isLoadingOlderMessages.collectAsStateWithLifecycle()
     val peerUid = ChatViewModel.resolvePeerUid(chat, currentUser.userId)
     val livePeer = peerUid?.let { peerProfiles[it] }
     val title = livePeer?.displayName?.takeIf { it.isNotBlank() }
@@ -1607,6 +1615,7 @@ private fun ChatRoomScreen(
     var replyToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var confirmDeleteMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var inChatAiState by remember { mutableStateOf<InChatAiLaunchState?>(null) }
+    var showStrategistSheet by remember(chat.id) { mutableStateOf(false) }
     val savedPrivateSummaries = remember(currentUser.userId) {
         mutableStateMapOf<String, StructuredChatSummary>()
     }
@@ -2386,11 +2395,19 @@ private fun ChatRoomScreen(
             .imePadding()
     ) {
         // Top bar dynamically harmonized with Light/AMOLED mode & active global theme
+        val chatRoomHeaderBrush = if (vybColors.hasCustomBackground) {
+            vybColors.customHeaderScrimBrush
+        } else {
+            vybColors.headerSurfaceBrush
+        }
+        val chatRoomHeaderInk = MaterialTheme.colorScheme.onSurface
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(vybColors.headerSurfaceBrush)
+                .background(chatRoomHeaderBrush)
+                .testTag("chat_room_header_container")
         ) {
+            CompositionLocalProvider(LocalContentColor provides chatRoomHeaderInk) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2404,7 +2421,11 @@ private fun ChatRoomScreen(
                             .size(48.dp)
                             .testTag("chat_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a chats")
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Volver a chats",
+                            tint = chatRoomHeaderInk
+                        )
                     }
                 } else {
                     Spacer(Modifier.width(8.dp))
@@ -2458,8 +2479,10 @@ private fun ChatRoomScreen(
                             text = title,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
+                            color = chatRoomHeaderInk,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("chat_room_header_title")
                         )
                         if (!presenceSubtitle.isNullOrBlank()) {
                             Row(
@@ -2477,7 +2500,7 @@ private fun ChatRoomScreen(
                                 Text(
                                     text = presenceSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDirectPeerOnline) vybColors.sageGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isDirectPeerOnline) vybColors.sageGreen else vybColors.secondaryText,
                                     fontWeight = if (isDirectPeerOnline) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -2490,15 +2513,27 @@ private fun ChatRoomScreen(
                 if (chat.chatType == "direct" && peerUid != null) {
                     IconButton(
                         onClick = { onStartCall(peerUid, title, peerAvatar, false) },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("chat_voice_call_button")
                     ) {
-                        Icon(Icons.Filled.Call, contentDescription = "Llamada de voz")
+                        Icon(
+                            imageVector = Icons.Filled.Call,
+                            contentDescription = "Llamada de voz",
+                            tint = chatRoomHeaderInk
+                        )
                     }
                     IconButton(
                         onClick = { onStartCall(peerUid, title, peerAvatar, true) },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("chat_video_call_button")
                     ) {
-                        Icon(Icons.Filled.Videocam, contentDescription = "Videollamada")
+                        Icon(
+                            imageVector = Icons.Filled.Videocam,
+                            contentDescription = "Videollamada",
+                            tint = chatRoomHeaderInk
+                        )
                     }
                 } else if (chat.chatType == "group") {
                     IconButton(
@@ -2507,7 +2542,11 @@ private fun ChatRoomScreen(
                             .size(48.dp)
                             .testTag("group_voice_call_button")
                     ) {
-                        Icon(Icons.Filled.Call, contentDescription = "Llamada grupal de voz")
+                        Icon(
+                            imageVector = Icons.Filled.Call,
+                            contentDescription = "Llamada grupal de voz",
+                            tint = chatRoomHeaderInk
+                        )
                     }
                     IconButton(
                         onClick = { onStartGroupCall(chat, true) },
@@ -2515,7 +2554,11 @@ private fun ChatRoomScreen(
                             .size(48.dp)
                             .testTag("group_video_call_button")
                     ) {
-                        Icon(Icons.Filled.Videocam, contentDescription = "Videollamada grupal")
+                        Icon(
+                            imageVector = Icons.Filled.Videocam,
+                            contentDescription = "Videollamada grupal",
+                            tint = chatRoomHeaderInk
+                        )
                     }
                 }
                 IconButton(
@@ -2527,7 +2570,7 @@ private fun ChatRoomScreen(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "Herramientas y opciones del chat",
-                        tint = vybColors.secondaryText
+                        tint = chatRoomHeaderInk
                     )
                 }
                 if (showChatOptionsMenu) {
@@ -2632,6 +2675,7 @@ private fun ChatRoomScreen(
                         }
                     }
                 }
+            }
             }
         }
         HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
@@ -2764,6 +2808,36 @@ private fun ChatRoomScreen(
                         subtitle = "Envía tu primer mensaje o comparte una foto en esta conversación.",
                         illustration = EmptyIllustrationKind.CHATS
                     )
+                }
+            }
+
+            if (canLoadOlderMessages && visibleMessages.isNotEmpty()) {
+                item(key = "load_older_messages_btn", contentType = "pagination_control") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        OutlinedButton(
+                            onClick = { chatViewModel.loadOlderMessages() },
+                            enabled = !isLoadingOlderMessages,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("load_older_messages_button")
+                        ) {
+                            if (isLoadingOlderMessages) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Cargando mensajes...")
+                            } else {
+                                Text("Cargar mensajes anteriores")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3137,7 +3211,11 @@ private fun ChatRoomScreen(
                                 },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Cancelar edición")
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cancelar edición",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -3197,7 +3275,11 @@ private fun ChatRoomScreen(
                                 onClick = { replyToMessage = null },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Cancelar respuesta")
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cancelar respuesta",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -3448,31 +3530,101 @@ private fun ChatRoomScreen(
                                 }
                             }
                         }
-                        OutlinedTextField(
-                            value = messageDraft,
-                            onValueChange = {
-                                messageDraft = it
-                                if (showAttachmentSheet) showAttachmentSheet = false
-                            },
-                            placeholder = {
-                                Text(
-                                    text = when {
-                                        editingMessage != null -> "Edita tu mensaje..."
-                                        armedComposeUnlockConfig?.isInvisibleInk() == true -> "Mensaje con tinta invisible..."
-                                        armedComposeUnlockConfig?.isKeyLocked() == true -> "Mensaje con llave..."
-                                        selectedBombSec != null -> "Mensaje bomba (${selectedBombSec}s)..."
-                                        else -> "Escribe un mensaje..."
+                        val showStrategistButton = messageDraft.isEmpty() && editingMessage == null && pendingMediaUri == null
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            OutlinedTextField(
+                                value = messageDraft,
+                                onValueChange = {
+                                    messageDraft = it
+                                    if (showAttachmentSheet) showAttachmentSheet = false
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = when {
+                                            editingMessage != null -> "Edita tu mensaje..."
+                                            armedComposeUnlockConfig?.isInvisibleInk() == true -> "Mensaje con tinta invisible..."
+                                            armedComposeUnlockConfig?.isKeyLocked() == true -> "Mensaje con llave..."
+                                            selectedBombSec != null -> "Mensaje bomba (${selectedBombSec}s)..."
+                                            else -> "Escribe un mensaje..."
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(end = if (showStrategistButton) 40.dp else 0.dp)
+                                    )
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedPlaceholderColor = vybColors.secondaryText,
+                                    unfocusedPlaceholderColor = vybColors.secondaryText,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedContainerColor = if (vybColors.isDark) Color(0xFF14141C) else MaterialTheme.colorScheme.surface,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = vybColors.hairlineBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chat_message_input"),
+                                shape = RoundedCornerShape(22.dp),
+                                maxLines = 4
+                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showStrategistButton,
+                                enter = fadeIn(tween(180)) + scaleIn(
+                                    initialScale = 0.8f,
+                                    animationSpec = tween(180)
+                                ),
+                                exit = fadeOut(tween(140)) + scaleOut(
+                                    targetScale = 0.8f,
+                                    animationSpec = tween(140)
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 2.dp)
+                            ) {
+                                val strategistCd = stringResource(R.string.strategist_open_cd)
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showAttachmentSheet = false
+                                        showBombTimerPicker = false
+                                        showSendQuickMenu = false
+                                        assistantViewModel.clearStrategist()
+                                        showStrategistSheet = true
                                     },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("chat_message_input"),
-                            shape = RoundedCornerShape(22.dp),
-                            maxLines = 4
-                        )
+                                    modifier = Modifier.testTag("chat_strategist_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                vybColors.accentColors.first().copy(
+                                                    alpha = if (vybColors.isDark) 0.14f else 0.10f
+                                                )
+                                            )
+                                            .border(
+                                                width = 0.9.dp,
+                                                brush = vybColors.accentBrush,
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ChessKnightIcon(
+                                            strokeColor = MaterialTheme.colorScheme.onSurface,
+                                            accentBrush = vybColors.accentBrush,
+                                            strokeWidthDp = 1.7f,
+                                            contentDesc = strategistCd,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.width(8.dp))
                         val baseViewConfig = LocalViewConfiguration.current
                         val sendLongPressConfig = remember(baseViewConfig) {
@@ -4437,6 +4589,22 @@ private fun ChatRoomScreen(
         )
     }
 
+    if (showStrategistSheet) {
+        StrategistVybSheet(
+            assistantViewModel = assistantViewModel,
+            modelChoice = aiModelChoice,
+            messages = messages,
+            currentUserId = currentUser.userId,
+            onSelectReplyDraft = { suggestedReply ->
+                messageDraft = suggestedReply
+            },
+            onDismiss = {
+                showStrategistSheet = false
+                assistantViewModel.clearStrategist()
+            }
+        )
+    }
+
     if (showDeleteChatDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteChatDialog = false },
@@ -5310,14 +5478,16 @@ private fun BuzzMessageCard(
         ),
         label = "bip_ring_scale"
     )
-    val steelAccent = vybColors.steelBlue
-    val rippleTint = if (vybColors.isDark) Color.White else steelAccent
+    val bipAccent = MaterialTheme.colorScheme.primary
+    val rippleTint = if (vybColors.isDark) Color.White else bipAccent
     val titleColor = MaterialTheme.colorScheme.onSurface
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (vybColors.isDark) Color(0xFF141414) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, steelAccent.copy(alpha = 0.55f)),
+        color = if (vybColors.isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, bipAccent.copy(alpha = if (vybColors.isDark) 0.50f else 0.42f)),
+        tonalElevation = if (vybColors.isDark) 0.dp else 1.dp,
+        shadowElevation = if (vybColors.isDark) 0.dp else 1.dp,
         modifier = modifier
             .widthIn(max = 280.dp)
             .testTag("bip_message_card")
@@ -5354,7 +5524,7 @@ private fun BuzzMessageCard(
                             rotationZ = boltTilt
                         }
                         .clip(CircleShape)
-                        .background(steelAccent),
+                        .background(vybColors.accentBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
