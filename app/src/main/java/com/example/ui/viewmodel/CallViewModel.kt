@@ -4,12 +4,14 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.CallLogOutcome
 import com.example.core.WebRtcCallManager
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.PublicUser
 import com.example.data.model.UiState
 import com.example.data.repository.CallRepository
+import com.example.data.repository.ChatRepository
 import com.example.data.repository.UserRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -52,7 +54,8 @@ data class ActiveCallUiState(
 class CallViewModel(
     private val callRepository: CallRepository,
     private val userRepository: UserRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val chatRepository: ChatRepository? = null
 ) : ViewModel() {
 
     private val _activeCall = MutableStateFlow(ActiveCallUiState())
@@ -322,6 +325,9 @@ class CallViewModel(
                 if (res.isSuccess) {
                     val callId = res.getOrThrow()
                     createdCallId = callId
+                    _activeCall.update { current ->
+                        current.copy(session = current.session?.copy(id = callId))
+                    }
                     pendingLocalIce.forEach { candidate ->
                         callRepository.pushIceCandidate(
                             callId,
@@ -430,6 +436,9 @@ class CallViewModel(
             if (res.isSuccess) {
                 val callId = res.getOrThrow()
                 createdCallId = callId
+                _activeCall.update { current ->
+                    current.copy(session = current.session?.copy(id = callId))
+                }
                 pendingLocalIce.forEach { (peerUid, cand) ->
                     callRepository.pushIceCandidate(
                         callId = callId,
@@ -575,7 +584,19 @@ class CallViewModel(
                 cleanupWebRtc()
                 _activeCall.value = ActiveCallUiState()
                 viewModelScope.launch {
-                    callRepository.leaveOrEndGroupCall(callId, duration)
+                    val endedStatus = callRepository.leaveOrEndGroupCall(callId, duration).getOrNull()
+                    if (endedStatus != null) {
+                        val logOutcome = when (endedStatus) {
+                            "missed" -> if (session.callerId == currentUserId) CallLogOutcome.CANCELLED else CallLogOutcome.MISSED
+                            else -> CallLogOutcome.ENDED
+                        }
+                        persistCallLogToChat(
+                            session = session,
+                            callId = callId,
+                            outcome = logOutcome,
+                            durationSeconds = if (logOutcome == CallLogOutcome.ENDED) duration else 0L
+                        )
+                    }
                 }
             }
             return
@@ -587,13 +608,26 @@ class CallViewModel(
             !state.isIncoming && session.status == "ringing" -> "missed"
             else -> "ended"
         }
+        val chatLogOutcome = when {
+            session == null -> CallLogOutcome.ENDED
+            state.isIncoming && session.status == "ringing" -> CallLogOutcome.REJECTED
+            !state.isIncoming && session.status == "ringing" -> CallLogOutcome.CANCELLED
+            else -> CallLogOutcome.ENDED
+        }
 
         cleanupWebRtc()
         _activeCall.value = ActiveCallUiState()
 
-        if (!callId.isNullOrBlank()) {
+        if (session != null && session.id.isNotBlank()) {
+            val nonBlankCallId = session.id
             viewModelScope.launch {
-                callRepository.updateCallStatus(callId, finalStatus, duration)
+                callRepository.updateCallStatus(nonBlankCallId, finalStatus, duration)
+                persistCallLogToChat(
+                    session = session,
+                    callId = nonBlankCallId,
+                    outcome = chatLogOutcome,
+                    durationSeconds = if (chatLogOutcome == CallLogOutcome.ENDED) duration else 0L
+                )
             }
         }
     }
@@ -832,15 +866,49 @@ class CallViewModel(
         ringingTimeoutJob = viewModelScope.launch {
             delay(45_000L)
             val current = _activeCall.value
-            if (current.session?.id == callId && !current.isConnected && current.session.status == "ringing") {
+            val timedOutSession = current.session
+            if (timedOutSession?.id == callId && !current.isConnected && timedOutSession.status == "ringing") {
                 cleanupWebRtc()
                 _activeCall.value = ActiveCallUiState()
                 if (isGroup) {
-                    callRepository.leaveOrEndGroupCall(callId, 0L)
+                    val endedStatus = callRepository.leaveOrEndGroupCall(callId, 0L).getOrNull()
+                    if (endedStatus != null) {
+                        persistCallLogToChat(
+                            session = timedOutSession,
+                            callId = callId,
+                            outcome = CallLogOutcome.MISSED,
+                            durationSeconds = 0L
+                        )
+                    }
                 } else {
                     callRepository.updateCallStatus(callId, "missed", 0L)
+                    persistCallLogToChat(
+                        session = timedOutSession,
+                        callId = callId,
+                        outcome = CallLogOutcome.MISSED,
+                        durationSeconds = 0L
+                    )
                 }
             }
+        }
+    }
+
+    private suspend fun persistCallLogToChat(
+        session: CallSession,
+        callId: String,
+        outcome: CallLogOutcome,
+        durationSeconds: Long
+    ) {
+        val repo = chatRepository ?: return
+        runCatching {
+            repo.recordCallLogMessage(
+                callId = callId,
+                session = session,
+                outcome = outcome,
+                durationSeconds = durationSeconds
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to persist call log message for callId=$callId", err)
         }
     }
 

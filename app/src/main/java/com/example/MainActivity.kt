@@ -801,7 +801,7 @@ private fun VybMainScaffold(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                CallViewModel(callRepo, userRepo, publicUser.userId) as T
+                CallViewModel(callRepo, userRepo, publicUser.userId, chatRepo) as T
         }
     )
 
@@ -846,6 +846,7 @@ private fun VybMainScaffold(
         AppUpdateManager(context, preferencesStore)
     }
     val updateUiState by appUpdateManager.state.collectAsStateWithLifecycle()
+    val availableUpdateRelease by appUpdateManager.availableRelease.collectAsStateWithLifecycle()
     val appDistributionUpdater = remember { FirebaseAppDistributionUpdater() }
     val appDistributionState by appDistributionUpdater.state.collectAsStateWithLifecycle()
     var manualUpdateCheckRequested by remember { mutableStateOf(false) }
@@ -1607,6 +1608,24 @@ private fun VybMainScaffold(
                                                         modifier = Modifier.size(22.dp)
                                                     )
                                                 }
+                                            } else if (item.route == RoutePerfil && availableUpdateRelease != null) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .testTag("nav_profile_update_badge")
+                                                        )
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = iconVec,
+                                                        contentDescription = "${item.label} — actualización disponible",
+                                                        tint = contentTint,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
                                             } else {
                                                 Icon(
                                                     imageVector = iconVec,
@@ -1684,6 +1703,22 @@ private fun VybMainScaffold(
                                             }
                                         ) {
                                             Icon(iconVec, contentDescription = item.label)
+                                        }
+                                    } else if (item.route == RoutePerfil && availableUpdateRelease != null) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .testTag("rail_profile_update_badge")
+                                                )
+                                            }
+                                        ) {
+                                            Icon(
+                                                iconVec,
+                                                contentDescription = "${item.label} — actualización disponible"
+                                            )
                                         }
                                     } else {
                                         Icon(iconVec, contentDescription = item.label)
@@ -1826,6 +1861,9 @@ private fun VybMainScaffold(
                             )
                         }
                         composable<RoutePerfil> {
+                            LaunchedEffect(publicUser.userId) {
+                                appUpdateManager.refreshAvailableReleaseInBackground()
+                            }
                             ProfileScreen(
                                 profileViewModel = profileViewModel,
                                 feedViewModel = feedViewModel,
@@ -1834,33 +1872,40 @@ private fun VybMainScaffold(
                                 isAccountVerified = isAccountVerified,
                                 fcmToken = privateUser?.fcmToken ?: cachedFcmToken,
                                 widthSizeClass = widthSizeClass,
-                                onCheckForUpdates = {
-                                    if (!appUpdateManager.canRequestPackageInstalls()) {
-                                        Toast.makeText(
-                                            context,
-                                            "Activa 'Permitir desde esta fuente' para instalar actualizaciones de VYB.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                        appUpdateManager.openUnknownAppSourcesSettings(context)
-                                    } else {
+                                availableUpdate = availableUpdateRelease,
+                                onInstallAvailableUpdate = { release ->
+                                    scope.launch {
                                         runCatching {
-                                            appDistributionUpdater.checkForUpdates()
+                                            appUpdateManager.downloadAndInstall(context, release)
                                         }.onFailure {
                                             Toast.makeText(
                                                 context,
-                                                "No se pudo iniciar la actualización en este momento.",
+                                                "No se pudo completar la descarga de la actualización.",
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
                                     }
                                 },
-                                isCheckingForUpdates = appDistributionState is AppDistributionCheckState.Checking ||
+                                onCheckForUpdates = {
+                                    manualUpdateCheckRequested = true
+                                    scope.launch {
+                                        appUpdateManager.checkForUpdates(silent = false)
+                                    }
+                                },
+                                isCheckingForUpdates = updateUiState is AppUpdateUiState.Checking ||
+                                    updateUiState is AppUpdateUiState.Downloading ||
+                                    appDistributionState is AppDistributionCheckState.Checking ||
                                     appDistributionState is AppDistributionCheckState.Downloading,
-                                updateCheckStatusLabel = when (val st = appDistributionState) {
-                                    is AppDistributionCheckState.Downloading ->
+                                updateCheckStatusLabel = when (val st = updateUiState) {
+                                    is AppUpdateUiState.Downloading ->
                                         if (st.progressPercent > 0) "Descargando ${st.progressPercent}%..." else "Descargando actualización..."
-                                    is AppDistributionCheckState.Checking -> "Buscando actualizaciones..."
-                                    else -> null
+                                    is AppUpdateUiState.Checking -> "Buscando actualizaciones..."
+                                    else -> when (val dist = appDistributionState) {
+                                        is AppDistributionCheckState.Downloading ->
+                                            if (dist.progressPercent > 0) "Descargando ${dist.progressPercent}%..." else "Descargando actualización..."
+                                        is AppDistributionCheckState.Checking -> "Buscando actualizaciones..."
+                                        else -> null
+                                    }
                                 },
                                 onSignOut = onSignOut
                             )

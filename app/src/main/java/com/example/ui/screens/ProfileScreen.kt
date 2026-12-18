@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
@@ -88,6 +89,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -173,6 +175,8 @@ fun ProfileScreen(
     isAccountVerified: Boolean,
     fcmToken: String? = null,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
+    availableUpdate: com.example.core.AppReleaseInfo? = null,
+    onInstallAvailableUpdate: (com.example.core.AppReleaseInfo) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     isCheckingForUpdates: Boolean = false,
     updateCheckStatusLabel: String? = null,
@@ -302,6 +306,8 @@ fun ProfileScreen(
                 },
                 onCancelPhoneLink = { profileViewModel.cancelPhoneLinkFlow() },
                 onUnlinkProvider = { providerId -> profileViewModel.unlinkProvider(providerId) },
+                availableUpdate = availableUpdate,
+                onInstallAvailableUpdate = onInstallAvailableUpdate,
                 onCheckForUpdates = onCheckForUpdates,
                 isCheckingForUpdates = isCheckingForUpdates,
                 updateCheckStatusLabel = updateCheckStatusLabel,
@@ -430,7 +436,8 @@ fun ProfileScreen(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                             )
                                         },
-                                        onSettingsClick = { settingsPage = ProfileSettingsPage.LIST }
+                                        onSettingsClick = { settingsPage = ProfileSettingsPage.LIST },
+                                        showSettingsUpdateBadge = availableUpdate != null
                                     )
 
                                     Row(
@@ -452,7 +459,7 @@ fun ProfileScreen(
                                                     size = 92.dp,
                                                     cornerRadius = 24.dp,
                                                     showGradientRing = true,
-                                                    statusText = publicUser.quickStatus,
+                                                    statusText = null,
                                                     modifier = Modifier
                                                         .padding(3.dp)
                                                         .testTag("profile_rounded_square_avatar")
@@ -541,19 +548,26 @@ fun ProfileScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.fillMaxWidth()
                                         )
-                                        val visibleStatus = resolveVisibleUserStatus(
-                                            user = publicUser,
-                                            isSavedContact = true,
-                                            isSelf = true
-                                        )
-                                        if (visibleStatus != null) {
-                                            UserStatusBadge(
-                                                status = visibleStatus,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .clickable { showMoodSheet = true }
-                                                    .testTag("profile_active_status_badge")
-                                            )
+                                        val displayFreeStatus = remember(publicUser.quickStatus) {
+                                            com.example.ui.components.extractDisplayQuickStatus(publicUser.quickStatus)
+                                        }
+                                        if (displayFreeStatus.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                                                modifier = Modifier.testTag("profile_active_status_badge")
+                                            ) {
+                                                Text(
+                                                    text = displayFreeStatus,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                                )
+                                            }
                                         }
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -752,26 +766,104 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Dedicated Quick Status Section Card (Instagram-style Gradient Support + Crisp Contrast)
+                    // Compact Remote Update Banner — Shown ONLY when a newer app version is available
+                    if (availableUpdate != null) {
+                        item(key = "profile_update_available_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(
+                                    alpha = if (vybColors.isDark) 0.26f else 0.50f
+                                ),
+                                border = BorderStroke(
+                                    1.25.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.60f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("profile_update_available_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Actualización disponible",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val versionLabel = availableUpdate.versionName
+                                            .ifBlank { "código ${availableUpdate.versionCode}" }
+                                        Text(
+                                            text = "VYB $versionLabel lista para instalar",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = vybColors.secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onInstallAvailableUpdate(availableUpdate) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("profile_install_update_button")
+                                    ) {
+                                        Text(
+                                            text = "Actualizar",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Minimalist Free-Text Status Section ("Tu estado ahora") — Theme-Reactive, No Predefined Colored Chips
                     item {
-                        val statusUsesGradient = gradientPreset.isGradientStyled
-                        val statusTitleColor = if (statusUsesGradient) Color.White else MaterialTheme.colorScheme.onSurface
-                        val statusSubColor = if (statusUsesGradient) Color.White.copy(alpha = 0.84f) else vybColors.secondaryText
+                        val storedStatus = remember(publicUser.quickStatus) {
+                            com.example.ui.components.extractDisplayQuickStatus(publicUser.quickStatus)
+                        }
+                        var statusDraft by remember(storedStatus) { mutableStateOf(storedStatus) }
+                        val trimmedDraft = statusDraft.trim()
+                        val hasChanges = trimmedDraft != storedStatus
+                        val canClear = statusDraft.isNotEmpty() || storedStatus.isNotEmpty()
+                        val cardContainer = if (hasCustomBg) {
+                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        }
+
                         Card(
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (statusUsesGradient) {
-                                    Color.Transparent
-                                } else if (hasCustomBg) {
-                                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
-                                }
-                            ),
-                            border = BorderStroke(
-                                1.dp,
-                                if (statusUsesGradient) gradientPreset.borderColor(vybColors.isDark) else vybColors.hairlineBorder
-                            ),
+                            colors = CardDefaults.cardColors(containerColor = cardContainer),
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("profile_status_card")
@@ -779,11 +871,6 @@ fun ProfileScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(
-                                        if (statusUsesGradient) {
-                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
-                                        } else Modifier
-                                    )
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -792,101 +879,94 @@ fun ProfileScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Tu estado ahora",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${statusDraft.length}/${com.example.ui.components.MAX_QUICK_STATUS_LENGTH}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = vybColors.secondaryText
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = statusDraft,
+                                    onValueChange = { incoming ->
+                                        statusDraft = incoming
+                                            .replace(Regex("[\\r\\n]+"), " ")
+                                            .take(com.example.ui.components.MAX_QUICK_STATUS_LENGTH)
+                                    },
+                                    placeholder = {
                                         Text(
-                                            text = "Tu estado ahora",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = statusTitleColor
+                                            text = "¿Qué estás haciendo o cómo te sientes?",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = vybColors.secondaryText.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = vybColors.hairlineBorder,
+                                        cursorColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("profile_free_status_input")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            statusDraft = ""
+                                            if (storedStatus.isNotEmpty()) {
+                                                profileViewModel.updateQuickStatus("")
+                                            }
+                                        },
+                                        enabled = canClear,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("profile_clear_status_button")
+                                    ) {
                                         Text(
-                                            text = "Actualiza el anillo de tu perfil",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = statusSubColor
+                                            text = "Limpiar",
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (canClear) vybColors.secondaryText else vybColors.secondaryText.copy(alpha = 0.42f)
                                         )
                                     }
-                                    TextButton(
-                                        onClick = { showMoodSheet = true },
-                                        colors = ButtonDefaults.textButtonColors(
-                                            contentColor = if (statusUsesGradient) Color.White else MaterialTheme.colorScheme.primary
+                                    Button(
+                                        onClick = {
+                                            profileViewModel.updateQuickStatus(trimmedDraft)
+                                        },
+                                        enabled = hasChanges,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            disabledContentColor = vybColors.secondaryText.copy(alpha = 0.5f)
                                         ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
-                                            .testTag("profile_custom_mood_button")
+                                            .testTag("profile_save_status_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Personalizar", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                                LazyRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("profile_status_carousel"),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    items(VybConstants.QUICK_STATUSES) { st ->
-                                        val isSelected = publicUser.quickStatus == st
-                                        // Immutable semantic color isolated inside a solid high-contrast capsule
-                                        val chipAccent = statusRingColorFor(st) ?: Color(0xFF3B82F6)
-                                        val chipTextInk = statusTextColorFor(st, vybColors.isDark)
-                                        val statusIcon = profileStatusIconFor(st)
-                                        val solidCapsuleBg = if (vybColors.isDark) {
-                                            if (isSelected) Color(0xFF131B30) else Color(0xFF0A0F1E)
-                                        } else {
-                                            if (isSelected) Color(0xFFFFFFFF) else Color(0xFFF8FAFE)
-                                        }
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = { profileViewModel.updateQuickStatus(st) },
-                                            shape = RoundedCornerShape(999.dp),
-                                            leadingIcon = {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(22.dp)
-                                                        .clip(CircleShape)
-                                                        .background(chipAccent.copy(alpha = if (isSelected) 0.24f else 0.16f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = statusIcon,
-                                                        contentDescription = null,
-                                                        tint = chipAccent,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                }
-                                            },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                containerColor = solidCapsuleBg,
-                                                selectedContainerColor = solidCapsuleBg,
-                                                labelColor = if (vybColors.isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B),
-                                                selectedLabelColor = chipTextInk
-                                            ),
-                                            border = FilterChipDefaults.filterChipBorder(
-                                                enabled = true,
-                                                selected = isSelected,
-                                                borderColor = chipAccent.copy(alpha = if (vybColors.isDark) 0.48f else 0.42f),
-                                                selectedBorderColor = chipAccent,
-                                                borderWidth = 1.dp,
-                                                selectedBorderWidth = 1.75.dp
-                                            ),
-                                            label = {
-                                                Text(
-                                                    text = st,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            },
-                                            modifier = Modifier
-                                                .heightIn(min = 40.dp)
-                                                .testTag("status_chip_${st.lowercase().replace(' ', '_')}")
+                                        Text(
+                                            text = "Guardar",
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }

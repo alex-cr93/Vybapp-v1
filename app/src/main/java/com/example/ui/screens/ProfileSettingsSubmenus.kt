@@ -156,6 +156,8 @@ fun ProfileSettingsNavigator(
     onVerifyPhoneLinkOtp: (String, () -> Unit) -> Unit = { _, _ -> },
     onCancelPhoneLink: () -> Unit = {},
     onUnlinkProvider: (String) -> Unit = {},
+    availableUpdate: com.example.core.AppReleaseInfo? = null,
+    onInstallAvailableUpdate: (com.example.core.AppReleaseInfo) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     isCheckingForUpdates: Boolean = false,
     updateCheckStatusLabel: String? = null,
@@ -296,6 +298,99 @@ fun ProfileSettingsNavigator(
                 ) {
                     when (page) {
                         ProfileSettingsPage.LIST -> {
+                            if (availableUpdate != null) {
+                                item(key = "settings_update_available_banner") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(
+                                            alpha = if (vybColors.isDark) 0.28f else 0.55f
+                                        ),
+                                        border = BorderStroke(
+                                            1.25.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_update_available_banner")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.SystemUpdate,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Nueva actualización disponible",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    val nextVersion = availableUpdate.versionName
+                                                        .ifBlank { "código ${availableUpdate.versionCode}" }
+                                                    Text(
+                                                        text = "Versión $nextVersion lista para instalar",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                            if (availableUpdate.releaseNotes.isNotBlank()) {
+                                                Text(
+                                                    text = availableUpdate.releaseNotes,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = vybColors.secondaryText,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Button(
+                                                onClick = { onInstallAvailableUpdate(availableUpdate) },
+                                                enabled = !isCheckingForUpdates,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("settings_install_update_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.SystemUpdate,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Descargar actualización",
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "settings_primary_group") {
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
@@ -368,7 +463,7 @@ fun ProfileSettingsNavigator(
                                     color = MaterialTheme.colorScheme.surface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
-                                    border = BorderStroke(1.25.dp, vybColors.horizontalAccentBrush),
+                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 6.dp, bottom = 8.dp)
@@ -379,9 +474,9 @@ fun ProfileSettingsNavigator(
                                             .fillMaxWidth()
                                             .padding(horizontal = 20.dp, vertical = 18.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        VybLogoBadge(size = 48.dp, useActiveTheme = false)
+                                        VybLogoBadge(size = 44.dp, useActiveTheme = false)
                                         Text(
                                             text = "VYB — Conecta · Comparte · Vibra",
                                             style = MaterialTheme.typography.labelLarge,
@@ -390,48 +485,54 @@ fun ProfileSettingsNavigator(
                                             textAlign = TextAlign.Center
                                         )
                                         Text(
-                                            text = "Versión ${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE})",
+                                            text = "Versión ${BuildConfig.VERSION_NAME}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = vybColors.secondaryText,
-                                            textAlign = TextAlign.Center
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.testTag("settings_current_version_label")
                                         )
-                                        Spacer(Modifier.height(2.dp))
+                                        Spacer(Modifier.height(4.dp))
                                         OutlinedButton(
                                             onClick = onCheckForUpdates,
                                             enabled = !isCheckingForUpdates,
                                             shape = RoundedCornerShape(14.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                                                contentColor = MaterialTheme.colorScheme.primary
-                                            ),
                                             border = BorderStroke(
-                                                1.25.dp,
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                1.dp,
+                                                if (vybColors.activeGradientPresetKey != "default") {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                } else {
+                                                    vybColors.hairlineBorder
+                                                }
                                             ),
                                             modifier = Modifier
-                                                .height(48.dp)
+                                                .heightIn(min = 48.dp)
                                                 .testTag("settings_check_updates_button")
                                         ) {
                                             if (isCheckingForUpdates) {
                                                 CircularProgressIndicator(
                                                     strokeWidth = 2.dp,
                                                     color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = updateCheckStatusLabel ?: "Buscando actualizaciones...",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Medium
                                                 )
                                             } else {
                                                 Icon(
                                                     imageVector = Icons.Filled.SystemUpdate,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Buscar actualizaciones",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
                                             }
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = updateCheckStatusLabel?.takeIf { isCheckingForUpdates }
-                                                    ?: if (isCheckingForUpdates) "Buscando actualizaciones..." else "Buscar actualizaciones",
-                                                fontWeight = FontWeight.SemiBold
-                                            )
                                         }
                                     }
                                 }

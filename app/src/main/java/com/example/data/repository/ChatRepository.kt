@@ -2,12 +2,15 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.core.CallLogMessageCodec
+import com.example.core.CallLogOutcome
 import com.example.core.EncodedDocumentPayload
 import com.example.core.EncodedMediaPayload
 import com.example.core.MessageUnlockEvaluator
 import com.example.core.OperationType
 import com.example.core.formatVoiceDuration
 import com.example.core.handleFirestoreError
+import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRequest
@@ -1184,6 +1187,152 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "chats/${chat.id}/messages")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Automatically inserts a deduplicated call-log event message into the direct or group chat
+     * corresponding to [session]. Uses a deterministic messageId (`call_log_<callId>`) inside a
+     * transaction so concurrent hang-ups on both devices never create duplicate records.
+     */
+    suspend fun recordCallLogMessage(
+        callId: String,
+        session: CallSession,
+        outcome: CallLogOutcome,
+        durationSeconds: Long,
+        actorDisplayName: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (callId.isBlank()) return Result.success(Unit)
+        val isVideo = session.callType.equals("video", ignoreCase = true)
+        val safeDuration = durationSeconds.coerceAtLeast(0L)
+
+        val resolvedChatId = if (session.groupCall) {
+            session.chatId?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        } else {
+            val peerUid = if (session.callerId == uid) session.calleeId else session.callerId
+            if (peerUid.isBlank() || peerUid == uid) return Result.success(Unit)
+            val dmId = deterministicDirectChatId(uid, peerUid)
+            val existingSnap = runCatching { db.collection("chats").document(dmId).get().await() }.getOrNull()
+            if (existingSnap == null || !existingSnap.exists()) {
+                val myName = actorDisplayName?.takeIf { it.isNotBlank() }
+                    ?: if (session.callerId == uid) session.callerName else session.calleeName
+                val myAvatar = if (session.callerId == uid) session.callerAvatar else session.calleeAvatar
+                val peerName = if (session.callerId == uid) session.calleeName else session.callerName
+                val peerAvatar = if (session.callerId == uid) session.calleeAvatar else session.callerAvatar
+                val created = getOrCreateDirectChatModel(
+                    currentUser = PublicUser(
+                        id = uid,
+                        userId = uid,
+                        displayName = myName.ifBlank { "Usuario VYB" },
+                        avatarUrl = myAvatar
+                    ),
+                    peerUid = peerUid,
+                    peerName = peerName.ifBlank { "Contacto VYB" },
+                    peerAvatarUrl = peerAvatar
+                )
+                if (created.isFailure) return Result.failure(created.exceptionOrNull() ?: IllegalStateException("No se pudo crear chat para el registro de llamada."))
+            }
+            dmId
+        }
+
+        val encodedText = CallLogMessageCodec.encode(
+            isVideo = isVideo,
+            outcome = outcome,
+            durationSeconds = safeDuration,
+            callerUid = session.callerId
+        )
+        val preview = CallLogMessageCodec.buildChatPreview(
+            isVideo = isVideo,
+            outcome = outcome,
+            durationSeconds = safeDuration
+        )
+        val msgId = CallLogMessageCodec.deterministicMessageId(callId)
+        val senderName = (actorDisplayName?.takeIf { it.isNotBlank() }
+            ?: if (session.callerId == uid) session.callerName else session.calleeName)
+            .trim()
+            .ifBlank { "Usuario VYB" }
+            .take(60)
+
+        return try {
+            val chatRef = db.collection("chats").document(resolvedChatId)
+            val msgRef = chatRef.collection("messages").document(msgId)
+
+            db.runTransaction { tx ->
+                val existingMsg = tx.get(msgRef)
+                if (existingMsg.exists()) return@runTransaction null
+                val chatSnap = tx.get(chatRef)
+                if (!chatSnap.exists()) return@runTransaction null
+
+                val liveParticipants = (chatSnap.get("participantUids") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: session.participantUids.ifEmpty { listOf(uid) }
+                if (uid !in liveParticipants) return@runTransaction null
+
+                val msgData = mapOf<String, Any>(
+                    "chatId" to resolvedChatId,
+                    "participantUids" to liveParticipants,
+                    "senderId" to uid,
+                    "senderName" to senderName,
+                    "messageType" to "text",
+                    "text" to encodedText,
+                    "deliveredTo" to listOf(uid),
+                    "readBy" to listOf(uid),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+
+                val rawCounts = (chatSnap.get("unreadCounts") as? Map<*, *>) ?: emptyMap<String, Any>()
+                val updatedCounts = liveParticipants.associateWith { participant ->
+                    if (participant == uid) 0L
+                    else ((rawCounts[participant] as? Number)?.toLong() ?: 0L) + 1L
+                }
+
+                val rawReadAt = (chatSnap.get("lastReadAt") as? Map<*, *>) ?: emptyMap<String, Any>()
+                val updatedReadAt = rawReadAt.entries
+                    .mapNotNull { (k, v) ->
+                        val key = k as? String ?: return@mapNotNull null
+                        val value = v ?: return@mapNotNull null
+                        key to value
+                    }
+                    .toMap()
+                    .toMutableMap()
+                updatedReadAt[uid] = FieldValue.serverTimestamp()
+
+                val rawDeliveredAt = (chatSnap.get("lastDeliveredAt") as? Map<*, *>) ?: emptyMap<String, Any>()
+                val updatedDeliveredAt = rawDeliveredAt.entries
+                    .mapNotNull { (k, v) ->
+                        val key = k as? String ?: return@mapNotNull null
+                        val value = v ?: return@mapNotNull null
+                        key to value
+                    }
+                    .toMap()
+                    .toMutableMap()
+                updatedDeliveredAt[uid] = FieldValue.serverTimestamp()
+
+                tx.set(msgRef, msgData)
+                tx.update(
+                    chatRef,
+                    mapOf(
+                        "lastMessageText" to preview.take(300),
+                        "lastMessageSenderId" to uid,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadCounts" to updatedCounts,
+                        "lastDeliveredAt" to updatedDeliveredAt,
+                        "lastReadAt" to updatedReadAt,
+                        "hiddenForUids" to emptyList<String>(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/$resolvedChatId/messages/$msgId")
             Result.failure(e)
         }
     }

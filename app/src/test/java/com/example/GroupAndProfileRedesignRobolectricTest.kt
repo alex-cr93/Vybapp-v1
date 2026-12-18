@@ -100,6 +100,13 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
                     publicUser = publicUser,
                     privateUser = privUser,
                     formattedPhone = "+506 8888-7777",
+                    availableUpdate = com.example.core.AppReleaseInfo(
+                        versionCode = 999L,
+                        versionName = "9.9.9",
+                        downloadUrl = "https://example.com/vyb-latest.apk",
+                        releaseNotes = "Mejoras de rendimiento"
+                    ),
+                    onInstallAvailableUpdate = { checkedUpdates = true },
                     onCheckForUpdates = { checkedUpdates = true },
                     themeMode = themeMode,
                     onSelectThemeMode = {
@@ -163,7 +170,7 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
 
         // Verify all 5 category rows appear and SINPE privacy row is gone
         assertEquals(5, ProfileSettingsPage.entries.size - 1)
-        composeRule.onNodeWithTag("settings_row_appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_row_appearance").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithTag("settings_row_location").assertCountEquals(0)
         composeRule.onAllNodesWithTag("settings_row_sinpe_privacy").assertCountEquals(0)
         composeRule.onNodeWithTag("settings_row_assistant").performScrollTo().assertIsDisplayed()
@@ -247,9 +254,13 @@ class GroupAndProfileRedesignRobolectricTest: BaseRobolectricTest() {
         composeRule.onNodeWithTag("profile_signout_button").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(signedOut)
 
-        // Back to hub then check updates button & close settings
+        // Back to hub then check available update banner, manual updates button & close settings
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_update_available_banner"))
+        composeRule.onNodeWithTag("settings_install_update_button").performClick()
+        assertTrue(checkedUpdates)
+        checkedUpdates = false
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_check_updates_button"))
         composeRule.onNodeWithTag("settings_check_updates_button").performClick()
         assertTrue(checkedUpdates)

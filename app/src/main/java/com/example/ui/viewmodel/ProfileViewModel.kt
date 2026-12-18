@@ -504,7 +504,18 @@ class ProfileViewModel(
 
     fun updateQuickStatus(status: String) {
         viewModelScope.launch {
-            userRepository.updateQuickStatus(status)
+            val trimmed = status.trim()
+            val res = userRepository.updateQuickStatus(status)
+            if (res.isSuccess) {
+                _actionMessage.value = if (trimmed.isEmpty()) {
+                    "Estado borrado."
+                } else {
+                    "Estado actualizado."
+                }
+            } else {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo actualizar tu estado."
+            }
         }
     }
 

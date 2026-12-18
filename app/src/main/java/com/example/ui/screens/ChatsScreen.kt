@@ -48,6 +48,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -259,6 +260,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.BitmapMemoryCache
+import com.example.core.CallLogMessageCodec
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.MessageUnlockEvaluator
@@ -284,9 +286,11 @@ import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
+import com.example.data.model.Story
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
 import com.example.ui.components.COSTA_RICA_TIME_ZONE
+import com.example.ui.components.CallLogEventCard
 import com.example.ui.components.ChatListShimmerSkeleton
 import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.ChatWallpaperPattern
@@ -363,10 +367,30 @@ fun ChatsScreen(
     onJoinGroupCall: (CallSession) -> Unit = {},
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact
 ) {
+    val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val selectedChat by chatViewModel.selectedChat.collectAsStateWithLifecycle()
     val messagesState by chatViewModel.messagesState.collectAsStateWithLifecycle()
+    val storiesState by feedViewModel.storiesState.collectAsStateWithLifecycle()
+    val storyAuthorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
     var inspectedContact by remember { mutableStateOf<GroupMemberSelection?>(null) }
+    var viewingStoryAuthorId by remember { mutableStateOf<String?>(null) }
+
+    val activeStoriesByAuthor = remember(storiesState) {
+        val nowMs = System.currentTimeMillis()
+        val raw = (storiesState as? UiState.Success)?.data.orEmpty()
+        raw.filter { story ->
+            story.authorId.isNotBlank() &&
+                (story.expiresAt == null || story.expiresAt.toDate().time > nowMs)
+        }.groupBy { it.authorId }
+    }
+    val activeStoryAuthorIds = activeStoriesByAuthor.keys
+
+    val openAuthorStory: (String) -> Unit = { authorUid ->
+        if (authorUid.isNotBlank() && !activeStoriesByAuthor[authorUid].isNullOrEmpty()) {
+            viewingStoryAuthorId = authorUid
+        }
+    }
 
     val readReceiptsEnabled = privateUser?.readReceipts != false
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
@@ -400,6 +424,8 @@ fun ChatsScreen(
                     onUnblockUser = onUnblockUser,
                     onBlockByIdentifier = onBlockByIdentifier,
                     onOpenContactProfile = openContactProfile,
+                    activeStoryAuthorIds = activeStoryAuthorIds,
+                    onOpenAuthorStory = openAuthorStory,
                     isMediumScreen = false
                 )
             }
@@ -440,6 +466,8 @@ fun ChatsScreen(
                         onStartGroupCall = onStartGroupCall,
                         onJoinGroupCall = onJoinGroupCall,
                         onOpenContactProfile = openContactProfile,
+                        activeStoryAuthorIds = activeStoryAuthorIds,
+                        onOpenAuthorStory = openAuthorStory,
                         showBackButton = false
                     )
                 } else {
@@ -512,6 +540,8 @@ fun ChatsScreen(
                     onStartGroupCall = onStartGroupCall,
                     onJoinGroupCall = onJoinGroupCall,
                     onOpenContactProfile = openContactProfile,
+                    activeStoryAuthorIds = activeStoryAuthorIds,
+                    onOpenAuthorStory = openAuthorStory,
                     showBackButton = true
                 )
             } else {
@@ -526,10 +556,53 @@ fun ChatsScreen(
                     onUnblockUser = onUnblockUser,
                     onBlockByIdentifier = onBlockByIdentifier,
                     onOpenContactProfile = openContactProfile,
+                    activeStoryAuthorIds = activeStoryAuthorIds,
+                    onOpenAuthorStory = openAuthorStory,
                     isMediumScreen = widthSizeClass == WindowWidthSizeClass.Medium,
                     listState = persistedChatListState
                 )
             }
+        }
+    }
+
+    viewingStoryAuthorId?.let { targetAuthorId ->
+        val authorStories = activeStoriesByAuthor[targetAuthorId].orEmpty()
+        if (authorStories.isNotEmpty()) {
+            StoryViewerDialog(
+                stories = authorStories,
+                startIndex = 0,
+                currentUserId = currentUser.userId,
+                authorProfiles = storyAuthorProfiles,
+                onViewed = { feedViewModel.markStoryViewed(it) },
+                loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
+                onEditCaption = { story, updatedCaption, done ->
+                    feedViewModel.updateStoryCaption(story, updatedCaption, done)
+                },
+                onDeleteStory = { story ->
+                    feedViewModel.deleteStory(story) {
+                        if (authorStories.size <= 1) {
+                            viewingStoryAuthorId = null
+                        }
+                    }
+                },
+                onReply = { story, text ->
+                    viewingStoryAuthorId = null
+                    val liveAuthor = storyAuthorProfiles[story.authorId]
+                    val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
+                    val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
+                    chatViewModel.startDirectChat(
+                        currentUser = currentUser,
+                        peerUid = story.authorId,
+                        peerName = resolvedName,
+                        peerAvatar = resolvedAvatar,
+                        initialMessage = text
+                    )
+                },
+                onDismiss = { viewingStoryAuthorId = null }
+            )
+        } else {
+            LaunchedEffect(targetAuthorId) { viewingStoryAuthorId = null }
         }
     }
 
@@ -577,6 +650,8 @@ private fun ChatListView(
     onUnblockUser: (uid: String) -> Unit = {},
     onBlockByIdentifier: (query: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onOpenContactProfile: (uid: String, name: String, username: String?, avatar: String?) -> Unit = { _, _, _, _ -> },
+    activeStoryAuthorIds: Set<String> = emptySet(),
+    onOpenAuthorStory: (String) -> Unit = {},
     isMediumScreen: Boolean = false,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -1107,24 +1182,28 @@ private fun ChatListView(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(contentAlignment = Alignment.BottomEnd) {
+                                        val peerHasActiveStory = peerUid != null && peerUid in activeStoryAuthorIds
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(CircleShape)
+                                                .then(
+                                                    if (peerHasActiveStory) {
+                                                        Modifier
+                                                            .clickable { onOpenAuthorStory(peerUid!!) }
+                                                            .testTag("chat_list_story_avatar_${chat.id}")
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                        ) {
                                             VybAvatar(
                                                 avatarUrl = peerAvatar,
                                                 displayName = displayTitle,
                                                 size = 50.dp,
-                                                showGradientRing = unread > 0L
+                                                showStoryRing = peerHasActiveStory
                                             )
-                                            if (isPeerOnline) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(13.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                                                        .padding(2.dp)
-                                                        .clip(CircleShape)
-                                                        .background(vybColors.sageGreen)
-                                                )
-                                            }
                                         }
                                         Spacer(Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -1585,6 +1664,8 @@ private fun ChatRoomScreen(
     onStartGroupCall: (chat: Chat, isVideo: Boolean) -> Unit = { _, _ -> },
     onJoinGroupCall: (CallSession) -> Unit = {},
     onOpenContactProfile: (uid: String, name: String, username: String?, avatar: String?) -> Unit = { _, _, _, _ -> },
+    activeStoryAuthorIds: Set<String> = emptySet(),
+    onOpenAuthorStory: (String) -> Unit = {},
     showBackButton: Boolean = true
 ) {
     val context = LocalContext.current
@@ -2415,7 +2496,7 @@ private fun ChatRoomScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 2.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showBackButton) {
@@ -2428,16 +2509,69 @@ private fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Volver a chats",
-                            tint = chatRoomHeaderInk
+                            tint = chatRoomHeaderInk,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 } else {
                     Spacer(Modifier.width(8.dp))
                 }
-                Row(
+
+                val peerHasActiveStory = chat.chatType == "direct" &&
+                    peerUid != null &&
+                    peerUid in activeStoryAuthorIds
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            when {
+                                peerHasActiveStory -> onOpenAuthorStory(peerUid!!)
+                                chat.chatType == "group" -> showGroupMembersSheet = true
+                                peerUid != null -> onOpenContactProfile(peerUid, title, livePeer?.username, peerAvatar)
+                            }
+                        }
+                        .testTag(
+                            if (peerHasActiveStory) "chat_room_header_story_avatar" else "chat_room_header_avatar"
+                        )
+                ) {
+                    VybAvatar(
+                        avatarUrl = peerAvatar,
+                        displayName = title,
+                        size = 38.dp,
+                        showStoryRing = peerHasActiveStory
+                    )
+                }
+
+                val presenceSubtitle = remember(
+                    chat.chatType,
+                    chat.participantUids.size,
+                    livePeer?.isOnline,
+                    livePeer?.lastSeenAt,
+                    livePeer?.presenceVisible,
+                    livePeer?.onlineStatusVisibility,
+                    livePeer?.lastSeenVisibility,
+                    savedContacts
+                ) {
+                    if (chat.chatType == "group") {
+                        "${chat.participantUids.size} participantes · Toca para ver"
+                    } else {
+                        val isPeerSavedContact = peerUid != null && savedContacts.any { it.contactUid == peerUid }
+                        formatPeerPresenceLabel(livePeer, isSavedContact = isPeerSavedContact)
+                    }
+                }
+                val isDirectPeerOnline = chat.chatType == "direct" &&
+                    isPeerOnlineVisible(
+                        peer = livePeer,
+                        isSavedContact = peerUid != null && savedContacts.any { it.contactUid == peerUid }
+                    )
+
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             if (chat.chatType == "group") {
                                 showGroupMembersSheet = true
@@ -2445,75 +2579,56 @@ private fun ChatRoomScreen(
                                 onOpenContactProfile(peerUid, title, livePeer?.username, peerAvatar)
                             }
                         }
-                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                         .testTag("chat_room_header_profile"),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
-                    VybAvatar(
-                        avatarUrl = peerAvatar,
-                        displayName = title,
-                        size = 40.dp,
-                        statusText = livePeer?.quickStatus
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = chatRoomHeaderInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("chat_room_header_title")
                     )
-                    Spacer(Modifier.width(10.dp))
-                    val presenceSubtitle = remember(
-                        chat.chatType,
-                        chat.participantUids.size,
-                        livePeer?.isOnline,
-                        livePeer?.lastSeenAt,
-                        livePeer?.presenceVisible,
-                        livePeer?.onlineStatusVisibility,
-                        livePeer?.lastSeenVisibility,
-                        savedContacts
-                    ) {
-                        if (chat.chatType == "group") {
-                            "${chat.participantUids.size} participantes · Toca para ver"
-                        } else {
-                            val isPeerSavedContact = peerUid != null && savedContacts.any { it.contactUid == peerUid }
-                            formatPeerPresenceLabel(livePeer, isSavedContact = isPeerSavedContact)
-                        }
-                    }
-                    val isDirectPeerOnline = chat.chatType == "direct" &&
-                        isPeerOnlineVisible(
-                            peer = livePeer,
-                            isSavedContact = peerUid != null && savedContacts.any { it.contactUid == peerUid }
-                        )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = chatRoomHeaderInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("chat_room_header_title")
-                        )
-                        if (!presenceSubtitle.isNullOrBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (isDirectPeerOnline) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(vybColors.sageGreen)
-                                    )
-                                }
-                                Text(
-                                    text = presenceSubtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDirectPeerOnline) vybColors.sageGreen else vybColors.secondaryText,
-                                    fontWeight = if (isDirectPeerOnline) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("chat_room_presence_label")
+                    if (!presenceSubtitle.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isDirectPeerOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(vybColors.sageGreen)
                                 )
                             }
+                            Text(
+                                text = presenceSubtitle,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 14.sp
+                                ),
+                                color = if (isDirectPeerOnline) vybColors.sageGreen else vybColors.secondaryText,
+                                fontWeight = if (isDirectPeerOnline) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        repeatDelayMillis = 2200,
+                                        initialDelayMillis = 1200
+                                    )
+                                    .testTag("chat_room_presence_label")
+                            )
                         }
                     }
                 }
+
                 if (chat.chatType == "direct" && peerUid != null) {
                     IconButton(
                         onClick = { onStartCall(peerUid, title, peerAvatar, false) },
@@ -2524,7 +2639,8 @@ private fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.Filled.Call,
                             contentDescription = "Llamada de voz",
-                            tint = chatRoomHeaderInk
+                            tint = chatRoomHeaderInk,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     IconButton(
@@ -2536,7 +2652,8 @@ private fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.Filled.Videocam,
                             contentDescription = "Videollamada",
-                            tint = chatRoomHeaderInk
+                            tint = chatRoomHeaderInk,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 } else if (chat.chatType == "group") {
@@ -2549,7 +2666,8 @@ private fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.Filled.Call,
                             contentDescription = "Llamada grupal de voz",
-                            tint = chatRoomHeaderInk
+                            tint = chatRoomHeaderInk,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     IconButton(
@@ -2561,7 +2679,8 @@ private fun ChatRoomScreen(
                         Icon(
                             imageVector = Icons.Filled.Videocam,
                             contentDescription = "Videollamada grupal",
-                            tint = chatRoomHeaderInk
+                            tint = chatRoomHeaderInk,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -2574,7 +2693,8 @@ private fun ChatRoomScreen(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "Herramientas y opciones del chat",
-                        tint = chatRoomHeaderInk
+                        tint = chatRoomHeaderInk,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 if (showChatOptionsMenu) {
@@ -2885,6 +3005,24 @@ private fun ChatRoomScreen(
                         Spacer(Modifier.height(groupMeta.topSpacingDp.dp))
                     }
 
+                    val callLogEvent = remember(msg.id, msg.text, msg.messageType) {
+                        if (msg.messageType == "text") CallLogMessageCodec.parse(msg.text) else null
+                    }
+                    if (callLogEvent != null && msg.deletedForEveryone != true) {
+                        CallLogEventCard(
+                            event = callLogEvent,
+                            viewerUid = currentUser.userId,
+                            timeLabel = formatMessageTime(msg.createdAt),
+                            messageId = msg.id,
+                            onReturnCall = { callbackIsVideo ->
+                                if (chat.chatType == "group") {
+                                    onStartGroupCall(chat, callbackIsVideo)
+                                } else if (peerUid != null) {
+                                    onStartCall(peerUid, title, peerAvatar, callbackIsVideo)
+                                }
+                            }
+                        )
+                    } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
@@ -3156,6 +3294,7 @@ private fun ChatRoomScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

@@ -306,11 +306,11 @@ class CallRepository(
         }
     }
 
-    suspend fun leaveOrEndGroupCall(callId: String, durationSeconds: Long): Result<Unit> {
+    suspend fun leaveOrEndGroupCall(callId: String, durationSeconds: Long): Result<String?> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         val callRef = db.collection("calls").document(callId)
         return try {
-            db.runTransaction { tx ->
+            val endedStatus = db.runTransaction { tx ->
                 val snap = tx.get(callRef)
                 if (!snap.exists()) return@runTransaction null
                 val status = snap.getString("status") ?: return@runTransaction null
@@ -324,14 +324,18 @@ class CallRepository(
                     "activeParticipantUids" to if (shouldEnd) emptyList<String>() else active,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (shouldEnd) {
-                    updates["status"] = if (status == "ringing" && active.isEmpty()) "missed" else "ended"
+                val finalStatus = if (shouldEnd) {
+                    val resolved = if (status == "ringing" && active.isEmpty()) "missed" else "ended"
+                    updates["status"] = resolved
                     updates["durationSeconds"] = durationSeconds.coerceAtLeast(0L)
+                    resolved
+                } else {
+                    null
                 }
                 tx.update(callRef, updates)
-                null
+                finalStatus
             }.await()
-            Result.success(Unit)
+            Result.success(endedStatus)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

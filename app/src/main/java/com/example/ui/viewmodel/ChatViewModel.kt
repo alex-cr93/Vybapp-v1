@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
@@ -67,6 +68,26 @@ enum class MessageDeliveryStatus {
     READ
 }
 
+@Immutable
+data class DevicePhoneContact(
+    val name: String,
+    val displayPhone: String,
+    val rawPhone: String,
+    val canonicalPhoneKey: String,
+    val lookupKeys: List<String>
+)
+
+@Immutable
+data class DirectoryContactsUiState(
+    val deviceContacts: List<DevicePhoneContact> = emptyList(),
+    val matchedByPhoneKey: Map<String, DirectoryEntry> = emptyMap(),
+    val isLoadingDeviceContacts: Boolean = false,
+    val isMatchingDirectory: Boolean = false,
+    val hasLoadedDeviceContacts: Boolean = false,
+    val searchState: UiState<List<DirectoryEntry>>? = null,
+    val lastSearchedQuery: String = ""
+)
+
 class ChatViewModel(
     private val chatRepository: ChatRepository,
     private val userRepository: UserRepository,
@@ -84,6 +105,12 @@ class ChatViewModel(
 
     private val _lookupResult = MutableStateFlow<UiState<DirectoryEntry?>?>(null)
     val lookupResult: StateFlow<UiState<DirectoryEntry?>?> = _lookupResult.asStateFlow()
+
+    private val _directoryState = MutableStateFlow(DirectoryContactsUiState())
+    val directoryState: StateFlow<DirectoryContactsUiState> = _directoryState.asStateFlow()
+    private var directorySearchJob: Job? = null
+    private var deviceContactsSyncJob: Job? = null
+    private val checkedDevicePhoneKeys = mutableSetOf<String>()
 
     private val _unlockCheckLocation = MutableStateFlow<Pair<Double, Double>?>(null)
     val unlockCheckLocation: StateFlow<Pair<Double, Double>?> = _unlockCheckLocation.asStateFlow()
@@ -539,6 +566,144 @@ class ChatViewModel(
     }
 
     fun clearLookup() {
+        _lookupResult.value = null
+    }
+
+    /**
+     * Reads the complete device phonebook (no artificial 40-item limit), normalizes all
+     * numbers across formats (+506, spaces, dashes, parentheses, international codes),
+     * and cross-references them in chunks against the VYB directory with session caching.
+     */
+    fun syncDeviceContacts(context: Context, forceRefresh: Boolean = false) {
+        val current = _directoryState.value
+        if (!forceRefresh && (current.hasLoadedDeviceContacts || current.isLoadingDeviceContacts)) {
+            return
+        }
+        val appContext = context.applicationContext
+        deviceContactsSyncJob?.cancel()
+        deviceContactsSyncJob = viewModelScope.launch {
+            _directoryState.update { it.copy(isLoadingDeviceContacts = true) }
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val deduped = linkedMapOf<String, DevicePhoneContact>()
+                    appContext.contentResolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        arrayOf(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                        ),
+                        null,
+                        null,
+                        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                    )?.use { cursor ->
+                        val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                        val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        while (cursor.moveToNext()) {
+                            val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
+                            val rawNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty().trim() else ""
+                            if (name.isBlank() || rawNum.isBlank()) continue
+                            val canonicalKey = UserRepository.extractCanonicalPhoneKey(rawNum) ?: continue
+                            if (canonicalKey in deduped) continue
+                            val lookupKeys = UserRepository.buildPhoneLookupDigits(rawNum)
+                            val formattedDisplay = UserRepository.formatCrPhone(rawNum) ?: rawNum
+                            deduped[canonicalKey] = DevicePhoneContact(
+                                name = name,
+                                displayPhone = formattedDisplay,
+                                rawPhone = rawNum,
+                                canonicalPhoneKey = canonicalKey,
+                                lookupKeys = lookupKeys
+                            )
+                        }
+                    }
+                    deduped.values.sortedBy { UserRepository.stripAccents(it.name) }
+                }.getOrDefault(emptyList())
+            }
+
+            if (forceRefresh) {
+                checkedDevicePhoneKeys.clear()
+            }
+
+            _directoryState.update { state ->
+                state.copy(
+                    deviceContacts = loaded,
+                    matchedByPhoneKey = if (forceRefresh) emptyMap() else state.matchedByPhoneKey,
+                    isLoadingDeviceContacts = false,
+                    hasLoadedDeviceContacts = true
+                )
+            }
+
+            val keysToLookup = loaded
+                .flatMap { it.lookupKeys }
+                .distinct()
+                .filter { forceRefresh || it !in checkedDevicePhoneKeys }
+
+            if (keysToLookup.isNotEmpty()) {
+                _directoryState.update { it.copy(isMatchingDirectory = true) }
+                val matchRes = userRepository.matchDevicePhonesInDirectory(keysToLookup)
+                if (matchRes.isSuccess) {
+                    checkedDevicePhoneKeys.addAll(keysToLookup)
+                    val matched = matchRes.getOrNull().orEmpty()
+                    _directoryState.update { state ->
+                        state.copy(
+                            matchedByPhoneKey = state.matchedByPhoneKey + matched,
+                            isMatchingDirectory = false
+                        )
+                    }
+                } else {
+                    _directoryState.update { it.copy(isMatchingDirectory = false) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Executes a cancellable global VYB directory query supporting normalized phone numbers,
+     * @usernames, and display-name tokens.
+     */
+    fun searchDirectoryUnified(query: String) {
+        val trimmed = query.trim()
+        directorySearchJob?.cancel()
+        if (trimmed.isBlank()) {
+            _directoryState.update {
+                it.copy(searchState = null, lastSearchedQuery = "")
+            }
+            return
+        }
+        directorySearchJob = viewModelScope.launch {
+            _directoryState.update {
+                it.copy(
+                    searchState = UiState.Loading,
+                    lastSearchedQuery = trimmed
+                )
+            }
+            val res = userRepository.searchDirectoryUnified(trimmed)
+            if (res.isSuccess) {
+                val results = res.getOrNull().orEmpty()
+                    .filter { it.uid != currentUserId }
+                _directoryState.update {
+                    it.copy(
+                        searchState = UiState.Success(results),
+                        lastSearchedQuery = trimmed
+                    )
+                }
+            } else {
+                _directoryState.update {
+                    it.copy(
+                        searchState = UiState.Error(
+                            res.exceptionOrNull()?.localizedMessage ?: "No se pudo consultar el directorio."
+                        ),
+                        lastSearchedQuery = trimmed
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearDirectorySearch() {
+        directorySearchJob?.cancel()
+        _directoryState.update {
+            it.copy(searchState = null, lastSearchedQuery = "")
+        }
         _lookupResult.value = null
     }
 

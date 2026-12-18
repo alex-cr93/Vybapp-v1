@@ -98,6 +98,9 @@ class AppUpdateManager(
     private val _state = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
 
+    private val _availableRelease = MutableStateFlow<AppReleaseInfo?>(null)
+    val availableRelease: StateFlow<AppReleaseInfo?> = _availableRelease.asStateFlow()
+
     fun dismissDialog() {
         val current = _state.value
         val forced = when (current) {
@@ -116,11 +119,18 @@ class AppUpdateManager(
     suspend fun checkForUpdatesSilentlyIfDue() {
         val now = System.currentTimeMillis()
         val lastCheck = runCatching { preferencesStore.getLastUpdateCheckEpochMs() }.getOrDefault(0L)
-        if (now - lastCheck < TWENTY_FOUR_HOURS_MS) return
-        checkForUpdates(silent = true)
+        val shouldShowPopup = (now - lastCheck) >= TWENTY_FOUR_HOURS_MS
+        checkForUpdates(silent = true, showDialogIfAvailable = shouldShowPopup)
     }
 
-    suspend fun checkForUpdates(silent: Boolean = false): AppUpdateUiState {
+    suspend fun refreshAvailableReleaseInBackground() {
+        checkForUpdates(silent = true, showDialogIfAvailable = false)
+    }
+
+    suspend fun checkForUpdates(
+        silent: Boolean = false,
+        showDialogIfAvailable: Boolean = true
+    ): AppUpdateUiState {
         if (!silent) {
             _state.value = AppUpdateUiState.Checking
         }
@@ -128,11 +138,16 @@ class AppUpdateManager(
             val dbId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(dbId)
             val snapshot = db.collection("app_config").document("latest_release").get().await()
-            runCatching { preferencesStore.setLastUpdateCheckEpochMs(System.currentTimeMillis()) }
+            if (showDialogIfAvailable || !silent) {
+                runCatching { preferencesStore.setLastUpdateCheckEpochMs(System.currentTimeMillis()) }
+            }
 
             if (!snapshot.exists()) {
+                _availableRelease.value = null
                 val result = if (silent) AppUpdateUiState.Idle else AppUpdateUiState.UpToDate
-                _state.value = result
+                if (!silent || showDialogIfAvailable) {
+                    _state.value = result
+                }
                 return result
             }
 
@@ -145,12 +160,21 @@ class AppUpdateManager(
                 forceUpdate = snapshot.getBoolean("forceUpdate") ?: false
             )
 
-            val result = if (isNewerVersion(release.versionCode, BuildConfig.VERSION_CODE.toLong())) {
-                AppUpdateUiState.Available(release)
+            val isNewer = isNewerVersion(release.versionCode, BuildConfig.VERSION_CODE.toLong())
+            _availableRelease.value = if (isNewer) release else null
+
+            val result = if (isNewer) {
+                if (showDialogIfAvailable || !silent || release.forceUpdate) {
+                    AppUpdateUiState.Available(release)
+                } else {
+                    _state.value
+                }
             } else {
                 if (silent) AppUpdateUiState.Idle else AppUpdateUiState.UpToDate
             }
-            _state.value = result
+            if (!silent || showDialogIfAvailable || (isNewer && release.forceUpdate)) {
+                _state.value = result
+            }
             result
         } catch (e: CancellationException) {
             throw e
@@ -161,7 +185,9 @@ class AppUpdateManager(
             } else {
                 AppUpdateUiState.Error("No se pudo verificar actualizaciones en este momento.")
             }
-            _state.value = result
+            if (!silent) {
+                _state.value = result
+            }
             result
         }
     }

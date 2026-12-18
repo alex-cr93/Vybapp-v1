@@ -66,6 +66,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -77,6 +78,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,9 +89,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -132,6 +137,7 @@ import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.ChatViewModel
 import com.example.ui.viewmodel.FeedViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -692,7 +698,11 @@ fun ContactsAndGroupSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vybColors = LocalVybColors.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { FocusRequester() }
+
     val lookupState by chatViewModel.lookupResult.collectAsStateWithLifecycle()
+    val directoryState by chatViewModel.directoryState.collectAsStateWithLifecycle()
 
     val uniqueContacts = remember(contacts) {
         UserRepository.deduplicateContacts(contacts)
@@ -703,54 +713,47 @@ fun ContactsAndGroupSheet(
     var groupTitle by remember { mutableStateOf("") }
     var groupUserQuery by remember { mutableStateOf("") }
     var selectedMembers by remember { mutableStateOf<Map<String, GroupMemberSelection>>(emptyMap()) }
-    var devicePhoneContacts by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var isLoadingDeviceContacts by remember { mutableStateOf(false) }
-    var hasLoadedDeviceContacts by remember { mutableStateOf(false) }
+    var hasContactsPermission by remember {
+        mutableStateOf(PermissionHelper.hasPermission(context, Manifest.permission.READ_CONTACTS))
+    }
     var showContactsDenialSheet by remember { mutableStateOf(false) }
 
-    fun loadDeviceContacts() {
-        isLoadingDeviceContacts = true
-        scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    val result = linkedMapOf<String, Pair<String, String>>()
-                    context.contentResolver.query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                        arrayOf(
-                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                            ContactsContract.CommonDataKinds.Phone.NUMBER
-                        ),
-                        null,
-                        null,
-                        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
-                    )?.use { cursor ->
-                        val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                        val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                        while (cursor.moveToNext() && result.size < 40) {
-                            val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
-                            val rawNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty().trim() else ""
-                            val digits = rawNum.filter { it.isDigit() }
-                            val normalized = if (digits.length >= 8) digits.takeLast(8) else ""
-                            if (name.isNotBlank() && normalized.length == 8 && normalized !in result) {
-                                result[normalized] = name to normalized
-                            }
-                        }
-                    }
-                    result.values.toList()
-                }.getOrDefault(emptyList())
-            }
-            devicePhoneContacts = loaded
-            hasLoadedDeviceContacts = true
-            isLoadingDeviceContacts = false
+    // Auto-load complete device phonebook on open when READ_CONTACTS is already granted
+    LaunchedEffect(hasContactsPermission) {
+        if (hasContactsPermission) {
+            chatViewModel.syncDeviceContacts(context, forceRefresh = false)
+        }
+    }
+
+    // Debounced automatic global directory lookup while typing (instant local filter always runs)
+    LaunchedEffect(searchInput, activeTab) {
+        if (activeTab != 0) return@LaunchedEffect
+        val trimmed = searchInput.trim()
+        if (trimmed.isBlank()) {
+            chatViewModel.clearDirectorySearch()
+            return@LaunchedEffect
+        }
+        val cleanLength = trimmed.removePrefix("@").filter { it.isLetterOrDigit() }.length
+        if (cleanLength < 2) return@LaunchedEffect
+        delay(380L)
+        if (directoryState.lastSearchedQuery != trimmed || directoryState.searchState == null) {
+            chatViewModel.searchDirectoryUnified(trimmed)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            chatViewModel.clearDirectorySearch()
         }
     }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasContactsPermission = granted
         if (granted) {
             scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.READ_CONTACTS) }
-            loadDeviceContacts()
+            chatViewModel.syncDeviceContacts(context, forceRefresh = true)
         } else {
             scope.launch {
                 val showSheet = PermissionHelper.recordDenialAndCheckShouldShowSheet(
@@ -764,16 +767,55 @@ fun ContactsAndGroupSheet(
         }
     }
 
-    val filteredSavedContacts = remember(uniqueContacts, searchInput) {
-        val q = searchInput.trim().lowercase()
-        val qDigits = q.filter { it.isDigit() }
-        if (q.isBlank()) uniqueContacts
-        else uniqueContacts.filter { c ->
-            c.displayName.lowercase().contains(q) ||
-                c.username.lowercase().contains(q.removePrefix("@")) ||
-                (qDigits.isNotEmpty() && c.sinpePhone.orEmpty().filter { it.isDigit() }.contains(qDigits))
+    val triggerExplicitSearch: () -> Unit = {
+        val trimmed = searchInput.trim()
+        keyboardController?.hide()
+        if (trimmed.isNotBlank()) {
+            chatViewModel.searchDirectoryUnified(trimmed)
+        } else {
+            chatViewModel.clearDirectorySearch()
         }
     }
+
+    // Complete split: "Ya están en VYB" vs "Contactos de tu teléfono / Invitar a VYB" (zero caps!)
+    val splitSections = remember(
+        uniqueContacts,
+        directoryState.deviceContacts,
+        directoryState.matchedByPhoneKey,
+        currentUser.userId
+    ) {
+        buildDirectorySections(
+            savedContacts = uniqueContacts,
+            deviceContacts = directoryState.deviceContacts,
+            matchedByPhoneKey = directoryState.matchedByPhoneKey,
+            currentUserId = currentUser.userId
+        )
+    }
+
+    val isSearchActive = searchInput.isNotBlank()
+    val filteredOnVyb = remember(splitSections.onVybContacts, searchInput) {
+        filterVybContactsLocal(splitSections.onVybContacts, searchInput)
+    }
+    val filteredInviteContacts = remember(splitSections.inviteDeviceContacts, searchInput) {
+        filterDeviceContactsLocal(splitSections.inviteDeviceContacts, searchInput)
+    }
+
+    val localMatchCount = filteredOnVyb.size + filteredInviteContacts.size
+    val localVybUidSet = remember(filteredOnVyb) {
+        filteredOnVyb.map { it.uid }.toSet()
+    }
+    val rawGlobalResults = (directoryState.searchState as? UiState.Success)?.data.orEmpty()
+    val displayedGlobalResults = remember(rawGlobalResults, localVybUidSet, localMatchCount) {
+        if (localMatchCount == 0) {
+            rawGlobalResults
+        } else {
+            rawGlobalResults.filter { it.uid !in localVybUidSet }
+        }
+    }
+    val isGlobalSearching = directoryState.searchState is UiState.Loading
+    val showTopProgressBar = isGlobalSearching ||
+        directoryState.isLoadingDeviceContacts ||
+        directoryState.isMatchingDirectory
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -791,282 +833,232 @@ fun ContactsAndGroupSheet(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxHeight(0.90f)
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Pinned top controls (Header + Tab switcher + Unified Search bar)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Directorio y Contactos",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cerrar")
-                    }
-                }
-
-                // Segmented M3 Pill Toggle: Contactos vs Crear Grupo (high-contrast in Light & Dark)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val isContactsSelected = activeTab == 0
-                        Surface(
-                            onClick = { activeTab = 0 },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isContactsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 44.dp)
-                                .testTag("tab_contacts_directory")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "Contactos",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isContactsSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = { activeTab = 1 },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (!isContactsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 44.dp)
-                                .testTag("tab_create_group")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "Crear Grupo",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (!isContactsSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (activeTab == 0) {
-                    // Unified Search Bar (44dp height, 12dp radius) filtering saved contacts + searching directory
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = vybColors.nestedSurface,
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Search,
-                                    contentDescription = null,
-                                    tint = vybColors.secondaryText,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (searchInput.isEmpty()) {
-                                        Text(
-                                            text = "Buscar @usuario, nombre o +506...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = vybColors.secondaryText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = searchInput,
-                                        onValueChange = {
-                                            searchInput = it
-                                            if (it.isBlank()) chatViewModel.clearLookup()
-                                        },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(
-                                            onSearch = {
-                                                if (searchInput.isNotBlank()) {
-                                                    chatViewModel.lookupUserExact(searchInput)
-                                                }
-                                            }
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("directory_search_input")
-                                    )
-                                }
-                                if (searchInput.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = {
-                                            searchInput = ""
-                                            chatViewModel.clearLookup()
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Limpiar búsqueda",
-                                            tint = vybColors.secondaryText,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = { chatViewModel.lookupUserExact(searchInput) },
-                            enabled = searchInput.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            modifier = Modifier
-                                .height(46.dp)
-                                .testTag("directory_search_button")
-                        ) {
-                            Text("Buscar", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Directorio y Contactos",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cerrar")
                         }
                     }
 
-                    // Frictionless Just-in-Time Phone Directory Sync (READ_CONTACTS requested only on tap)
+                    // Segmented M3 Pill Toggle: Contactos vs Crear Grupo
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = vybColors.nestedSurface,
-                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            val isContactsSelected = activeTab == 0
+                            Surface(
+                                onClick = { activeTab = 0 },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isContactsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("tab_contacts_directory")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PhoneAndroid,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "Contactos de tu teléfono",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = if (hasLoadedDeviceContacts) {
-                                                "${devicePhoneContacts.size} números listos para buscar en VYB"
-                                            } else {
-                                                "Busca amistades de tu agenda con un toque"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = vybColors.secondaryText
-                                        )
-                                    }
-                                }
-                                TextButton(
-                                    onClick = {
-                                        if (PermissionHelper.hasPermission(context, Manifest.permission.READ_CONTACTS)) {
-                                            loadDeviceContacts()
-                                        } else {
-                                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                                        }
-                                    },
-                                    enabled = !isLoadingDeviceContacts,
-                                    modifier = Modifier.testTag("directory_sync_phone_contacts_button")
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = if (isLoadingDeviceContacts) "Leyendo..." else if (hasLoadedDeviceContacts) "Actualizar" else "Explorar",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = "Contactos",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isContactsSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
-                            if (devicePhoneContacts.isNotEmpty()) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    devicePhoneContacts.take(8).forEach { (name, phone8) ->
-                                        InputChip(
-                                            selected = false,
-                                            onClick = {
-                                                searchInput = phone8
-                                                chatViewModel.lookupUserExact(phone8)
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = "$name · ${formatCostaRicaPhone(phone8) ?: phone8}",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                        )
-                                    }
+                            Surface(
+                                onClick = { activeTab = 1 },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (!isContactsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("tab_create_group")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Crear Grupo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (!isContactsSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
 
+                    if (activeTab == 0) {
+                        // Unified Search Bar (instant local filtering + global VYB lookup)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = vybColors.nestedSurface,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isSearchActive) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    } else {
+                                        vybColors.hairlineBorder
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = if (isSearchActive) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            vybColors.secondaryText
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (searchInput.isEmpty()) {
+                                            Text(
+                                                text = "Nombre, @usuario o teléfono...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = vybColors.secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = searchInput,
+                                            onValueChange = { next ->
+                                                searchInput = next
+                                                if (next.isBlank()) {
+                                                    chatViewModel.clearDirectorySearch()
+                                                }
+                                            },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = { triggerExplicitSearch() }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(searchFocusRequester)
+                                                .testTag("directory_search_input")
+                                        )
+                                    }
+                                    if (searchInput.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                searchInput = ""
+                                                chatViewModel.clearDirectorySearch()
+                                            },
+                                            modifier = Modifier.testTag("directory_search_clear_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Limpiar búsqueda",
+                                                tint = vybColors.secondaryText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = { triggerExplicitSearch() },
+                                enabled = searchInput.isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("directory_search_button")
+                            ) {
+                                if (isGlobalSearching) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Text("Buscar", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        if (showTopProgressBar) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+                if (activeTab == 0) {
                     if (showContactsDenialSheet) {
                         PermissionDenialBottomSheet(
                             feature = PermissionFeature.CONTACTS,
@@ -1078,485 +1070,571 @@ fun ContactsAndGroupSheet(
                         )
                     }
 
-                    when (val l = lookupState) {
-                        UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-                        is UiState.Error -> Text(l.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        is UiState.Success -> {
-                            val found = l.data
-                            if (found == null) {
-                                Text(
-                                    "No encontramos ninguna cuenta exacta en el directorio con ese dato.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText
-                                )
-                            } else {
-                                val isAlreadyContact = remember(uniqueContacts, found.uid) {
-                                    uniqueContacts.any { it.contactUid == found.uid }
+                    // Single fluid LazyColumn rendering ALL contacts without truncation
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("directory_contacts_lazy_list"),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Sync status or one-tap permission card
+                        item(key = "device_sync_banner") {
+                            DeviceSyncBannerCard(
+                                hasPermission = hasContactsPermission,
+                                totalSyncedCount = directoryState.deviceContacts.size,
+                                isLoading = directoryState.isLoadingDeviceContacts,
+                                isMatchingDirectory = directoryState.isMatchingDirectory,
+                                onActionClick = {
+                                    if (PermissionHelper.hasPermission(context, Manifest.permission.READ_CONTACTS)) {
+                                        hasContactsPermission = true
+                                        chatViewModel.syncDeviceContacts(context, forceRefresh = true)
+                                    } else {
+                                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    }
                                 }
-                                Card(
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            )
+                        }
+
+                        if (!isSearchActive) {
+                            // BROWSE MODE: Section 1 — "Ya están en VYB"
+                            item(key = "header_on_vyb") {
+                                DirectorySectionHeader(
+                                    title = "Ya están en VYB",
+                                    count = splitSections.onVybContacts.size,
+                                    subtitle = "Contactos guardados y amistades de tu agenda en VYB"
+                                )
+                            }
+
+                            if (splitSections.onVybContacts.isEmpty()) {
+                                item(key = "empty_on_vyb") {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = vybColors.nestedSurface,
+                                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable {
-                                                    onOpenContactProfile(found.uid, found.displayName, found.username, found.avatarUrl)
-                                                }
+                                        Text(
+                                            text = if (directoryState.isLoadingDeviceContacts || directoryState.isMatchingDirectory) {
+                                                "Buscando quién de tu agenda ya tiene cuenta en VYB..."
+                                            } else {
+                                                "Aún no tienes contactos en VYB. Busca arriba por nombre, @usuario o teléfono."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = vybColors.secondaryText,
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(
+                                    items = splitSections.onVybContacts,
+                                    key = { "vyb_${it.uid}" }
+                                ) { item ->
+                                    VybRegisteredContactRow(
+                                        item = item,
+                                        onOpenProfile = {
+                                            onOpenContactProfile(
+                                                item.uid,
+                                                item.displayName,
+                                                item.username,
+                                                item.avatarUrl
+                                            )
+                                        },
+                                        onOpenChat = {
+                                            if (!item.isSavedContact && item.directoryEntry != null) {
+                                                chatViewModel.saveContact(item.directoryEntry)
+                                            }
+                                            chatViewModel.startDirectChat(
+                                                currentUser = currentUser,
+                                                peerUid = item.uid,
+                                                peerName = item.displayName,
+                                                peerAvatar = item.avatarUrl
+                                            )
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            }
+
+                            // BROWSE MODE: Section 2 — "Contactos de tu teléfono / Invitar a VYB"
+                            if (hasContactsPermission || splitSections.inviteDeviceContacts.isNotEmpty()) {
+                                item(key = "header_invite_device") {
+                                    DirectorySectionHeader(
+                                        title = "Contactos de tu teléfono · Invitar a VYB",
+                                        count = splitSections.inviteDeviceContacts.size,
+                                        subtitle = "Recorre toda tu agenda e invita a quienes aún no están en VYB",
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
+
+                                if (splitSections.inviteDeviceContacts.isEmpty() && !directoryState.isLoadingDeviceContacts) {
+                                    item(key = "empty_invite_device") {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = vybColors.nestedSurface,
+                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            VybAvatar(avatarUrl = found.avatarUrl, displayName = found.displayName, size = 44.dp)
-                                            Spacer(Modifier.width(10.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(found.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = "Todos los números detectados en tu agenda ya están en VYB o no se encontraron números locales.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = vybColors.secondaryText,
+                                                modifier = Modifier.padding(14.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    items(
+                                        items = splitSections.inviteDeviceContacts,
+                                        key = { "invite_${it.canonicalPhoneKey}" }
+                                    ) { contact ->
+                                        DeviceInviteContactRow(
+                                            contact = contact,
+                                            onInviteClick = { shareVybInvite(context, contact.name) }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // ACTIVE SEARCH MODE: Section 1 — "En tus contactos"
+                            if (localMatchCount > 0) {
+                                item(key = "search_header_local") {
+                                    DirectorySectionHeader(
+                                        title = "En tus contactos",
+                                        count = localMatchCount,
+                                        subtitle = "Coincidencias instantáneas en VYB y en tu teléfono"
+                                    )
+                                }
+
+                                items(
+                                    items = filteredOnVyb,
+                                    key = { "search_vyb_${it.uid}" }
+                                ) { item ->
+                                    VybRegisteredContactRow(
+                                        item = item,
+                                        onOpenProfile = {
+                                            onOpenContactProfile(
+                                                item.uid,
+                                                item.displayName,
+                                                item.username,
+                                                item.avatarUrl
+                                            )
+                                        },
+                                        onOpenChat = {
+                                            if (!item.isSavedContact && item.directoryEntry != null) {
+                                                chatViewModel.saveContact(item.directoryEntry)
+                                            }
+                                            chatViewModel.startDirectChat(
+                                                currentUser = currentUser,
+                                                peerUid = item.uid,
+                                                peerName = item.displayName,
+                                                peerAvatar = item.avatarUrl
+                                            )
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+
+                                items(
+                                    items = filteredInviteContacts,
+                                    key = { "search_invite_${it.canonicalPhoneKey}" }
+                                ) { contact ->
+                                    DeviceInviteContactRow(
+                                        contact = contact,
+                                        onInviteClick = { shareVybInvite(context, contact.name) }
+                                    )
+                                }
+                            }
+
+                            // ACTIVE SEARCH MODE: Section 2 — "Resultados en VYB"
+                            item(key = "search_header_global") {
+                                DirectorySectionHeader(
+                                    title = "Resultados en VYB",
+                                    count = displayedGlobalResults.size,
+                                    subtitle = if (isGlobalSearching) {
+                                        "Consultando directorio global..."
+                                    } else {
+                                        "Directorio global por @usuario, nombre o teléfono"
+                                    },
+                                    modifier = Modifier.padding(top = if (localMatchCount > 0) 6.dp else 0.dp)
+                                )
+                            }
+
+                            when (val state = directoryState.searchState) {
+                                UiState.Loading -> {
+                                    item(key = "global_loading") {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = vybColors.nestedSurface,
+                                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp
+                                                )
                                                 Text(
-                                                    text = "@${found.username}",
+                                                    text = "Buscando \"${searchInput.trim()}\" en VYB...",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = vybColors.secondaryText
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                is UiState.Error -> {
+                                    item(key = "global_error") {
+                                        DirectoryGlobalErrorCard(
+                                            message = state.message,
+                                            onRetry = { triggerExplicitSearch() }
+                                        )
+                                    }
+                                }
+                                is UiState.Success -> {
+                                    if (displayedGlobalResults.isNotEmpty()) {
+                                        items(
+                                            items = displayedGlobalResults,
+                                            key = { "global_${it.uid}" }
+                                        ) { found ->
+                                            val isAlreadySaved = remember(uniqueContacts, found.uid) {
+                                                uniqueContacts.any { it.contactUid == found.uid }
+                                            }
+                                            GlobalDirectoryResultCard(
+                                                entry = found,
+                                                isAlreadyContact = isAlreadySaved,
+                                                onOpenProfile = {
+                                                    onOpenContactProfile(
+                                                        found.uid,
+                                                        found.displayName,
+                                                        found.username,
+                                                        found.avatarUrl
+                                                    )
+                                                },
+                                                onSaveContact = { chatViewModel.saveContact(found) },
+                                                onStartChat = {
+                                                    if (!isAlreadySaved) {
+                                                        chatViewModel.saveContact(found)
+                                                    }
+                                                    chatViewModel.startDirectChat(
+                                                        currentUser = currentUser,
+                                                        peerUid = found.uid,
+                                                        peerName = found.displayName,
+                                                        peerAvatar = found.avatarUrl
+                                                    )
+                                                    onDismiss()
+                                                },
+                                                onSendRequest = {
+                                                    chatViewModel.sendChatRequest(
+                                                        currentUser = currentUser,
+                                                        target = found,
+                                                        note = "",
+                                                        onSent = { onDismiss() }
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    } else if (localMatchCount == 0) {
+                                        item(key = "global_and_local_empty") {
+                                            DirectorySearchEmptyCard(
+                                                query = searchInput.trim(),
+                                                onSearchByUsername = {
+                                                    val clean = searchInput.trim().removePrefix("@")
+                                                    searchInput = "@$clean"
+                                                    runCatching { searchFocusRequester.requestFocus() }
+                                                },
+                                                onInviteToVyb = { shareVybInvite(context) }
+                                            )
+                                        }
+                                    } else {
+                                        item(key = "global_no_extra") {
+                                            Text(
+                                                text = "No se encontraron usuarios adicionales fuera de tus contactos.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = vybColors.secondaryText,
+                                                modifier = Modifier.padding(vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                null -> {
+                                    if (localMatchCount == 0) {
+                                        item(key = "global_hint_press_search") {
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = vybColors.nestedSurface,
+                                                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "Presiona \"Buscar\" para consultar en el directorio global de VYB.",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = vybColors.secondaryText,
+                                                    modifier = Modifier.padding(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "directory_bottom_spacer") {
+                            Spacer(Modifier.height(16.dp))
+                        }
+                    }
+                } else {
+                    // TAB 1: Crear Grupo (preserved intact with clean scrolling)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = groupTitle,
+                            onValueChange = { groupTitle = it.take(60) },
+                            label = { Text("Nombre del grupo") },
+                            placeholder = { Text("Ej. Viaje a Guanacaste") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("group_title_input"),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+
+                        if (selectedMembers.isNotEmpty()) {
+                            Text(
+                                text = "Integrantes seleccionados (${selectedMembers.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                selectedMembers.values.forEach { member ->
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { selectedMembers = selectedMembers - member.uid },
+                                        label = { Text(member.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        trailingIcon = {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = "Quitar integrante",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = groupUserQuery,
+                                onValueChange = { groupUserQuery = it },
+                                label = { Text("Agregar por @usuario o teléfono") },
+                                placeholder = { Text("@usuario") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        if (groupUserQuery.isNotBlank()) {
+                                            keyboardController?.hide()
+                                            chatViewModel.lookupUserExact(groupUserQuery)
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("group_user_search_input")
+                            )
+                            IconButton(
+                                onClick = {
+                                    keyboardController?.hide()
+                                    chatViewModel.lookupUserExact(groupUserQuery)
+                                },
+                                enabled = groupUserQuery.isNotBlank(),
+                                modifier = Modifier.testTag("group_user_search_button")
+                            ) {
+                                Icon(Icons.Filled.Search, contentDescription = "Buscar usuario para el grupo")
+                            }
+                        }
+
+                        when (val l = lookupState) {
+                            UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                            is UiState.Error -> Text(l.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            is UiState.Success -> {
+                                val found = l.data
+                                if (found == null) {
+                                    Text(
+                                        "No encontramos ninguna cuenta con ese dato.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = vybColors.secondaryText
+                                    )
+                                } else if (found.uid != currentUser.userId) {
+                                    val alreadySelected = found.uid in selectedMembers
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = vybColors.nestedSurface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            VybAvatar(avatarUrl = found.avatarUrl, displayName = found.displayName, size = 38.dp)
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(found.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Text("@${found.username}", style = MaterialTheme.typography.labelSmall, color = vybColors.secondaryText)
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    selectedMembers = if (alreadySelected) {
+                                                        selectedMembers - found.uid
+                                                    } else {
+                                                        selectedMembers + (
+                                                            found.uid to GroupMemberSelection(
+                                                                uid = found.uid,
+                                                                displayName = found.displayName,
+                                                                username = found.username,
+                                                                avatarUrl = found.avatarUrl
+                                                            )
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("group_lookup_toggle_button")
+                                            ) {
+                                                Text(if (alreadySelected) "Quitar" else "Agregar")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            null -> {}
+                        }
+
+                        Text("Tus contactos en VYB (puedes elegir varios):", style = MaterialTheme.typography.labelLarge)
+                        if (splitSections.onVybContacts.isEmpty()) {
+                            EmptyStateView(
+                                title = "Sin contactos en VYB",
+                                subtitle = "Busca personas arriba por @usuario o teléfono para sumarlas al grupo.",
+                                illustration = EmptyIllustrationKind.CONTACTS
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                splitSections.onVybContacts.forEach { c ->
+                                    val checked = c.uid in selectedMembers
+                                    val toggleMember = {
+                                        selectedMembers = if (checked) {
+                                            selectedMembers - c.uid
+                                        } else {
+                                            selectedMembers + (
+                                                c.uid to GroupMemberSelection(
+                                                    uid = c.uid,
+                                                    displayName = c.displayName,
+                                                    username = c.username,
+                                                    avatarUrl = c.avatarUrl
+                                                )
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (checked) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        border = BorderStroke(
+                                            width = if (checked) 1.25.dp else 0.75.dp,
+                                            color = if (checked) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable { toggleMember() }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 58.dp)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = checked,
+                                                onCheckedChange = { toggleMember() }
+                                            )
+                                            VybAvatar(avatarUrl = c.avatarUrl, displayName = c.displayName, size = 40.dp)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = c.displayName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "@${c.username}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            if (found.uid != currentUser.userId) {
-                                                if (isAlreadyContact) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = MaterialTheme.colorScheme.primaryContainer
-                                                    ) {
-                                                        Text(
-                                                            text = "Contacto",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    IconButton(
-                                                        onClick = { chatViewModel.saveContact(found) },
-                                                        modifier = Modifier
-                                                            .size(48.dp)
-                                                            .testTag("directory_save_contact_button")
-                                                    ) {
-                                                        Icon(Icons.Filled.PersonAdd, contentDescription = "Guardar contacto", tint = MaterialTheme.colorScheme.primary)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (found.uid != currentUser.userId) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Button(
-                                                    onClick = {
-                                                        if (!isAlreadyContact) {
-                                                            chatViewModel.saveContact(found)
-                                                        }
-                                                        chatViewModel.startDirectChat(
-                                                            currentUser = currentUser,
-                                                            peerUid = found.uid,
-                                                            peerName = found.displayName,
-                                                            peerAvatar = found.avatarUrl
-                                                        )
-                                                        onDismiss()
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier
-                                                        .weight(1.25f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("start_direct_chat_button")
-                                                ) {
-                                                    Icon(Icons.Filled.AddComment, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("Chatear", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                                }
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        chatViewModel.sendChatRequest(
-                                                            currentUser = currentUser,
-                                                            target = found,
-                                                            note = "",
-                                                            onSent = { onDismiss() }
-                                                        )
-                                                    },
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("send_chat_request_button")
-                                                ) {
-                                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text("Solicitud")
-                                                }
-                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                        null -> {}
-                    }
 
-                    HorizontalDivider(thickness = 1.dp, color = vybColors.hairlineBorder)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Mis contactos guardados",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = vybColors.nestedSurface,
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder)
-                        ) {
-                            Text(
-                                text = "${filteredSavedContacts.size}",
-                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                color = vybColors.secondaryText,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    if (filteredSavedContacts.isEmpty()) {
-                        EmptyStateView(
-                            title = if (searchInput.isBlank()) "Sin contactos guardados" else "Sin coincidencias locales",
-                            subtitle = if (searchInput.isBlank()) {
-                                "Busca personas arriba por @usuario o teléfono +506 para guardarlas aquí."
+                        VybPrimaryGradientButton(
+                            text = if (selectedMembers.isEmpty()) {
+                                "Crear chat grupal"
                             } else {
-                                "Presiona \"Buscar\" arriba para consultar el directorio global de VYB."
+                                "Crear chat grupal (${selectedMembers.size + 1} integrantes)"
                             },
-                            illustration = EmptyIllustrationKind.CONTACTS
-                        )
-                    } else {
-                        LazyColumn(
+                            enabled = groupTitle.isNotBlank() && selectedMembers.isNotEmpty(),
+                            onClick = {
+                                val members = selectedMembers.values.map {
+                                    Triple(it.uid, it.displayName, it.avatarUrl)
+                                }
+                                chatViewModel.createGroupChatWithMembers(currentUser, groupTitle, members)
+                                onDismiss()
+                            },
                             modifier = Modifier
-                                .heightIn(max = 280.dp)
-                                .testTag("saved_contacts_list"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 16.dp)
-                        ) {
-                            items(filteredSavedContacts, key = { it.contactUid }) { c ->
-                                val contactPhone = formatCostaRicaPhone(c.sinpePhone?.takeIf { it.isNotBlank() })
-
-                                Card(
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .clickable {
-                                            chatViewModel.startDirectChat(
-                                                currentUser = currentUser,
-                                                peerUid = c.contactUid,
-                                                peerName = c.displayName,
-                                                peerAvatar = c.avatarUrl
-                                            )
-                                            onDismiss()
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        VybAvatar(
-                                            avatarUrl = c.avatarUrl,
-                                            displayName = c.displayName,
-                                            size = 44.dp,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    onOpenContactProfile(c.contactUid, c.displayName, c.username, c.avatarUrl)
-                                                }
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = c.displayName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(
-                                                text = buildString {
-                                                    append("@${c.username}")
-                                                    if (!contactPhone.isNullOrBlank()) {
-                                                        append(" · ")
-                                                        append(contactPhone)
-                                                    }
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = vybColors.secondaryText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { chatViewModel.removeContact(c.contactUid) },
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.DeleteOutline,
-                                                contentDescription = "Eliminar contacto",
-                                                tint = vybColors.secondaryText
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = groupTitle,
-                        onValueChange = { groupTitle = it.take(60) },
-                        label = { Text("Nombre del grupo") },
-                        placeholder = { Text("Ej. Viaje a Guanacaste") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("group_title_input"),
-                        shape = RoundedCornerShape(16.dp)
-                    )
-
-                    if (selectedMembers.isNotEmpty()) {
-                        Text(
-                            text = "Integrantes seleccionados (${selectedMembers.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                            testTag = "create_group_submit_button"
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            selectedMembers.values.forEach { member ->
-                                InputChip(
-                                    selected = true,
-                                    onClick = { selectedMembers = selectedMembers - member.uid },
-                                    label = { Text(member.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    trailingIcon = {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = "Quitar integrante",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                )
-                            }
-                        }
                     }
-
-                    // Inline user search for adding any VYB user beyond saved contacts
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = groupUserQuery,
-                            onValueChange = { groupUserQuery = it },
-                            label = { Text("Agregar por @usuario o +506") },
-                            placeholder = { Text("@usuario") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("group_user_search_input")
-                        )
-                        IconButton(
-                            onClick = { chatViewModel.lookupUserExact(groupUserQuery) },
-                            enabled = groupUserQuery.isNotBlank(),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("group_user_search_button")
-                        ) {
-                            Icon(Icons.Filled.Search, contentDescription = "Buscar usuario para el grupo")
-                        }
-                    }
-
-                    when (val l = lookupState) {
-                        UiState.Loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
-                        is UiState.Error -> Text(l.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        is UiState.Success -> {
-                            val found = l.data
-                            if (found == null) {
-                                Text(
-                                    "No encontramos ninguna cuenta con ese dato.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText
-                                )
-                            } else if (found.uid != currentUser.userId) {
-                                val alreadySelected = found.uid in selectedMembers
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = vybColors.nestedSurface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        VybAvatar(avatarUrl = found.avatarUrl, displayName = found.displayName, size = 38.dp)
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(found.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                            Text("@${found.username}", style = MaterialTheme.typography.labelSmall, color = vybColors.secondaryText)
-                                        }
-                                        TextButton(
-                                            onClick = {
-                                                selectedMembers = if (alreadySelected) {
-                                                    selectedMembers - found.uid
-                                                } else {
-                                                    selectedMembers + (
-                                                        found.uid to GroupMemberSelection(
-                                                            uid = found.uid,
-                                                            displayName = found.displayName,
-                                                            username = found.username,
-                                                            avatarUrl = found.avatarUrl
-                                                        )
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("group_lookup_toggle_button")
-                                        ) {
-                                            Text(if (alreadySelected) "Quitar" else "Agregar")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        null -> {}
-                    }
-
-                    Text("Tus contactos guardados (puedes elegir varios):", style = MaterialTheme.typography.labelLarge)
-                    if (uniqueContacts.isEmpty()) {
-                        EmptyStateView(
-                            title = "Sin contactos guardados",
-                            subtitle = "Busca personas arriba por @usuario para sumarlas al grupo.",
-                            illustration = EmptyIllustrationKind.CONTACTS
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 220.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(uniqueContacts, key = { it.contactUid }) { c ->
-                                val checked = c.contactUid in selectedMembers
-                                val toggleMember = {
-                                    selectedMembers = if (checked) {
-                                        selectedMembers - c.contactUid
-                                    } else {
-                                        selectedMembers + (
-                                            c.contactUid to GroupMemberSelection(
-                                                uid = c.contactUid,
-                                                displayName = c.displayName,
-                                                username = c.username,
-                                                avatarUrl = c.avatarUrl
-                                            )
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = if (checked) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    border = BorderStroke(
-                                        width = if (checked) 1.25.dp else 0.75.dp,
-                                        color = if (checked) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .clickable { toggleMember() }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 58.dp)
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { toggleMember() }
-                                        )
-                                        VybAvatar(avatarUrl = c.avatarUrl, displayName = c.displayName, size = 40.dp)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = c.displayName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "@${c.username}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    VybPrimaryGradientButton(
-                        text = if (selectedMembers.isEmpty()) {
-                            "Crear chat grupal"
-                        } else {
-                            "Crear chat grupal (${selectedMembers.size + 1} integrantes)"
-                        },
-                        enabled = groupTitle.isNotBlank() && selectedMembers.isNotEmpty(),
-                        onClick = {
-                            val members = selectedMembers.values.map {
-                                Triple(it.uid, it.displayName, it.avatarUrl)
-                            }
-                            chatViewModel.createGroupChatWithMembers(currentUser, groupTitle, members)
-                            onDismiss()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp),
-                        testTag = "create_group_submit_button"
-                    )
                 }
             }
         }

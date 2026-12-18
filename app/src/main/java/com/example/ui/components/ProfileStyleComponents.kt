@@ -524,6 +524,7 @@ fun ProfileMediaCoverBanner(
     editable: Boolean = false,
     onEditClick: () -> Unit = {},
     onSettingsClick: (() -> Unit)? = null,
+    showSettingsUpdateBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -808,10 +809,26 @@ fun ProfileMediaCoverBanner(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Settings,
-                                    contentDescription = "Configuración",
+                                    contentDescription = if (showSettingsUpdateBadge) {
+                                        "Configuración — nueva actualización disponible"
+                                    } else {
+                                        "Configuración"
+                                    },
                                     tint = Color.White,
                                     modifier = Modifier.size(19.dp)
                                 )
+                                if (showSettingsUpdateBadge) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 5.dp, end = 5.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .border(1.5.dp, Color.Black.copy(alpha = 0.72f), CircleShape)
+                                            .testTag("profile_settings_update_badge")
+                                    )
+                                }
                             }
                         }
                     }

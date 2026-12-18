@@ -898,7 +898,7 @@ fun HomeFeedScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StoryViewerDialog(
+internal fun StoryViewerDialog(
     stories: List<Story>,
     startIndex: Int,
     currentUserId: String,

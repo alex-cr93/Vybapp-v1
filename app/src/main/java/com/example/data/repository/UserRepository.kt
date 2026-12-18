@@ -34,6 +34,7 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -233,7 +234,7 @@ class UserRepository(
         val cleanUser = normalizeUsername(rawUsername)
         val trimmedPhoneInput = rawPhone?.trim().orEmpty()
         val cleanPhone = normalizeCrPhone(rawPhone)
-        val cleanStatus = quickStatus.trim().ifBlank { "Disponible" }.take(40)
+        val cleanStatus = com.example.ui.components.normalizeQuickStatusForStorage(quickStatus)
         val cleanBank = sinpeBank.trim().take(60)
         val cleanEmail = email?.trim()?.lowercase()?.take(120)?.takeIf { it.isNotBlank() }
         var publicPath = "users_public/unauthenticated"
@@ -1176,9 +1177,10 @@ class UserRepository(
 
     suspend fun updateQuickStatus(status: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val cleanStatus = com.example.ui.components.normalizeQuickStatusForStorage(status)
         return try {
             db.collection("users_public").document(uid)
-                .update(mapOf("quickStatus" to status, "updatedAt" to FieldValue.serverTimestamp()))
+                .update(mapOf("quickStatus" to cleanStatus, "updatedAt" to FieldValue.serverTimestamp()))
                 .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1621,23 +1623,79 @@ class UserRepository(
     }
 
     suspend fun lookupDirectoryExact(query: String): Result<DirectoryEntry?> {
+        return searchDirectoryUnified(query).map { it.firstOrNull() }
+    }
+
+    /**
+     * Searches the global `directory_lookup` index using normalized phone and username/name
+     * candidate keys in parallel while strictly honoring existing `allow get` Firestore rules.
+     */
+    suspend fun searchDirectoryUnified(query: String): Result<List<DirectoryEntry>> {
         return try {
             requireUserId()
-            val trimmed = query.trim()
-            if (trimmed.isBlank()) return Result.success(null)
+            val candidateKeys = buildDirectorySearchKeys(query)
+            if (candidateKeys.isEmpty()) return Result.success(emptyList())
 
-            val phoneDigits = normalizeCrPhone(trimmed)
-            val key = if (phoneDigits != null) {
-                "phone_$phoneDigits"
-            } else {
-                val userClean = normalizeUsername(trimmed)
-                if (userClean.length < 3) return Result.success(null)
-                "user_$userClean"
+            val found = coroutineScope {
+                candidateKeys.map { key ->
+                    async {
+                        val snap = db.collection("directory_lookup").document(key).get().await()
+                        snap.toObject(
+                            DirectoryEntry::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                }.awaitAll()
+            }.filterNotNull().distinctBy { it.uid }
+
+            Result.success(found)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "directory_lookup")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Checks normalized device phone keys against `directory_lookup/phone_<key>` in bounded
+     * concurrent batches so large phonebooks resolve rapidly without exceeding concurrency limits.
+     */
+    suspend fun matchDevicePhonesInDirectory(
+        phoneKeys: List<String>
+    ): Result<Map<String, DirectoryEntry>> {
+        return try {
+            requireUserId()
+            val validKeys = phoneKeys
+                .map { it.trim() }
+                .filter { it.matches(PHONE_KEY_REGEX) }
+                .distinct()
+            if (validKeys.isEmpty()) return Result.success(emptyMap())
+
+            val matched = linkedMapOf<String, DirectoryEntry>()
+            for (batch in validKeys.chunked(15)) {
+                val batchResults = coroutineScope {
+                    batch.map { phoneKey ->
+                        async {
+                            val snap = runCatching {
+                                db.collection("directory_lookup")
+                                    .document("phone_$phoneKey")
+                                    .get()
+                                    .await()
+                            }.getOrNull()
+                            val entry = snap?.toObject(
+                                DirectoryEntry::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                            if (entry != null) phoneKey to entry else null
+                        }
+                    }.awaitAll()
+                }
+                batchResults.filterNotNull().forEach { (key, entry) ->
+                    matched[key] = entry
+                }
             }
-
-            val snap = db.collection("directory_lookup").document(key).get().await()
-            val entry = snap.toObject(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            Result.success(entry)
+            Result.success(matched)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1979,18 +2037,149 @@ class UserRepository(
     }
 
     companion object {
+        private val DIACRITICS_REGEX = Regex("\\p{Mn}+")
+        private val PHONE_KEY_REGEX = Regex("^[0-9]{8,15}$")
+        private val VALID_LOOKUP_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+
+        fun stripAccents(raw: String): String {
+            if (raw.isBlank()) return ""
+            return Normalizer.normalize(raw, Normalizer.Form.NFD)
+                .replace(DIACRITICS_REGEX, "")
+                .lowercase()
+        }
+
         fun normalizeUsername(raw: String): String =
-            raw.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
+            stripAccents(raw).trim().removePrefix("@").replace(Regex("[^a-z0-9_]"), "")
 
         fun normalizeCrPhone(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
-            val digits = raw.filter { it.isDigit() }
+            var digits = raw.filter { it.isDigit() }
+            if (digits.startsWith("00") && digits.length > 10) {
+                digits = digits.substring(2)
+            }
             val eight = when {
                 digits.length == 11 && digits.startsWith("506") -> digits.substring(3)
                 digits.length == 8 -> digits
                 else -> return null
             }
             return if (eight.length == 8) eight else null
+        }
+
+        /**
+         * Normalizes any phone string ignoring spaces, dashes, parentheses, dots, `+`,
+         * and country-code prefixes (`+506`, `00506`, `506`, etc.) into a canonical
+         * comparison key. Costa Rican numbers always normalize to 8 local digits.
+         */
+        fun extractCanonicalPhoneKey(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val cr8 = normalizeCrPhone(raw)
+            if (cr8 != null) return cr8
+            var digits = raw.filter { it.isDigit() }
+            if (digits.startsWith("00") && digits.length > 9) {
+                digits = digits.substring(2)
+            }
+            return if (digits.length in 7..15) digits else null
+        }
+
+        /**
+         * Builds normalized phone lookup keys (without the `phone_` prefix) for matching
+         * against `directory_lookup/phone_<key>`.
+         */
+        fun buildPhoneLookupDigits(raw: String?): List<String> {
+            val canonical = extractCanonicalPhoneKey(raw) ?: return emptyList()
+            val out = linkedSetOf<String>()
+            if (canonical.matches(PHONE_KEY_REGEX)) {
+                out.add(canonical)
+            }
+            if (canonical.length > 8) {
+                val tail8 = canonical.takeLast(8)
+                if (tail8.matches(PHONE_KEY_REGEX)) {
+                    out.add(tail8)
+                }
+            }
+            return out.toList()
+        }
+
+        /**
+         * Generates up to 5 safe `directory_lookup` document IDs for a search query by
+         * phone number, `@username`, or display-name tokens (accent-insensitive).
+         */
+        fun buildDirectorySearchKeys(query: String): List<String> {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) return emptyList()
+
+            val keys = linkedSetOf<String>()
+            val hasLetters = trimmed.any { it.isLetter() }
+            val queryDigits = trimmed.filter { it.isDigit() }
+
+            // 1. Phone candidates (handles "8888-8888", "88888888", "+506 8888 8888", "(506) 8888-8888", etc.)
+            if (!trimmed.startsWith("@") && (!hasLetters || queryDigits.length >= 8)) {
+                buildPhoneLookupDigits(trimmed).forEach { digits ->
+                    keys.add("phone_$digits")
+                }
+            }
+
+            // 2. Username / display-name candidates (accent-free)
+            if (hasLetters || trimmed.startsWith("@")) {
+                val cleaned = stripAccents(trimmed).removePrefix("@").trim()
+                val compact = cleaned.replace(Regex("[^a-z0-9_]"), "").take(30)
+                if (compact.length >= 3) {
+                    keys.add("user_$compact")
+                }
+                val underscored = cleaned.replace(Regex("[^a-z0-9]+"), "_").trim('_').take(30)
+                if (underscored.length >= 3) {
+                    keys.add("user_$underscored")
+                }
+                val tokens = cleaned.split(Regex("[^a-z0-9_]+")).filter { it.length >= 3 }
+                if (tokens.size >= 2) {
+                    val joinedFirstTwo = "${tokens[0]}_${tokens[1]}".take(30)
+                    keys.add("user_$joinedFirstTwo")
+                    keys.add("user_${tokens[0].take(30)}")
+                }
+            }
+
+            return keys
+                .filter { it.matches(VALID_LOOKUP_ID_REGEX) }
+                .take(5)
+        }
+
+        fun textMatchesQuery(candidate: String?, query: String): Boolean {
+            if (candidate.isNullOrBlank()) return false
+            val q = stripAccents(query.trim()).removePrefix("@")
+            if (q.isBlank()) return true
+            return stripAccents(candidate).contains(q)
+        }
+
+        fun phoneMatchesQuery(
+            contactRawPhone: String?,
+            contactCanonicalKey: String?,
+            query: String
+        ): Boolean {
+            val qDigits = query.filter { it.isDigit() }
+            if (qDigits.length < 2) return false
+
+            val contactDigits = contactRawPhone.orEmpty().filter { it.isDigit() }
+            val canonical = contactCanonicalKey ?: extractCanonicalPhoneKey(contactRawPhone).orEmpty()
+            if (contactDigits.isEmpty() && canonical.isEmpty()) return false
+
+            val qVariants = buildSet {
+                add(qDigits)
+                val qStripped00 = if (qDigits.startsWith("00") && qDigits.length > 4) qDigits.substring(2) else qDigits
+                add(qStripped00)
+                if (qStripped00.startsWith("506") && qStripped00.length >= 5) {
+                    add(qStripped00.substring(3))
+                }
+                extractCanonicalPhoneKey(query)?.let { add(it) }
+            }.filter { it.length >= 2 }
+
+            val targetVariants = buildSet {
+                if (contactDigits.isNotEmpty()) add(contactDigits)
+                if (canonical.isNotEmpty()) add(canonical)
+                if (canonical.length == 8) add("506$canonical")
+                if (contactDigits.length > 8) add(contactDigits.takeLast(8))
+            }
+
+            return qVariants.any { qv -> targetVariants.any { tv -> tv.contains(qv) } }
         }
 
         fun normalizeBlockedPhoneDigits(raw: String?): String? {

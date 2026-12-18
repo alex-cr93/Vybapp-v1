@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -173,9 +174,11 @@ class VybOverhaulAndBugfixTest : BaseRobolectricTest() {
 
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("settings_brand_footer"))
         composeRule.onNodeWithTag("settings_brand_footer").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_current_version_label").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_check_updates_button").assertIsDisplayed()
         composeRule.onNodeWithText("VYB — Conecta · Comparte · Vibra").assertIsDisplayed()
         composeRule.onNodeWithText("Buscar actualizaciones").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("settings_update_available_banner").assertCountEquals(0)
     }
 
     @Test

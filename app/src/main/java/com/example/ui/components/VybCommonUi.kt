@@ -159,13 +159,31 @@ class CostaRicaPhoneVisualTransformation : VisualTransformation {
     }
 }
 
+const val CLEARED_QUICK_STATUS_SENTINEL = " "
+const val MAX_QUICK_STATUS_LENGTH = 40
+
 /**
- * Resolves the visible status capsule for a user:
- * - Manual statuses other than "Disponible" (e.g. "En foco", "En camino", "En casa", "Libre hoy")
- *   are preserved whenever chosen.
- * - "Disponible" (or blank default) is NEVER rendered statically: it appears ONLY when
- *   the user is actively online in Firebase and their online visibility permits it.
- *   When offline, returns null so the badge is completely omitted without empty spacing.
+ * Normalizes a free-text status before saving to Firestore so it always satisfies
+ * the 1..40 char rule while representing a cleared/empty state cleanly as a single space.
+ */
+fun normalizeQuickStatusForStorage(raw: String): String {
+    val cleaned = raw
+        .replace(Regex("[\\r\\n]+"), " ")
+        .trim()
+        .take(MAX_QUICK_STATUS_LENGTH)
+    return if (cleaned.isBlank()) CLEARED_QUICK_STATUS_SENTINEL else cleaned
+}
+
+/**
+ * Extracts user-visible free-text status from stored value; blank/sentinel values become empty.
+ */
+fun extractDisplayQuickStatus(raw: String?): String = raw?.trim().orEmpty()
+
+/**
+ * Resolves the visible status text for a user:
+ * - Cleared/blank status returns null so no badge or stale default is displayed.
+ * - Custom free-text statuses are returned as written.
+ * - Legacy "Disponible" is only shown when the user is actively online and visibility permits it.
  */
 fun resolveVisibleUserStatus(
     user: PublicUser?,
@@ -173,9 +191,9 @@ fun resolveVisibleUserStatus(
     isSelf: Boolean = false
 ): String? {
     if (user == null) return null
-    val raw = user.quickStatus?.trim().orEmpty()
-    val isDisponibleOrBlank = raw.isBlank() || raw.equals("disponible", ignoreCase = true)
-    if (!isDisponibleOrBlank) {
+    val raw = extractDisplayQuickStatus(user.quickStatus)
+    if (raw.isBlank()) return null
+    if (!raw.equals("disponible", ignoreCase = true)) {
         return raw
     }
     if (user.isOnline != true || user.presenceVisible == false) return null
@@ -295,6 +313,7 @@ fun VybAvatar(
     displayName: String,
     size: Dp = 44.dp,
     showGradientRing: Boolean = false,
+    showStoryRing: Boolean = false,
     isVerified: Boolean = false,
     statusText: String? = null,
     showStatusDot: Boolean = false,
@@ -317,6 +336,10 @@ fun VybAvatar(
 
     Box(modifier = modifier.size(size)) {
         val outerMod = when {
+            showStoryRing -> Modifier
+                .fillMaxSize()
+                .border(2.25.dp, vybColors.horizontalAccentBrush, CircleShape)
+                .padding(3.dp)
             dynamicRingColor != null -> Modifier
                 .fillMaxSize()
                 .border(2.dp, dynamicRingColor, CircleShape)
@@ -327,7 +350,7 @@ fun VybAvatar(
                 .padding(3.dp)
             else -> Modifier
                 .fillMaxSize()
-                .border(1.dp, vybColors.hairlineBorder, CircleShape)
+                .border(0.75.dp, vybColors.hairlineBorder.copy(alpha = 0.7f), CircleShape)
         }
 
         val currentDecodedBitmap = if (avatarUrl != null && avatarUrl.startsWith("data:image")) {
