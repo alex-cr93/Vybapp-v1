@@ -1886,7 +1886,7 @@ class ChatRepository(
     }
 
     suspend fun explodeBombMessage(chatId: String, message: ChatMessage): Result<Unit> {
-        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         val chatRef = db.collection("chats").document(chatId)
         val msgRef = chatRef.collection("messages").document(message.id)
         com.example.core.BitmapMemoryCache.evictAllForMedia(
@@ -1909,12 +1909,35 @@ class ChatRepository(
                         kotlin.math.abs(lastTs.seconds - message.createdAt.seconds) <= 2L
                     )
                 if (isLikelyLast) {
-                    chatRef.update(
+                    val remainingSnaps = chatRef.collection("messages")
+                        .whereArrayContains("participantUids", uid)
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(5L)
+                        .get()
+                        .await()
+                    val previousMsg = remainingSnaps.documents
+                        .mapNotNull { doc ->
+                            runCatching {
+                                doc.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            }.getOrNull()
+                        }
+                        .firstOrNull { it.id != message.id && it.messageType != "bomb_destroyed_ghost" }
+
+                    val updates = if (previousMsg != null) {
+                        buildMap<String, Any> {
+                            put("lastMessageText", formatRemainingMessagePreview(previousMsg).take(300))
+                            put("lastMessageSenderId", previousMsg.senderId.take(128))
+                            previousMsg.createdAt?.let { put("lastMessageAt", it) }
+                            put("updatedAt", FieldValue.serverTimestamp())
+                        }
+                    } else {
                         mapOf(
-                            "lastMessageText" to "💣 Mensaje autodestruido",
+                            "lastMessageText" to "",
+                            "lastMessageSenderId" to "",
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    }
+                    chatRef.update(updates).await()
                 }
             } catch (_: Exception) {
             }
@@ -1924,6 +1947,26 @@ class ChatRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "chats/$chatId/messages/${message.id}")
             Result.failure(e)
+        }
+    }
+
+    private fun formatRemainingMessagePreview(msg: ChatMessage): String {
+        if (msg.deletedForEveryone == true) return "Mensaje eliminado"
+        return when (msg.messageType) {
+            "media" -> if (msg.mediaType == "video") {
+                msg.text.trim().ifBlank { "🎬 Vídeo" }
+            } else {
+                msg.text.trim().ifBlank { "📷 Foto" }
+            }
+            "audio" -> "🎙️ Nota de voz"
+            "document" -> "📄 ${msg.documentName?.trim()?.ifBlank { null } ?: "Documento"}"
+            "location" -> "📍 ${msg.locationLabel?.trim()?.ifBlank { null } ?: "Ubicación"}"
+            "contact" -> "👤 ${msg.sharedContactName?.trim()?.ifBlank { null } ?: "Contacto"}"
+            "poll" -> "📊 ${msg.pollQuestion?.trim()?.ifBlank { null } ?: "Encuesta"}"
+            "sinpe" -> "💸 Cuenta compartida"
+            "bill_split" -> "🧾 ${msg.billSplitTitle?.trim()?.ifBlank { null } ?: "Dividir cuenta"}"
+            "buzz" -> msg.text.trim().ifBlank { "⚡ Bip" }
+            else -> msg.text.trim()
         }
     }
 

@@ -329,7 +329,7 @@ class ProfileViewModel(
                     )
                     if (prepared.isFailure) {
                         _actionMessage.value = prepared.exceptionOrNull()?.localizedMessage
-                            ?: "No se pudo optimizar el video de portada."
+                            ?: "No se pudo optimizar tu Portada Live."
                         return@launch
                     }
                     val payload = prepared.getOrThrow()
@@ -339,7 +339,7 @@ class ProfileViewModel(
                     )
                     if (uploadRes.isFailure) {
                         _actionMessage.value = uploadRes.exceptionOrNull()?.localizedMessage
-                            ?: "No se pudo subir el video de portada."
+                            ?: "No se pudo subir tu Portada Live."
                         return@launch
                     }
                     val newVideoId = uploadRes.getOrThrow()
@@ -351,17 +351,17 @@ class ProfileViewModel(
                         if (!previousVideoMediaId.isNullOrBlank() && previousVideoMediaId != newVideoId) {
                             userRepository.deletePublicMediaBestEffort(previousVideoMediaId)
                         }
-                        _actionMessage.value = "Video de portada actualizado (bucle hasta 10 s)."
+                        _actionMessage.value = "Portada Live actualizada (bucle hasta 10 s)."
                     } else {
                         userRepository.deletePublicMediaBestEffort(newVideoId)
                         _actionMessage.value = saveRes.exceptionOrNull()?.localizedMessage
-                            ?: "No se pudo guardar el video de portada."
+                            ?: "No se pudo guardar tu Portada Live."
                     }
                 } else {
                     _coverUploadProgress.value = 0.35f
                     val dataUri = MediaUtils.compressCoverPhotoDataUri(context, uri)
                     if (dataUri == null) {
-                        _actionMessage.value = "No se pudo procesar la foto de portada."
+                        _actionMessage.value = "No se pudo procesar tu Portada Live."
                         return@launch
                     }
                     _coverUploadProgress.value = 0.80f
@@ -373,10 +373,10 @@ class ProfileViewModel(
                         if (!previousVideoMediaId.isNullOrBlank()) {
                             userRepository.deletePublicMediaBestEffort(previousVideoMediaId)
                         }
-                        _actionMessage.value = "Portada actualizada correctamente."
+                        _actionMessage.value = "Portada Live actualizada correctamente."
                     } else {
                         _actionMessage.value = res.exceptionOrNull()?.localizedMessage
-                            ?: "No se pudo actualizar la portada."
+                            ?: "No se pudo actualizar tu Portada Live."
                     }
                 }
             } finally {

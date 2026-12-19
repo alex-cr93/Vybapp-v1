@@ -1,12 +1,16 @@
 package com.example
 
 import android.Manifest
+import android.app.Application
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -153,6 +157,7 @@ import com.example.core.FirebaseAppDistributionUpdater
 import com.example.core.FirebaseInitStatus
 import com.example.core.NotificationHelper
 import com.example.core.NotificationNavTarget
+import com.example.core.OfflineMessageOutboxStore
 import com.example.core.PermissionDenialBottomSheet
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
@@ -181,6 +186,7 @@ import com.example.ui.components.VybLogoBadge
 import com.example.ui.screens.AssistantModal
 import com.example.ui.screens.AssistantToolTab
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ActiveCallFloatingBar
 import com.example.ui.screens.CallModal
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatsScreen
@@ -202,6 +208,7 @@ import com.example.ui.viewmodel.ChatViewModel
 import com.example.ui.viewmodel.FeedViewModel
 import com.example.ui.viewmodel.ProfileViewModel
 import com.example.ui.viewmodel.RegistrationViewModel
+import com.example.ui.viewmodel.SpectrumViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -271,17 +278,44 @@ private data class InAppNotificationBannerData(
     val body: String,
     val channelType: String,
     val targetChatId: String? = null,
-    val openRequestsTab: Boolean = false
+    val openRequestsTab: Boolean = false,
+    val avatarUrl: String? = null
 )
 
 class MainActivity : ComponentActivity() {
 
     private var pendingNavTarget by mutableStateOf<NotificationNavTarget?>(null)
     private var permissionCheckNonce by mutableIntStateOf(0)
+    private var isInPipMode by mutableStateOf(false)
+    @Volatile
+    private var hasActiveCallForPip: Boolean = false
 
     override fun onResume() {
         super.onResume()
         permissionCheckNonce++
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            isInPipMode = isInPictureInPictureMode
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (hasActiveCallForPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(9, 16))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -360,7 +394,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 preferencesStore = preferencesStore,
                                 pendingNavTarget = pendingNavTarget,
-                                onConsumeNavTarget = { pendingNavTarget = null }
+                                onConsumeNavTarget = { pendingNavTarget = null },
+                                isInPipMode = isInPipMode,
+                                onPipEligibleCallChanged = { eligible -> hasActiveCallForPip = eligible }
                             )
                         }
                     }
@@ -403,7 +439,9 @@ private fun VybReadyAppContent(
     onSelectTheme: (ThemeMode) -> Unit,
     preferencesStore: PreferencesStore,
     pendingNavTarget: NotificationNavTarget?,
-    onConsumeNavTarget: () -> Unit
+    onConsumeNavTarget: () -> Unit,
+    isInPipMode: Boolean = false,
+    onPipEligibleCallChanged: (Boolean) -> Unit = {}
 ) {
     val auth = remember { Firebase.auth }
     var currentFirebaseUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
@@ -440,7 +478,9 @@ private fun VybReadyAppContent(
                 preferencesStore = preferencesStore,
                 authViewModel = authViewModel,
                 pendingNavTarget = pendingNavTarget,
-                onConsumeNavTarget = onConsumeNavTarget
+                onConsumeNavTarget = onConsumeNavTarget,
+                isInPipMode = isInPipMode,
+                onPipEligibleCallChanged = onPipEligibleCallChanged
             )
         }
     }
@@ -585,7 +625,9 @@ private fun AuthenticatedVybShell(
     preferencesStore: PreferencesStore,
     authViewModel: AuthViewModel,
     pendingNavTarget: NotificationNavTarget?,
-    onConsumeNavTarget: () -> Unit
+    onConsumeNavTarget: () -> Unit,
+    isInPipMode: Boolean = false,
+    onPipEligibleCallChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -751,6 +793,8 @@ private fun AuthenticatedVybShell(
                         snackbarHostState = snackbarHostState,
                         pendingNavTarget = pendingNavTarget,
                         onConsumeNavTarget = onConsumeNavTarget,
+                        isInPipMode = isInPipMode,
+                        onPipEligibleCallChanged = onPipEligibleCallChanged,
                         onSignOut = { authViewModel.signOut(context) }
                     )
                 }
@@ -775,6 +819,8 @@ private fun VybMainScaffold(
     snackbarHostState: SnackbarHostState,
     pendingNavTarget: NotificationNavTarget?,
     onConsumeNavTarget: () -> Unit,
+    isInPipMode: Boolean = false,
+    onPipEligibleCallChanged: (Boolean) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val feedRepo = remember(db) { FeedRepository(db) }
@@ -791,14 +837,24 @@ private fun VybMainScaffold(
         }
     )
 
+    val outboxContext = LocalContext.current.applicationContext
     val chatViewModel: ChatViewModel = viewModel(
         key = "chat_${publicUser.userId}",
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                ChatViewModel(chatRepo, userRepo, publicUser.userId) as T
+                ChatViewModel(
+                    chatRepository = chatRepo,
+                    userRepository = userRepo,
+                    currentUserId = publicUser.userId,
+                    outboxStore = OfflineMessageOutboxStore(outboxContext, publicUser.userId)
+                ) as T
         }
     )
+
+    LaunchedEffect(isOnline) {
+        chatViewModel.onConnectivityChanged(isOnline)
+    }
 
     val callViewModel: CallViewModel = viewModel(
         key = "call_${publicUser.userId}",
@@ -818,6 +874,18 @@ private fun VybMainScaffold(
         }
     )
 
+    val spectrumViewModel: SpectrumViewModel = viewModel(
+        key = "spectrum_${publicUser.userId}",
+        factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                SpectrumViewModel(
+                    application = outboxContext as Application,
+                    currentUid = publicUser.userId
+                ) as T
+        }
+    )
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vybColors = LocalVybColors.current
@@ -829,10 +897,12 @@ private fun VybMainScaffold(
     val pendingRequestCount by chatViewModel.pendingIncomingCount.collectAsStateWithLifecycle()
     val incomingPendingRequests by chatViewModel.incomingPendingRequests.collectAsStateWithLifecycle()
     val chatRequestsState by chatViewModel.chatRequestsState.collectAsStateWithLifecycle()
+    val savedContacts by chatViewModel.contactsState.collectAsStateWithLifecycle()
     val chatError by chatViewModel.errorMessage.collectAsStateWithLifecycle()
     val chatActionMsg by chatViewModel.actionMessage.collectAsStateWithLifecycle()
     val feedError by feedViewModel.actionError.collectAsStateWithLifecycle()
     val feedActionMsg by feedViewModel.actionMessage.collectAsStateWithLifecycle()
+    val spectrumFeedback by spectrumViewModel.feedbackMessage.collectAsStateWithLifecycle()
     val selectedChat by chatViewModel.selectedChat.collectAsStateWithLifecycle()
     val sinpeConfetti by chatViewModel.sinpeConfettiTrigger.collectAsStateWithLifecycle()
     val activeCall by callViewModel.activeCall.collectAsStateWithLifecycle()
@@ -1203,6 +1273,14 @@ private fun VybMainScaffold(
         }
     }
 
+    LaunchedEffect(spectrumFeedback) {
+        val msg = spectrumFeedback
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            spectrumViewModel.clearFeedback()
+        }
+    }
+
     // Manage ringing, ringback, and end call tones
     LaunchedEffect(
         activeCall.session?.id,
@@ -1326,7 +1404,27 @@ private fun VybMainScaffold(
                 isBillSplit -> "sinpe"
                 else -> "chat"
             }
+            val isGroup = updatedUnreadChat.chatType == "group"
+            val senderUid = updatedUnreadChat.lastMessageSenderId
+                ?: ChatViewModel.resolvePeerUid(updatedUnreadChat, publicUser.userId)
+            val senderName = senderUid?.let { updatedUnreadChat.participantNames[it] }
+                ?.takeIf { it.isNotBlank() }
+                ?: title
+            val rawAvatarUrl = senderUid?.let { updatedUnreadChat.participantAvatars[it] }
+                ?.takeIf { it.isNotBlank() }
+                ?: ChatViewModel.resolvePeerAvatar(updatedUnreadChat, publicUser.userId)
+            val resolvedAvatarUrl = com.example.core.NotificationAvatarLoader.resolveAvatarUrlForSender(
+                context = context,
+                initialAvatarUrl = rawAvatarUrl,
+                senderUid = senderUid
+            )
             if (isNewEvent) {
+                val avatarBitmap = com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                    context = context,
+                    avatarUrl = resolvedAvatarUrl,
+                    displayName = senderName,
+                    senderUid = senderUid
+                )
                 NotificationHelper.showNotification(
                     context = context,
                     channelType = channelType,
@@ -1334,7 +1432,11 @@ private fun VybMainScaffold(
                     body = body,
                     notificationId = updatedUnreadChat.id.hashCode(),
                     targetChatId = updatedUnreadChat.id,
-                    unreadCount = totalChatBadges.toInt().coerceAtLeast(1)
+                    unreadCount = totalChatBadges.toInt().coerceAtLeast(1),
+                    senderAvatarBitmap = avatarBitmap,
+                    senderName = senderName,
+                    senderUid = senderUid,
+                    isGroupConversation = isGroup
                 )
             }
             if (isAppInForeground) {
@@ -1343,7 +1445,8 @@ private fun VybMainScaffold(
                     title = title,
                     body = body,
                     channelType = channelType,
-                    targetChatId = updatedUnreadChat.id
+                    targetChatId = updatedUnreadChat.id,
+                    avatarUrl = resolvedAvatarUrl
                 )
             }
         }
@@ -1365,14 +1468,28 @@ private fun VybMainScaffold(
             val isNewEvent = preferencesStore.markEventNotifiedIfNew(eventKey)
             val title = "Nueva solicitud de chat"
             val body = "${newReq.fromName} (@${newReq.fromUsername}) quiere chatear contigo"
+            val reqAvatarUrl = com.example.core.NotificationAvatarLoader.resolveAvatarUrlForSender(
+                context = context,
+                initialAvatarUrl = newReq.fromAvatarUrl,
+                senderUid = newReq.fromUid
+            )
             if (isNewEvent) {
+                val reqAvatarBitmap = com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                    context = context,
+                    avatarUrl = reqAvatarUrl,
+                    displayName = newReq.fromName,
+                    senderUid = newReq.fromUid
+                )
                 NotificationHelper.showNotification(
                     context = context,
                     channelType = "request",
                     title = title,
                     body = body,
                     notificationId = newReq.id.hashCode(),
-                    openRequestsTab = true
+                    openRequestsTab = true,
+                    senderAvatarBitmap = reqAvatarBitmap,
+                    senderName = newReq.fromName,
+                    senderUid = newReq.fromUid
                 )
             }
             if (isAppInForeground) {
@@ -1381,7 +1498,8 @@ private fun VybMainScaffold(
                     title = title,
                     body = body,
                     channelType = "request",
-                    openRequestsTab = true
+                    openRequestsTab = true,
+                    avatarUrl = reqAvatarUrl
                 )
             }
         }
@@ -1395,6 +1513,12 @@ private fun VybMainScaffold(
             if (privateUser?.callAlertsEnabled != false) {
                 val eventKey = "call_${sess.id}"
                 if (preferencesStore.markEventNotifiedIfNew(eventKey)) {
+                    val callerBitmap = com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                        context = context,
+                        avatarUrl = sess.callerAvatar,
+                        displayName = sess.callerName,
+                        senderUid = sess.callerId
+                    )
                     NotificationHelper.showIncomingCallNotification(
                         context = context,
                         callId = sess.id,
@@ -1402,7 +1526,8 @@ private fun VybMainScaffold(
                         callerAvatar = sess.callerAvatar,
                         callType = sess.callType,
                         isGroupCall = sess.groupCall,
-                        groupTitle = sess.groupTitle
+                        groupTitle = sess.groupTitle,
+                        callerAvatarBitmap = callerBitmap
                     )
                 }
             }
@@ -1850,6 +1975,7 @@ private fun VybMainScaffold(
                                 chatViewModel = chatViewModel,
                                 feedViewModel = feedViewModel,
                                 assistantViewModel = assistantViewModel,
+                                spectrumViewModel = spectrumViewModel,
                                 aiModelChoice = aiModelChoice,
                                 onSelectModelChoice = { choice -> profileViewModel.setAiModelChoice(choice) },
                                 privateAreaLabel = privateAreaLabel,
@@ -1922,6 +2048,8 @@ private fun VybMainScaffold(
                             ProfileScreen(
                                 profileViewModel = profileViewModel,
                                 feedViewModel = feedViewModel,
+                                spectrumViewModel = spectrumViewModel,
+                                savedContacts = savedContacts,
                                 publicUser = publicUser,
                                 privateUser = privateUser,
                                 isAccountVerified = isAccountVerified,
@@ -2058,19 +2186,28 @@ private fun VybMainScaffold(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(vybColors.accentBrush),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = bannerIcon,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
+                            if (!banner.avatarUrl.isNullOrBlank() || banner.channelType in setOf("chat", "buzz", "sinpe", "request")) {
+                                com.example.ui.components.VybAvatar(
+                                    avatarUrl = banner.avatarUrl,
+                                    displayName = banner.title,
+                                    size = 40.dp,
+                                    showGradientRing = banner.channelType == "buzz"
                                 )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(vybColors.accentBrush),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = bannerIcon,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -2157,13 +2294,28 @@ private fun VybMainScaffold(
             )
         }
 
-        // Global WebRTC Call Overlay
+        // Keep Activity PiP eligibility synchronized with active call state
+        LaunchedEffect(activeCall.session?.id, activeCall.isIncoming) {
+            onPipEligibleCallChanged(activeCall.session != null && !activeCall.isIncoming)
+        }
+
+        // Global WebRTC Call Overlay (full modal / PiP window, or minimized floating bar while chatting)
         if (activeCall.session != null) {
-            CallModal(
-                activeCall = activeCall,
-                currentUserId = publicUser.userId,
-                callViewModel = callViewModel
-            )
+            if (!activeCall.isMinimized || isInPipMode) {
+                CallModal(
+                    activeCall = activeCall,
+                    currentUserId = publicUser.userId,
+                    callViewModel = callViewModel,
+                    isInPictureInPictureMode = isInPipMode
+                )
+            } else {
+                ActiveCallFloatingBar(
+                    activeCall = activeCall,
+                    currentUserId = publicUser.userId,
+                    callViewModel = callViewModel,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
         }
 
         // Native OTA APK self-updater dialog

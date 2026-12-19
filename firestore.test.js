@@ -3129,6 +3129,220 @@ test("38. Bounded query limits reject unbounded or oversized list queries across
   await assertSucceeds(aliceDb.collection("chat_requests").where("participantUids", "array-contains", ALICE_UID).limit(40).get());
 });
 
+test("39. Espectro VYB enforces per-memory visibility, closeCircleUids sync, viewCount+1, and 7-reaction toggles", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate();
+
+  // Alice sets closeCircleUids in users_private (Bob is close friend, Charlie is not)
+  await assertSucceeds(
+    aliceDb.collection("users_private").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      closeCircleUids: [BOB_UID],
+      readReceipts: true,
+      showOnlineStatus: true,
+      soundEnabled: true,
+      callAlertsEnabled: true,
+      sinpeAlertsEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users_private").doc(ALICE_UID).update({
+      closeCircleUids: [BOB_UID, CHARLIE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Alice creates a public photo, a close_circle moment, and a private audio capsule
+  await assertSucceeds(
+    aliceDb.collection("spectrum_memories").doc("mem_pub").set({
+      ownerId: ALICE_UID,
+      year: 2026,
+      month: 5,
+      day: 14,
+      dateKey: "2026-05-14",
+      type: "photo",
+      visibility: "public",
+      allowedUids: [ALICE_UID],
+      mediaId: "med_spec_pub",
+      dominantColorHex: 0xFF8B5CF6,
+      caption: "Atardecer en Manuel Antonio",
+      chapterTitle: "Escapada al mar",
+      viewCount: 0,
+      reactions: {},
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("spectrum_memories").doc("mem_circle").set({
+      ownerId: ALICE_UID,
+      year: 2026,
+      month: 5,
+      day: 14,
+      dateKey: "2026-05-14",
+      type: "moment",
+      visibility: "close_circle",
+      allowedUids: [ALICE_UID, BOB_UID],
+      mediaId: "med_spec_circle",
+      dominantColorHex: 0xFFEC4899,
+      durationSec: 12,
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("spectrum_memories").doc("mem_priv").set({
+      ownerId: ALICE_UID,
+      year: 2026,
+      month: 12,
+      day: 31,
+      dateKey: "2026-12-31",
+      type: "audio",
+      visibility: "private",
+      allowedUids: [ALICE_UID],
+      mediaId: "med_spec_priv",
+      dominantColorHex: 0xFF06B6D4,
+      durationSec: 25,
+      chapterTitle: "Fin de año",
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Private memory cannot include another UID in allowedUids
+  await assertFails(
+    aliceDb.collection("spectrum_memories").doc("mem_priv_bad").set({
+      ownerId: ALICE_UID,
+      year: 2026,
+      month: 1,
+      day: 1,
+      dateKey: "2026-01-01",
+      type: "audio",
+      visibility: "private",
+      allowedUids: [ALICE_UID, BOB_UID],
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Visibility enforcement on get & list queries
+  await assertSucceeds(bobDb.collection("spectrum_memories").doc("mem_pub").get());
+  await assertSucceeds(charlieDb.collection("spectrum_memories").doc("mem_pub").get());
+  await assertSucceeds(bobDb.collection("spectrum_memories").doc("mem_circle").get());
+  await assertFails(charlieDb.collection("spectrum_memories").doc("mem_circle").get());
+  await assertSucceeds(aliceDb.collection("spectrum_memories").doc("mem_priv").get());
+  await assertFails(bobDb.collection("spectrum_memories").doc("mem_priv").get());
+  await assertFails(charlieDb.collection("spectrum_memories").doc("mem_priv").get());
+
+  // Bounded list queries match client queries
+  await assertSucceeds(
+    aliceDb.collection("spectrum_memories")
+      .where("ownerId", "==", ALICE_UID)
+      .where("year", "==", 2026)
+      .limit(200)
+      .get()
+  );
+  await assertSucceeds(
+    bobDb.collection("spectrum_memories")
+      .where("ownerId", "==", ALICE_UID)
+      .where("year", "==", 2026)
+      .where("visibility", "==", "public")
+      .limit(200)
+      .get()
+  );
+  await assertSucceeds(
+    bobDb.collection("spectrum_memories")
+      .where("ownerId", "==", ALICE_UID)
+      .where("year", "==", 2026)
+      .where("visibility", "==", "close_circle")
+      .where("allowedUids", "array-contains", BOB_UID)
+      .limit(200)
+      .get()
+  );
+  // Unbounded or unauthorized list query fails
+  await assertFails(
+    charlieDb.collection("spectrum_memories")
+      .where("ownerId", "==", ALICE_UID)
+      .where("year", "==", 2026)
+      .limit(200)
+      .get()
+  );
+
+  // Authorized viewer Bob can increment viewCount by +1 and toggle his own official VYB reaction
+  await assertSucceeds(
+    bobDb.collection("spectrum_memories").doc("mem_circle").update({
+      viewCount: 1,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("spectrum_memories").doc("mem_circle").update({
+      viewCount: 10,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("spectrum_memories").doc("mem_circle").update({
+      "reactions.pura_vida": [BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  // Unauthorized Charlie cannot increment viewCount or react to close_circle memory
+  await assertFails(
+    charlieDb.collection("spectrum_memories").doc("mem_circle").update({
+      viewCount: 2,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("spectrum_memories").doc("mem_circle").update({
+      "reactions.que_chiva": [CHARLIE_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  // Bob cannot overwrite Alice's chapterTitle or delete her memory
+  await assertFails(
+    bobDb.collection("spectrum_memories").doc("mem_pub").update({
+      chapterTitle: "Hack",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(bobDb.collection("spectrum_memories").doc("mem_pub").delete());
+
+  // Media file scope & allowedUids sync for spectrum_circle and spectrum_private
+  await assertSucceeds(
+    aliceDb.collection("vybmedia_files").doc("med_spec_circle").set({
+      ownerId: ALICE_UID,
+      mimeType: "video/mp4",
+      totalChunks: 1,
+      totalBytes: 1024,
+      scope: "spectrum_circle",
+      allowedUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("vybmedia_files").doc("med_spec_circle").get());
+  await assertFails(charlieDb.collection("vybmedia_files").doc("med_spec_circle").get());
+  // Owner adds Charlie to close circle media access
+  await assertSucceeds(
+    aliceDb.collection("vybmedia_files").doc("med_spec_circle").update({
+      scope: "spectrum_circle",
+      allowedUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    })
+  );
+  await assertSucceeds(charlieDb.collection("vybmedia_files").doc("med_spec_circle").get());
+  // Owner deletes memory
+  await assertSucceeds(aliceDb.collection("spectrum_memories").doc("mem_priv").delete());
+});
+
+
 
 
 

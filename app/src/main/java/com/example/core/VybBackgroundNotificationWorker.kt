@@ -85,6 +85,20 @@ class VybBackgroundNotificationWorker(
                         val eventKey = "msg_${chat.id}_$tsMillis"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
                             val title = ChatViewModel.resolveChatDisplayTitle(chat, uid)
+                            val isGroup = chat.chatType == "group"
+                            val senderUid = chat.lastMessageSenderId
+                            val senderDisplayName = senderUid?.let { chat.participantNames[it] }
+                                ?.takeIf { it.isNotBlank() }
+                                ?: title
+                            val senderAvatarUrl = senderUid?.let { chat.participantAvatars[it] }
+                                ?.takeIf { it.isNotBlank() }
+                                ?: ChatViewModel.resolvePeerAvatar(chat, uid)
+                            val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                context = applicationContext,
+                                avatarUrl = senderAvatarUrl,
+                                displayName = senderDisplayName,
+                                senderUid = senderUid
+                            )
                             val body = when {
                                 isBuzz -> "$title te envió un bip"
                                 else -> chat.lastMessageText.ifBlank { "Tienes un mensaje nuevo" }
@@ -100,7 +114,11 @@ class VybBackgroundNotificationWorker(
                                 body = body,
                                 notificationId = eventKey.hashCode(),
                                 targetChatId = chat.id,
-                                unreadCount = totalUnreadCount.coerceAtLeast(1)
+                                unreadCount = totalUnreadCount.coerceAtLeast(1),
+                                senderAvatarBitmap = avatarBitmap,
+                                senderName = senderDisplayName,
+                                senderUid = senderUid,
+                                isGroupConversation = isGroup
                             )
                         }
                     }
@@ -120,13 +138,22 @@ class VybBackgroundNotificationWorker(
                     if (req.toUid == uid && req.status == "pending") {
                         val eventKey = "req_${req.id}"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
+                            val reqBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                context = applicationContext,
+                                avatarUrl = req.fromAvatarUrl,
+                                displayName = req.fromName,
+                                senderUid = req.fromUid
+                            )
                             NotificationHelper.showNotification(
                                 context = applicationContext,
                                 channelType = "request",
                                 title = "Nueva solicitud de chat",
                                 body = "${req.fromName} (@${req.fromUsername}) quiere chatear contigo",
                                 notificationId = req.id.hashCode(),
-                                openRequestsTab = true
+                                openRequestsTab = true,
+                                senderAvatarBitmap = reqBitmap,
+                                senderName = req.fromName,
+                                senderUid = req.fromUid
                             )
                         }
                     }
@@ -146,6 +173,12 @@ class VybBackgroundNotificationWorker(
                     if (NotificationHelper.isIncomingCallForUser(call, uid)) {
                         val eventKey = "call_${call.id}"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
+                            val callerBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                context = applicationContext,
+                                avatarUrl = call.callerAvatar,
+                                displayName = call.callerName,
+                                senderUid = call.callerId
+                            )
                             NotificationHelper.showIncomingCallNotification(
                                 context = applicationContext,
                                 callId = call.id,
@@ -153,7 +186,8 @@ class VybBackgroundNotificationWorker(
                                 callerAvatar = call.callerAvatar,
                                 callType = call.callType,
                                 isGroupCall = call.groupCall,
-                                groupTitle = call.groupTitle
+                                groupTitle = call.groupTitle,
+                                callerAvatarBitmap = callerBitmap
                             )
                         }
                     }

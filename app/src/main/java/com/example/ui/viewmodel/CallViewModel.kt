@@ -67,6 +67,7 @@ data class ActiveCallUiState(
     val isVideoEnabled: Boolean = true,
     val isSpeakerOn: Boolean = false,
     val isFrontCamera: Boolean = true,
+    val isMinimized: Boolean = false,
     val durationSeconds: Long = 0L,
     val errorMessage: String? = null
 )
@@ -117,6 +118,22 @@ class CallViewModel(
     private val _hasMoreCalls = MutableStateFlow(true)
     private val _isLoadingMoreCalls = MutableStateFlow(false)
     val isLoadingMoreCalls: StateFlow<Boolean> = _isLoadingMoreCalls.asStateFlow()
+
+    fun minimizeCall() {
+        _activeCall.update { current ->
+            if (current.session != null && !current.isIncoming) {
+                current.copy(isMinimized = true)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun restoreCall() {
+        _activeCall.update { current ->
+            if (current.isMinimized) current.copy(isMinimized = false) else current
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val callHistoryState: StateFlow<UiState<List<CallSession>>> =

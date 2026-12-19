@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
@@ -656,7 +657,8 @@ private fun CallHistoryCard(
 fun CallModal(
     activeCall: ActiveCallUiState,
     currentUserId: String,
-    callViewModel: CallViewModel
+    callViewModel: CallViewModel,
+    isInPictureInPictureMode: Boolean = false
 ) {
     val session = activeCall.session ?: return
     val context = LocalContext.current
@@ -707,7 +709,11 @@ fun CallModal(
     }
 
     Dialog(
-        onDismissRequest = {},
+        onDismissRequest = {
+            if (!activeCall.isIncoming && !isInPictureInPictureMode) {
+                callViewModel.minimizeCall()
+            }
+        },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -1257,7 +1263,34 @@ fun CallModal(
                 }
             }
 
-            // Elevated floating call dock comfortably above bottom gesture bar
+            if (!activeCall.isIncoming && !isInPictureInPictureMode) {
+                IconButton(
+                    onClick = { callViewModel.minimizeCall() },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 12.dp, top = 10.dp)
+                        .testTag("call_minimize_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.52f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Minimizar llamada",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+
+            // Elevated floating call dock comfortably above bottom gesture bar (hidden in compact PiP window)
+            if (!isInPictureInPictureMode) {
             Surface(
                 shape = RoundedCornerShape(34.dp),
                 color = Color(0xE6181A1F),
@@ -1355,6 +1388,7 @@ fun CallModal(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1411,5 +1445,145 @@ private fun CallControlCircle(
         }
         Spacer(Modifier.height(4.dp))
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.88f))
+    }
+}
+
+@Composable
+fun ActiveCallFloatingBar(
+    activeCall: ActiveCallUiState,
+    currentUserId: String,
+    callViewModel: CallViewModel,
+    modifier: Modifier = Modifier
+) {
+    val session = activeCall.session ?: return
+    val vybColors = LocalVybColors.current
+    val peerProfiles by callViewModel.peerProfiles.collectAsStateWithLifecycle()
+    val isGroup = session.groupCall
+    val isOutgoing = session.callerId == currentUserId
+    val peerUid = if (isOutgoing) session.calleeId else session.callerId
+    val livePeer = if (isGroup) null else peerProfiles[peerUid]
+    val peerName = if (isGroup) {
+        session.groupTitle?.takeIf { it.isNotBlank() } ?: session.calleeName
+    } else {
+        livePeer?.displayName?.takeIf { it.isNotBlank() }
+            ?: if (isOutgoing) session.calleeName else session.callerName
+    }
+
+    val formattedDuration = remember(activeCall.durationSeconds) {
+        String.format(
+            Locale.getDefault(),
+            "%02d:%02d",
+            activeCall.durationSeconds / 60L,
+            activeCall.durationSeconds % 60L
+        )
+    }
+    val statusText = when (activeCall.connectionPhase) {
+        CallConnectionPhase.RINGING -> "Llamando…"
+        CallConnectionPhase.CONNECTING -> "Conectando…"
+        CallConnectionPhase.RECONNECTING -> "Reconectando…"
+        CallConnectionPhase.FAILED -> "Sin conexión"
+        CallConnectionPhase.CONNECTED, CallConnectionPhase.IDLE -> formattedDuration
+    }
+    val dotColor = when (activeCall.connectionPhase) {
+        CallConnectionPhase.RECONNECTING -> Color(0xFFFBBF24)
+        CallConnectionPhase.FAILED -> vybColors.missedAccent
+        else -> vybColors.sageGreen
+    }
+    val pulseTransition = rememberInfiniteTransition(label = "minimized_call_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(750),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "minimized_call_dot_alpha"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xF0151822),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.55f)),
+        shadowElevation = 10.dp,
+        tonalElevation = 6.dp,
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(999.dp))
+            .clickable { callViewModel.restoreCall() }
+            .testTag("active_call_floating_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .graphicsLayer { alpha = pulseAlpha }
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = peerName,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${if (session.callType == "video") "Videollamada" else "Llamada"} · $statusText · Toca para volver",
+                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = { callViewModel.toggleMute() },
+                modifier = Modifier.testTag("minimized_call_mute_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (activeCall.isMuted) Color.White else Color.White.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (activeCall.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        contentDescription = if (activeCall.isMuted) "Activar micrófono" else "Silenciar",
+                        tint = if (activeCall.isMuted) Color.Black else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = { callViewModel.rejectOrEndCall() },
+                modifier = Modifier.testTag("minimized_call_hangup_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(vybColors.missedAccent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CallEnd,
+                        contentDescription = "Colgar llamada",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

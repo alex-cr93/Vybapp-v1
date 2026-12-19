@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -552,6 +554,7 @@ fun ProfileMediaCoverBanner(
     }
 
     var isMuted by remember(coverVideoMediaId) { mutableStateOf(true) }
+    var isPausedByUser by remember(coverVideoMediaId) { mutableStateOf(false) }
 
     val exoPlayer = remember(videoFile) {
         videoFile?.takeIf { it.exists() && it.length() > 0L }?.let { file ->
@@ -569,10 +572,14 @@ fun ProfileMediaCoverBanner(
         exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
+    LaunchedEffect(exoPlayer, isPausedByUser) {
+        exoPlayer?.playWhenReady = !isPausedByUser
+    }
+
     DisposableEffect(exoPlayer, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> exoPlayer?.playWhenReady = true
+                Lifecycle.Event.ON_RESUME -> exoPlayer?.playWhenReady = !isPausedByUser
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer?.playWhenReady = false
                 else -> Unit
             }
@@ -607,7 +614,7 @@ fun ProfileMediaCoverBanner(
         if (posterBitmap != null) {
             Image(
                 bitmap = posterBitmap!!,
-                contentDescription = "Portada del perfil",
+                contentDescription = "Portada Live del perfil",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -712,46 +719,78 @@ fun ProfileMediaCoverBanner(
                 )
         )
 
-        // Optional video audio toggle button (top-start, 48dp accessible touch target)
+        // Discreet Portada Live video controls: Play/Pause + Mute (top-start, 48dp touch targets)
         if (!coverVideoMediaId.isNullOrBlank()) {
-            Box(
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(48.dp)
-                    .testTag("profile_cover_mute_toggle")
-                    .clickable(enabled = exoPlayer != null) { isMuted = !isMuted },
-                contentAlignment = Alignment.Center
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.52f),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("profile_cover_play_pause_toggle")
+                        .clickable(enabled = exoPlayer != null) { isPausedByUser = !isPausedByUser },
+                    contentAlignment = Alignment.Center
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.50f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            modifier = Modifier.size(34.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (exoPlayer == null) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPausedByUser) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                    contentDescription = if (isPausedByUser) "Reanudar Portada Live" else "Pausar Portada Live",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (exoPlayer != null) {
                     Box(
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("profile_cover_mute_toggle")
+                            .clickable { isMuted = !isMuted },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (exoPlayer == null) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isMuted) "Activar sonido del video de portada" else "Silenciar video de portada",
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.44f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f))
+                        ) {
+                            Box(
+                                modifier = Modifier.size(32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = if (isMuted) "Activar sonido de Portada Live" else "Silenciar Portada Live",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Top-end cover controls: optional edit cover pill + Settings gear anchored in the top-right corner
+        // Top-end cover controls: optional edit Portada Live pill + optional Settings gear
         if (editable || onSettingsClick != null) {
             Row(
                 modifier = Modifier
@@ -775,12 +814,12 @@ fun ProfileMediaCoverBanner(
                         ) {
                             Icon(
                                 imageVector = if (!coverVideoMediaId.isNullOrBlank()) Icons.Filled.Videocam else Icons.Filled.CameraAlt,
-                                contentDescription = "Cambiar foto o video de portada",
+                                contentDescription = "Cambiar Portada Live",
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (!coverVideoMediaId.isNullOrBlank()) "Video" else "Portada",
+                                text = "Portada Live",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
@@ -851,7 +890,7 @@ fun ProfileMediaCoverBanner(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Optimizando portada… ${(uploadProgress * 100).toInt().coerceIn(1, 100)}%",
+                        text = "Optimizando Portada Live… ${(uploadProgress * 100).toInt().coerceIn(1, 100)}%",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
@@ -1237,7 +1276,7 @@ fun LocalCoverMediaPreviewCard(
                                 }
                             }
                             Text(
-                                text = "Desliza para elegir el segundo exacto donde comienza tu portada.",
+                                text = "Desliza para elegir el segundo exacto donde comienza tu Portada Live.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = vybColors.secondaryText
                             )
@@ -1290,7 +1329,7 @@ fun LocalCoverMediaPreviewCard(
                 if (uploadProgress != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
-                            text = "Optimizando y guardando portada… ${(uploadProgress * 100).toInt().coerceIn(1, 100)}%",
+                            text = "Optimizando y guardando Portada Live… ${(uploadProgress * 100).toInt().coerceIn(1, 100)}%",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -1334,7 +1373,7 @@ fun LocalCoverMediaPreviewCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Guardar portada", maxLines = 1, fontWeight = FontWeight.Bold)
+                        Text("Guardar Portada Live", maxLines = 1, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1454,7 +1493,7 @@ fun VisualPersonalizationPanel(
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
-                                        text = "Video",
+                                        text = "Portada Live",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         fontSize = 10.sp
@@ -1518,10 +1557,10 @@ fun VisualPersonalizationPanel(
             }
         }
 
-        // 4 Section selector tabs: Fondo | Portada | Degradados | Chats
+        // 4 Section selector tabs: Fondo | Portada Live | Tema | Chats
         val tabs = listOf(
             Triple(0, "Fondo", Icons.Outlined.Wallpaper),
-            Triple(1, "Portada", Icons.Outlined.Image),
+            Triple(1, "Portada Live", Icons.Outlined.Image),
             Triple(2, "Tema", Icons.Outlined.Palette),
             Triple(3, "Chats", Icons.Outlined.ChatBubbleOutline)
         )
@@ -1734,13 +1773,13 @@ fun VisualPersonalizationPanel(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = "Portada dinámica con vista previa",
+                                        text = "Portada Live con vista previa",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Text(
-                                    text = "Elige una foto o un video corto (hasta 10 segundos). Podrás previsualizar cómo luce con el difuminado y tu foto de perfil antes de guardarla.",
+                                    text = "Elige una foto o un video corto en bucle (hasta 10 segundos). Podrás previsualizar cómo luce tu Portada Live con el difuminado y tu foto de perfil antes de guardarla.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1750,7 +1789,7 @@ fun VisualPersonalizationPanel(
                         if (coverUploadProgress != null) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Optimizando y subiendo portada… ${(coverUploadProgress * 100).toInt().coerceIn(1, 100)}%",
+                                    text = "Optimizando y subiendo Portada Live… ${(coverUploadProgress * 100).toInt().coerceIn(1, 100)}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary
@@ -1781,7 +1820,7 @@ fun VisualPersonalizationPanel(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Elegir foto o video de portada",
+                                text = "Elegir Portada Live",
                                 fontWeight = FontWeight.Bold
                             )
                         }

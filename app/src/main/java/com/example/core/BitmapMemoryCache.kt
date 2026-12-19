@@ -7,15 +7,18 @@ import android.media.ExifInterface
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
 /**
- * Thread-safe byte-weighted in-memory LRU cache and background decoder for inline Base64 data URIs
- * and local media files. Prevents main-thread frame drops and GC churn while scrolling posts,
- * stories, receipts, and chats at 60/120fps.
+ * Thread-safe byte-weighted in-memory LRU cache and deduplicated background decoder for inline
+ * Base64 data URIs and local media files. Prevents main-thread frame drops, duplicate decodes,
+ * and GC churn while scrolling posts, stories, receipts, and media-heavy chats at 60/120fps.
  */
 object BitmapMemoryCache {
     private val maxCacheKb: Int = run {
@@ -31,6 +34,9 @@ object BitmapMemoryCache {
     private val cache = object : LruCache<String, CachedEntry>(maxCacheKb) {
         override fun sizeOf(key: String, value: CachedEntry): Int = value.sizeKb.coerceAtLeast(1)
     }
+
+    // Deduplicates concurrent decode requests for the exact same key during fast LazyColumn flings.
+    private val inFlightDecodes = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 
     private fun dataUriCacheKey(dataUri: String, maxDim: Int, highQuality: Boolean): String =
         "uri_${maxDim}_${if (highQuality) "hq" else "std"}_${dataUri.length}_${dataUri.hashCode()}"
@@ -94,6 +100,33 @@ object BitmapMemoryCache {
         return cache.get(fileCacheKey(file, maxDim, highQuality))?.bitmap
     }
 
+    private suspend fun decodeDeduped(
+        key: String,
+        decodeBlock: () -> CachedEntry?
+    ): ImageBitmap? {
+        cache.get(key)?.let { return it.bitmap }
+        val newDeferred = CompletableDeferred<ImageBitmap?>()
+        val existing = inFlightDecodes.putIfAbsent(key, newDeferred)
+        if (existing != null) {
+            return existing.await()
+        }
+        return try {
+            val result = withContext(Dispatchers.Default) {
+                cache.get(key)?.let { return@withContext it.bitmap }
+                val entry = decodeBlock() ?: return@withContext null
+                cache.put(key, entry)
+                entry.bitmap
+            }
+            newDeferred.complete(result)
+            result
+        } catch (t: Throwable) {
+            newDeferred.complete(null)
+            throw t
+        } finally {
+            inFlightDecodes.remove(key, newDeferred)
+        }
+    }
+
     suspend fun decodeDataUriCached(
         dataUri: String?,
         maxDim: Int = 720,
@@ -101,11 +134,8 @@ object BitmapMemoryCache {
     ): ImageBitmap? {
         if (dataUri.isNullOrBlank() || !dataUri.startsWith("data:image")) return null
         val key = dataUriCacheKey(dataUri, maxDim, highQuality)
-        cache.get(key)?.let { return it.bitmap }
-
-        return withContext(Dispatchers.Default) {
-            cache.get(key)?.let { return@withContext it.bitmap }
-            val bytes = MediaUtils.decodeBase64DataUri(dataUri) ?: return@withContext null
+        return decodeDeduped(key) {
+            val bytes = MediaUtils.decodeBase64DataUri(dataUri) ?: return@decodeDeduped null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
 
@@ -114,11 +144,10 @@ object BitmapMemoryCache {
                 inSampleSize = sampleSize
                 inPreferredConfig = if (highQuality) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
-            val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@withContext null
+            val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                ?: return@decodeDeduped null
             val sizeKb = estimateBitmapKb(rawBitmap)
-            val decoded = rawBitmap.asImageBitmap()
-            cache.put(key, CachedEntry(decoded, sizeKb))
-            decoded
+            CachedEntry(rawBitmap.asImageBitmap(), sizeKb)
         }
     }
 
@@ -129,10 +158,7 @@ object BitmapMemoryCache {
     ): ImageBitmap? {
         if (file == null || !file.exists()) return null
         val key = fileCacheKey(file, maxDim, highQuality)
-        cache.get(key)?.let { return it.bitmap }
-
-        return withContext(Dispatchers.Default) {
-            cache.get(key)?.let { return@withContext it.bitmap }
+        return decodeDeduped(key) {
             val path = file.absolutePath
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
@@ -142,13 +168,62 @@ object BitmapMemoryCache {
                 inSampleSize = sampleSize
                 inPreferredConfig = if (highQuality) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
-            val decodedRaw = BitmapFactory.decodeFile(path, opts) ?: return@withContext null
+            val decodedRaw = BitmapFactory.decodeFile(path, opts) ?: return@decodeDeduped null
             val rawBitmap = applyFileExifOrientation(path, decodedRaw)
             val sizeKb = estimateBitmapKb(rawBitmap)
-            val decoded = rawBitmap.asImageBitmap()
-            cache.put(key, CachedEntry(decoded, sizeKb))
-            decoded
+            CachedEntry(rawBitmap.asImageBitmap(), sizeKb)
         }
+    }
+
+    /**
+     * Warms the in-memory thumbnail cache for recent chat media previews in the background
+     * so opening and scrolling media-rich conversations is instant.
+     */
+    suspend fun prefetchDataUris(
+        dataUris: List<String>,
+        maxDim: Int = 720,
+        maxCount: Int = 8
+    ) {
+        if (dataUris.isEmpty()) return
+        withContext(Dispatchers.Default) {
+            dataUris
+                .asSequence()
+                .filter { it.startsWith("data:image") }
+                .distinct()
+                .take(maxCount.coerceAtLeast(0))
+                .forEach { uri ->
+                    if (getCached(uri, maxDim = maxDim) == null) {
+                        runCatching { decodeDataUriCached(uri, maxDim = maxDim, highQuality = false) }
+                    }
+                }
+        }
+    }
+
+    /**
+     * Keeps downloaded temporary media files (`vyb_media_*`) bounded using LRU eviction by
+     * `lastModified` so heavy photo/video/audio chats never bloat device storage.
+     */
+    fun trimDiskMediaCache(
+        cacheDir: File?,
+        maxBytes: Long = 80L * 1024L * 1024L
+    ): Int {
+        if (cacheDir == null || !cacheDir.exists() || maxBytes <= 0L) return 0
+        val mediaFiles = cacheDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("vyb_media_") }
+            ?: return 0
+        var totalBytes = mediaFiles.sumOf { it.length() }
+        if (totalBytes <= maxBytes) return 0
+
+        var deletedCount = 0
+        mediaFiles.sortedBy { it.lastModified() }.forEach { file ->
+            if (totalBytes <= maxBytes) return@forEach
+            val size = file.length()
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                totalBytes -= size
+                deletedCount++
+            }
+        }
+        return deletedCount
     }
 
     /**

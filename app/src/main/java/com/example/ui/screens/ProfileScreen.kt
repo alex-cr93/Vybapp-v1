@@ -133,40 +133,54 @@ import com.example.core.vybAutofill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import com.example.data.model.Post
-import com.example.data.model.PostComment
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
+import com.example.data.model.SavedContact
 import com.example.data.model.SinpeVisibility
-import com.example.data.model.Story
+import com.example.data.model.SpectrumMemory
+import com.example.data.model.SpectrumTimelineLogic
 import com.example.data.model.UiState
 import com.example.data.model.VybConstants
+import com.example.ui.components.CloseCircleBottomSheet
 import com.example.ui.components.CostaRicaPhoneVisualTransformation
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.EspectroMemoryViewerDialog
+import com.example.ui.components.EspectroUploadBottomSheet
+import com.example.ui.components.EspectroVybSection
+import com.example.ui.components.EspectroYearRecapDialog
 import com.example.ui.components.ProfileBackgroundPreset
 import com.example.ui.components.ProfileFullScreenBackground
 import com.example.ui.components.ProfileGradientPreset
 import com.example.ui.components.ProfileMediaCoverBanner
-import com.example.ui.components.UserStatusBadge
-import com.example.ui.components.resolveVisibleUserStatus
+import com.example.ui.components.VybLogoBadge
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.VybRoundedSquareAvatar
 import com.example.ui.components.formatCostaRicaPhone
-import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.statusRingColorFor
-import com.example.ui.components.statusTextColorFor
+import com.example.ui.components.vybCoachmarkTarget
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybDeepViolet
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.FeedViewModel
 import com.example.ui.viewmodel.ProfileViewModel
+import com.example.ui.viewmodel.SpectrumViewModel
+
+private data class EspectroViewerSession(
+    val memoryIds: List<String>,
+    val fallbackMemories: List<SpectrumMemory>,
+    val initialIndex: Int = 0,
+    val titleOverride: String? = null,
+    val autoAdvance: Boolean = false
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     profileViewModel: ProfileViewModel,
     feedViewModel: FeedViewModel,
+    spectrumViewModel: SpectrumViewModel,
+    savedContacts: List<SavedContact> = emptyList(),
     publicUser: PublicUser,
     privateUser: PrivateUser?,
     isAccountVerified: Boolean,
@@ -194,32 +208,31 @@ fun ProfileScreen(
     val isSaving by profileViewModel.isSaving.collectAsStateWithLifecycle()
     val coverUploadProgress by profileViewModel.coverUploadProgress.collectAsStateWithLifecycle()
 
-    val storiesState by feedViewModel.storiesState.collectAsStateWithLifecycle()
-    val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
-    val recentStoryMediaUris by feedViewModel.recentComposerMediaUris.collectAsStateWithLifecycle()
-    val storyUploadProgress by feedViewModel.uploadProgress.collectAsStateWithLifecycle()
-    val storyUploadStageLabel by feedViewModel.uploadStageLabel.collectAsStateWithLifecycle()
-    val storyPublishError by feedViewModel.publishError.collectAsStateWithLifecycle()
-
-    val myActiveStories = remember(storiesState, publicUser.userId) {
-        val nowMs = System.currentTimeMillis()
-        ((storiesState as? UiState.Success)?.data ?: emptyList())
-            .filter { story ->
-                story.active &&
-                    story.authorId == publicUser.userId &&
-                    (story.expiresAt == null || story.expiresAt.toDate().time > nowMs)
-            }
-            .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+    // Espectro VYB state
+    val spectrumYear by spectrumViewModel.selectedYear.collectAsStateWithLifecycle()
+    val spectrumFilter by spectrumViewModel.selectedFilter.collectAsStateWithLifecycle()
+    val isCompactSpectrum by spectrumViewModel.isCompactView.collectAsStateWithLifecycle()
+    val ownMemoriesState by spectrumViewModel.ownMemoriesState.collectAsStateWithLifecycle()
+    val ownDayStacks by spectrumViewModel.ownDayStacks.collectAsStateWithLifecycle()
+    val ownYearRecap by spectrumViewModel.ownYearRecap.collectAsStateWithLifecycle()
+    val inlineAudioState by spectrumViewModel.inlineAudioState.collectAsStateWithLifecycle()
+    val isUploadingMemory by spectrumViewModel.isUploading.collectAsStateWithLifecycle()
+    val memoryUploadProgress by spectrumViewModel.uploadProgress.collectAsStateWithLifecycle()
+    val availableYears = remember { spectrumViewModel.availableYears() }
+    val allMemoriesInYear = remember(ownMemoriesState) {
+        (ownMemoriesState as? UiState.Success)?.data.orEmpty()
     }
+    val closeCircleUids = privateUser?.closeCircleUids ?: emptyList()
 
     var settingsPage by remember { mutableStateOf<ProfileSettingsPage?>(null) }
     var showEditModal by remember { mutableStateOf(false) }
     var pendingCoverUri by remember { mutableStateOf<Uri?>(null) }
     var wasUploadingCover by remember { mutableStateOf(false) }
-    var showMoodSheet by remember { mutableStateOf(false) }
     var showPasswordModal by remember { mutableStateOf(false) }
-    var showCreateStoryModal by remember { mutableStateOf(false) }
-    var viewingOwnStoriesIndex by remember { mutableStateOf<Int?>(null) }
+    var showUploadSheet by remember { mutableStateOf(false) }
+    var showYearRecap by remember { mutableStateOf(false) }
+    var showCloseCircleSheet by remember { mutableStateOf(false) }
+    var activeViewerSession by remember { mutableStateOf<EspectroViewerSession?>(null) }
 
     LaunchedEffect(coverUploadProgress) {
         if (coverUploadProgress != null) {
@@ -378,33 +391,77 @@ fun ProfileScreen(
                 isExpanded = isExpanded
             )
         } else {
-            val activeBgPreset = remember(publicUser.profileBackgroundPreset, publicUser.profileBackgroundUrl) {
-                val parsed = ProfileBackgroundPreset.fromKey(publicUser.profileBackgroundPreset)
-                if (parsed == ProfileBackgroundPreset.CUSTOM && publicUser.profileBackgroundUrl.isNullOrBlank()) {
-                    ProfileBackgroundPreset.DEFAULT
-                } else parsed
-            }
-            val hasCustomBg = activeBgPreset != ProfileBackgroundPreset.DEFAULT
-            val gradientPreset = remember(publicUser.profileGradientPreset) {
-                ProfileGradientPreset.fromKey(publicUser.profileGradientPreset)
-            }
             val identityCardBg = MaterialTheme.colorScheme.surface
+            val showOwnerPhone = SpectrumTimelineLogic.shouldShowPhoneNumber(
+                profileOwnerUid = publicUser.userId,
+                viewerUid = publicUser.userId
+            )
 
-            Box(
+            Column(
                 modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Global reactive theme background is rendered at the app root (VybMainScaffold)
+                // Minimalist Top Bar: ONLY VYB logo on the left and Ajustes button on the right
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = if (isExpanded) 1040.dp else 640.dp)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)
+                        .testTag("profile_minimal_top_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        VybLogoBadge(size = 32.dp)
+                        Text(
+                            text = "VYB",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    Box(contentAlignment = Alignment.Center) {
+                        IconButton(
+                            onClick = { settingsPage = ProfileSettingsPage.LIST },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .vybCoachmarkTarget("profile_settings_button")
+                                .testTag("profile_settings_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Ajustes",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        if (availableUpdate != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+                }
 
                 LazyColumn(
                     modifier = Modifier
                         .widthIn(max = if (isExpanded) 1040.dp else 640.dp)
-                        .fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Prominent Profile Identity Card with Taller Looping Video/Photo Cover, Top-Right Settings Gear & Balanced Avatar Overlap
-                    item {
+                    // Essential Profile Identity Card: Portada Live + Neon Avatar + Name + @user + Edit + Owner Phone
+                    item(key = "profile_identity_card") {
                         Card(
                             shape = RoundedCornerShape(26.dp),
                             colors = CardDefaults.cardColors(containerColor = identityCardBg),
@@ -416,7 +473,7 @@ fun ProfileScreen(
                             modifier = Modifier.testTag("profile_identity_card")
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Full-bleed Photo/Video Cover Banner with Organic Fade + Settings Action & Overlapping Rounded-Square Avatar
+                                // Portada Live looping banner with organic fade + discreet Play/Pause (no duplicate settings icon)
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     ProfileMediaCoverBanner(
                                         coverPhotoUrl = publicUser.coverPhotoUrl,
@@ -424,7 +481,7 @@ fun ProfileScreen(
                                         loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
                                         blendTargetColor = identityCardBg,
                                         isDark = vybColors.isDark,
-                                        height = 224.dp,
+                                        height = 204.dp,
                                         topCornerRadius = 26.dp,
                                         uploadProgress = coverUploadProgress,
                                         editable = true,
@@ -433,14 +490,14 @@ fun ProfileScreen(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                             )
                                         },
-                                        onSettingsClick = { settingsPage = ProfileSettingsPage.LIST },
-                                        showSettingsUpdateBadge = availableUpdate != null
+                                        onSettingsClick = null,
+                                        showSettingsUpdateBadge = false
                                     )
 
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 20.dp, end = 16.dp, top = 168.dp),
+                                            .padding(start = 20.dp, end = 16.dp, top = 148.dp),
                                         verticalAlignment = Alignment.Bottom,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -453,7 +510,7 @@ fun ProfileScreen(
                                                 VybRoundedSquareAvatar(
                                                     avatarUrl = publicUser.avatarUrl,
                                                     displayName = publicUser.displayName,
-                                                    size = 92.dp,
+                                                    size = 90.dp,
                                                     cornerRadius = 24.dp,
                                                     showGradientRing = true,
                                                     statusText = null,
@@ -477,8 +534,8 @@ fun ProfileScreen(
                                                         )
                                                     },
                                                     modifier = Modifier
-                                                        .size(34.dp)
                                                         .minimumInteractiveComponentSize()
+                                                        .size(34.dp)
                                                         .testTag("profile_change_avatar_button")
                                                 ) {
                                                     Icon(
@@ -527,192 +584,49 @@ fun ProfileScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    // Centered Identity Block: Display Name -> Active Status Capsule -> Prominent @username -> Subtle Phone
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
+                                    Text(
+                                        text = publicUser.displayName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        text = "@${publicUser.username}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("profile_username_text")
+                                    )
+                                    if (showOwnerPhone && !formattedPhone.isNullOrBlank()) {
                                         Text(
-                                            text = publicUser.displayName,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
+                                            text = formattedPhone,
+                                            style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                            fontWeight = FontWeight.Normal,
+                                            color = vybColors.secondaryText.copy(alpha = 0.80f),
                                             textAlign = TextAlign.Center,
-                                            maxLines = 2,
+                                            maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.testTag("profile_phone_text")
                                         )
-                                        val displayFreeStatus = remember(publicUser.quickStatus) {
-                                            com.example.ui.components.extractDisplayQuickStatus(publicUser.quickStatus)
-                                        }
-                                        if (displayFreeStatus.isNotBlank()) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                                                modifier = Modifier.testTag("profile_active_status_badge")
-                                            ) {
-                                                Text(
-                                                    text = displayFreeStatus,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                                )
-                                            }
-                                        }
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "@${publicUser.username}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.testTag("profile_username_text")
-                                            )
-                                            if (!formattedPhone.isNullOrBlank()) {
-                                                Text(
-                                                    text = formattedPhone,
-                                                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                                    fontWeight = FontWeight.Normal,
-                                                    color = vybColors.secondaryText.copy(alpha = 0.78f),
-                                                    textAlign = TextAlign.Center,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.testTag("profile_phone_text")
-                                                )
-                                            }
-                                        }
                                     }
-
-                                    // Bio block
                                     if (!publicUser.bio.isNullOrBlank()) {
                                         Text(
                                             text = publicUser.bio,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(top = 2.dp)
                                         )
-                                    }
-
-                                    // Organized 3-Column Stats & Location Strip (supports Instagram-style Gradients)
-                                    val statsUsesGradient = gradientPreset.isGradientStyled
-                                    val statPrimaryInk = if (statsUsesGradient) Color.White else MaterialTheme.colorScheme.onSurface
-                                    val statSecondaryInk = if (statsUsesGradient) Color.White.copy(alpha = 0.84f) else vybColors.secondaryText
-                                    val statTileBorder = if (statsUsesGradient) {
-                                        BorderStroke(1.dp, gradientPreset.borderColor(vybColors.isDark))
-                                    } else {
-                                        BorderStroke(1.dp, vybColors.hairlineBorder)
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(IntrinsicSize.Min)
-                                            .testTag("profile_stats_row"),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
-                                            border = statTileBorder,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .testTag("profile_stat_stories")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .then(
-                                                        if (statsUsesGradient) {
-                                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
-                                                        } else Modifier
-                                                    )
-                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Text(
-                                                    text = myActiveStories.size.toString(),
-                                                    style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = statPrimaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                Spacer(Modifier.height(3.dp))
-                                                Text(
-                                                    text = "Historias",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = statSecondaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
-                                            border = statTileBorder,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .testTag("profile_stat_location")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .then(
-                                                        if (statsUsesGradient) {
-                                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
-                                                        } else Modifier
-                                                    )
-                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Text(
-                                                    text = publicUser.locationLabel?.takeIf { it.isNotBlank() } ?: "Costa Rica",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = statPrimaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                Spacer(Modifier.height(3.dp))
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Icon(
-                                                        Icons.Filled.LocationOn,
-                                                        contentDescription = null,
-                                                        tint = if (statsUsesGradient) Color.White else vybColors.sageGreen,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Ubicación",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = statSecondaryInk,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -798,249 +712,46 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Minimalist Free-Text Status Section ("Tu estado ahora") — Theme-Reactive, No Predefined Colored Chips
-                    item {
-                        val storedStatus = remember(publicUser.quickStatus) {
-                            com.example.ui.components.extractDisplayQuickStatus(publicUser.quickStatus)
-                        }
-                        var statusDraft by remember(storedStatus) { mutableStateOf(storedStatus) }
-                        val trimmedDraft = statusDraft.trim()
-                        val hasChanges = trimmedDraft != storedStatus
-                        val canClear = statusDraft.isNotEmpty() || storedStatus.isNotEmpty()
-                        val cardContainer = if (hasCustomBg) {
-                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        }
-
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = cardContainer),
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("profile_status_card")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Tu estado ahora",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${statusDraft.length}/${com.example.ui.components.MAX_QUICK_STATUS_LENGTH}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = vybColors.secondaryText
-                                    )
-                                }
-
-                                OutlinedTextField(
-                                    value = statusDraft,
-                                    onValueChange = { incoming ->
-                                        statusDraft = incoming
-                                            .replace(Regex("[\\r\\n]+"), " ")
-                                            .take(com.example.ui.components.MAX_QUICK_STATUS_LENGTH)
-                                    },
-                                    placeholder = {
-                                        Text(
-                                            text = "¿Qué estás haciendo o cómo te sientes?",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = vybColors.secondaryText.copy(alpha = 0.78f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = vybColors.hairlineBorder,
-                                        cursorColor = MaterialTheme.colorScheme.primary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("profile_free_status_input")
+                    // Centerpiece: Interactive Timeline «Espectro VYB»
+                    item(key = "profile_espectro_vyb_section") {
+                        EspectroVybSection(
+                            isOwner = true,
+                            selectedYear = spectrumYear,
+                            availableYears = availableYears,
+                            selectedFilter = spectrumFilter,
+                            isCompactView = isCompactSpectrum,
+                            isLoading = ownMemoriesState is UiState.Loading,
+                            allMemoriesInYear = allMemoriesInYear,
+                            dayStacks = ownDayStacks,
+                            inlineAudioState = inlineAudioState,
+                            loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
+                            onSelectYear = { spectrumViewModel.selectYear(it) },
+                            onSelectFilter = { spectrumViewModel.selectFilter(it) },
+                            onToggleCompactView = { spectrumViewModel.toggleCompactView() },
+                            onUploadClick = { showUploadSheet = true },
+                            onOpenDayStack = { stack ->
+                                activeViewerSession = EspectroViewerSession(
+                                    memoryIds = stack.memories.map { it.id },
+                                    fallbackMemories = stack.memories,
+                                    initialIndex = 0,
+                                    titleOverride = null,
+                                    autoAdvance = false
                                 )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            statusDraft = ""
-                                            if (storedStatus.isNotEmpty()) {
-                                                profileViewModel.updateQuickStatus("")
-                                            }
-                                        },
-                                        enabled = canClear,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("profile_clear_status_button")
-                                    ) {
-                                        Text(
-                                            text = "Limpiar",
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (canClear) vybColors.secondaryText else vybColors.secondaryText.copy(alpha = 0.42f)
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            profileViewModel.updateQuickStatus(trimmedDraft)
-                                        },
-                                        enabled = hasChanges,
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            disabledContentColor = vybColors.secondaryText.copy(alpha = 0.5f)
-                                        ),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("profile_save_status_button")
-                                    ) {
-                                        Text(
-                                            text = "Guardar",
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Active Stories Section (replaces removed Publicaciones / Guardados tabs)
-                    item(key = "profile_active_stories_card") {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = if (hasCustomBg) {
-                                MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
-                            } else {
-                                MaterialTheme.colorScheme.surface
                             },
-                            border = BorderStroke(
-                                width = if (gradientPreset.isGradientStyled) 1.25.dp else 1.dp,
-                                color = if (gradientPreset.isGradientStyled) {
-                                    gradientPreset.borderColor(vybColors.isDark)
-                                } else {
-                                    vybColors.hairlineBorder
-                                }
-                            ),
-                            tonalElevation = if (vybColors.isDark) 0.dp else 1.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("profile_active_stories_section")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AutoAwesomeMotion,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Column {
-                                            Text(
-                                                text = "Tus historias activas",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = if (myActiveStories.isEmpty()) {
-                                                    "Sin historias activas en las últimas 24 h"
-                                                } else {
-                                                    val latest = myActiveStories.last()
-                                                    "${myActiveStories.size} ${if (myActiveStories.size == 1) "historia activa" else "historias activas"} · ${formatRelativeTime(latest.createdAt)}"
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = vybColors.secondaryText
-                                            )
-                                        }
-                                    }
-                                    FilledTonalButton(
-                                        onClick = { showCreateStoryModal = true },
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("profile_add_story_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AddAPhoto,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Añadir",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-
-                                if (myActiveStories.isNotEmpty()) {
-                                    OutlinedButton(
-                                        onClick = { viewingOwnStoriesIndex = 0 },
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("profile_view_active_stories_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Visibility,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = "Ver mi historia activa",
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                            onOpenMonthPresentation = { month, memories ->
+                                val monthTitle = "${SpectrumTimelineLogic.spanishMonthFull(month)} $spectrumYear"
+                                activeViewerSession = EspectroViewerSession(
+                                    memoryIds = memories.map { it.id },
+                                    fallbackMemories = memories,
+                                    initialIndex = 0,
+                                    titleOverride = monthTitle,
+                                    autoAdvance = true
+                                )
+                            },
+                            onOpenYearRecap = { showYearRecap = true },
+                            onOpenCloseCircle = { showCloseCircleSheet = true },
+                            onToggleInlineAudio = { memory -> spectrumViewModel.toggleInlineAudio(memory) }
+                        )
                     }
                 }
             }
@@ -1089,17 +800,6 @@ fun ProfileScreen(
         )
     }
 
-    if (showMoodSheet) {
-        ProfileMoodSelectorSheet(
-            currentStatus = publicUser.quickStatus,
-            onSelectStatus = { newStatus ->
-                profileViewModel.updateQuickStatus(newStatus)
-                showMoodSheet = false
-            },
-            onDismiss = { showMoodSheet = false }
-        )
-    }
-
     if (showPasswordModal) {
         val requiresCurrentPassword = remember(showPasswordModal, privateUser?.hasPasswordAuth) {
             profileViewModel.hasEmailPasswordProvider()
@@ -1122,52 +822,132 @@ fun ProfileScreen(
         )
     }
 
-    if (showCreateStoryModal) {
-        CreateStoryBottomSheet(
-            defaultLocation = publicUser.locationLabel.orEmpty(),
-            recentMediaUris = recentStoryMediaUris,
-            uploadProgress = storyUploadProgress,
-            uploadStageLabel = storyUploadStageLabel,
-            publishError = storyPublishError,
-            onClearError = feedViewModel::clearPublishError,
-            onRememberMediaUri = feedViewModel::rememberComposerMediaUri,
-            onDismiss = {
-                feedViewModel.clearPublishError()
-                showCreateStoryModal = false
+    if (showUploadSheet) {
+        EspectroUploadBottomSheet(
+            defaultYear = spectrumYear,
+            closeCircleCount = closeCircleUids.size,
+            isUploading = isUploadingMemory,
+            uploadProgress = memoryUploadProgress,
+            onUploadMedia = { type, uri, year, month, day, visibility, caption, chapterTitle ->
+                spectrumViewModel.uploadMediaMemory(
+                    type = type,
+                    uri = uri,
+                    year = year,
+                    month = month,
+                    day = day,
+                    visibility = visibility,
+                    closeCircleUids = closeCircleUids,
+                    caption = caption,
+                    chapterTitle = chapterTitle,
+                    onDone = { success ->
+                        if (success) showUploadSheet = false
+                    }
+                )
             },
-            onPublish = { uri, caption, loc ->
-                feedViewModel.publishStory(context, publicUser, uri, caption, loc) {
-                    showCreateStoryModal = false
-                }
+            onUploadAudio = { file, durationSec, year, month, day, visibility, caption, chapterTitle ->
+                spectrumViewModel.uploadAudioMemory(
+                    audioFile = file,
+                    durationSec = durationSec,
+                    year = year,
+                    month = month,
+                    day = day,
+                    visibility = visibility,
+                    closeCircleUids = closeCircleUids,
+                    caption = caption,
+                    chapterTitle = chapterTitle,
+                    onDone = { success ->
+                        if (success) showUploadSheet = false
+                    }
+                )
+            },
+            onOpenCloseCircle = {
+                showUploadSheet = false
+                showCloseCircleSheet = true
+            },
+            onDismiss = {
+                if (!isUploadingMemory) showUploadSheet = false
             }
         )
     }
 
-    viewingOwnStoriesIndex?.let { startIndex ->
-        if (myActiveStories.isNotEmpty()) {
-            StoryViewerDialog(
-                stories = myActiveStories,
-                startIndex = startIndex.coerceIn(0, myActiveStories.lastIndex),
-                currentUserId = publicUser.userId,
-                authorProfiles = authorProfiles,
-                onViewed = { feedViewModel.markStoryViewed(it) },
-                loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-                loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
-                onEditCaption = { story, updatedCaption, done ->
-                    feedViewModel.updateStoryCaption(story, updatedCaption, done)
+    if (showYearRecap) {
+        EspectroYearRecapDialog(
+            recap = ownYearRecap,
+            isOwner = true,
+            onOpenHighlight = { memory ->
+                showYearRecap = false
+                activeViewerSession = EspectroViewerSession(
+                    memoryIds = listOf(memory.id),
+                    fallbackMemories = listOf(memory),
+                    initialIndex = 0,
+                    titleOverride = null,
+                    autoAdvance = false
+                )
+            },
+            onDismiss = { showYearRecap = false }
+        )
+    }
+
+    if (showCloseCircleSheet) {
+        CloseCircleBottomSheet(
+            contacts = savedContacts,
+            initialSelectedUids = closeCircleUids,
+            onSave = { updatedUids ->
+                spectrumViewModel.saveCloseCircle(updatedUids) {
+                    showCloseCircleSheet = false
+                }
+            },
+            onDismiss = { showCloseCircleSheet = false }
+        )
+    }
+
+    activeViewerSession?.let { session ->
+        val liveById = remember(allMemoriesInYear) { allMemoriesInYear.associateBy { it.id } }
+        val resolvedMemories = remember(session, liveById) {
+            session.memoryIds.mapIndexedNotNull { idx, id ->
+                liveById[id] ?: session.fallbackMemories.getOrNull(idx)
+            }
+        }
+        if (resolvedMemories.isNotEmpty()) {
+            EspectroMemoryViewerDialog(
+                memories = resolvedMemories,
+                initialIndex = session.initialIndex.coerceIn(0, resolvedMemories.lastIndex),
+                titleOverride = session.titleOverride,
+                autoAdvanceSlideshow = session.autoAdvance,
+                currentUid = publicUser.userId,
+                isOwner = true,
+                loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
+                onRegisterView = { mem -> spectrumViewModel.registerView(mem) },
+                onToggleReaction = { memId, reactionKey ->
+                    spectrumViewModel.toggleReaction(memId, reactionKey)
                 },
-                onDeleteStory = { story ->
-                    feedViewModel.deleteStory(story) {
-                        if (myActiveStories.size <= 1) {
-                            viewingOwnStoriesIndex = null
+                onUpdateMetadata = { mem, visibility, caption, chapterTitle ->
+                    spectrumViewModel.updateMemoryMetadata(
+                        memory = mem,
+                        visibility = visibility,
+                        closeCircleUids = closeCircleUids,
+                        caption = caption,
+                        chapterTitle = chapterTitle
+                    )
+                },
+                onDeleteMemory = { mem ->
+                    spectrumViewModel.deleteMemory(mem) {
+                        val remainingIds = session.memoryIds.filter { it != mem.id }
+                        if (remainingIds.isEmpty()) {
+                            activeViewerSession = null
                         } else {
-                            viewingOwnStoriesIndex = startIndex.coerceAtMost(myActiveStories.size - 2)
+                            activeViewerSession = session.copy(
+                                memoryIds = remainingIds,
+                                fallbackMemories = session.fallbackMemories.filter { it.id != mem.id },
+                                initialIndex = 0
+                            )
                         }
                     }
                 },
-                onReply = { _, _ -> viewingOwnStoriesIndex = null },
-                onDismiss = { viewingOwnStoriesIndex = null }
+                onDismiss = { activeViewerSession = null }
             )
+        } else {
+            LaunchedEffect(session) { activeViewerSession = null }
         }
     }
 }
@@ -1332,7 +1112,7 @@ private fun EditProfileDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Portada (Foto o video)",
+                                    text = "Portada Live",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -1349,7 +1129,7 @@ private fun EditProfileDialog(
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("edit_profile_change_cover_button")
                             ) {
                                 Icon(
@@ -1358,7 +1138,7 @@ private fun EditProfileDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Portada", style = MaterialTheme.typography.labelMedium)
+                                Text("Portada Live", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -1402,7 +1182,7 @@ private fun EditProfileDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Fondos, portada, tema global y chats",
+                                text = "Fondos, Portada Live, tema global y chats",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2096,7 +1876,7 @@ private fun ProfileCoverBanner(
         if (coverBitmap != null) {
             Image(
                 bitmap = coverBitmap!!,
-                contentDescription = "Foto de portada del perfil",
+                contentDescription = "Portada Live del perfil",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -2161,12 +1941,12 @@ private fun ProfileCoverBanner(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AddPhotoAlternate,
-                        contentDescription = "Cambiar foto de portada",
+                        contentDescription = "Cambiar Portada Live",
                         tint = contentTint,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = if (coverBitmap != null) "Portada" else "Añadir portada",
+                        text = if (coverBitmap != null) "Portada Live" else "Añadir Portada Live",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = contentTint

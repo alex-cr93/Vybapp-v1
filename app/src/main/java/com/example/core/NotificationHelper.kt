@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
@@ -20,6 +21,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.example.IncomingCallActivity
 import com.example.MainActivity
 import com.example.R
@@ -57,6 +59,7 @@ object NotificationHelper {
     const val EXTRA_NOTIFICATION_ID = "vyb_extra_notification_id"
     const val EXTRA_CHAT_TITLE = "vyb_extra_chat_title"
     const val EXTRA_ORIGINAL_BODY = "vyb_extra_original_body"
+    const val EXTRA_SENDER_UID = "vyb_extra_sender_uid"
     const val EXTRA_CALL_ID = "vyb_extra_call_id"
     const val EXTRA_CALLER_NAME = "vyb_extra_caller_name"
     const val EXTRA_CALLER_AVATAR = "vyb_extra_caller_avatar"
@@ -342,7 +345,8 @@ object NotificationHelper {
         callerAvatar: String? = null,
         callType: String = "voice",
         isGroupCall: Boolean = false,
-        groupTitle: String? = null
+        groupTitle: String? = null,
+        callerAvatarBitmap: Bitmap? = null
     ) {
         if (callId.isBlank() || !hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -354,6 +358,8 @@ object NotificationHelper {
             callerName.ifBlank { "Contacto VYB" }
         }
         val displayBody = if (callType == "video") "Videollamada entrante VYB" else "Llamada de voz entrante VYB"
+        val resolvedCallerAvatar = callerAvatarBitmap
+            ?: NotificationAvatarLoader.createInitialsAvatarBitmap(displayTitle)
 
         val fullScreenIntent = buildIncomingCallIntent(
             context = context,
@@ -404,6 +410,7 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CALL)
             .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setLargeIcon(resolvedCallerAvatar)
             .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle(displayTitle)
             .setContentText(displayBody)
@@ -435,11 +442,19 @@ object NotificationHelper {
         targetChatId: String? = null,
         openRequestsTab: Boolean = false,
         openCallsTab: Boolean = false,
-        unreadCount: Int = 1
+        unreadCount: Int = 1,
+        senderAvatarBitmap: Bitmap? = null,
+        senderName: String? = null,
+        senderUid: String? = null,
+        isGroupConversation: Boolean = false
     ) {
         if (!hasNotificationPermission(context)) return
 
         ensureChannels(context)
+        val resolvedPeerName = senderName?.takeIf { it.isNotBlank() }
+            ?: title.ifBlank { "Contacto VYB" }
+        val resolvedAvatarBitmap = senderAvatarBitmap
+            ?: NotificationAvatarLoader.createInitialsAvatarBitmap(resolvedPeerName)
         val channelId = when (channelType) {
             "call" -> CHANNEL_CALL
             "sinpe" -> CHANNEL_SINPE
@@ -481,6 +496,7 @@ object NotificationHelper {
         }
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setLargeIcon(resolvedAvatarBitmap)
             .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle(title)
             .setContentText(body)
@@ -520,10 +536,20 @@ object NotificationHelper {
         if (supportsQuickReply) {
             val chatId = targetChatId!!
             val mePerson = Person.Builder().setName("Tú").build()
-            val peerPerson = Person.Builder().setName(title.ifBlank { "Contacto VYB" }).build()
+            val peerIcon = IconCompat.createWithBitmap(resolvedAvatarBitmap)
+            val peerPerson = Person.Builder()
+                .setName(resolvedPeerName)
+                .apply {
+                    if (!senderUid.isNullOrBlank()) setKey(senderUid)
+                }
+                .setIcon(peerIcon)
+                .build()
             val messagingStyle = NotificationCompat.MessagingStyle(mePerson)
-                .setConversationTitle(title)
-                .addMessage(body, System.currentTimeMillis(), peerPerson)
+            messagingStyle.isGroupConversation = isGroupConversation
+            if (isGroupConversation && title.isNotBlank()) {
+                messagingStyle.conversationTitle = title
+            }
+            messagingStyle.addMessage(body, System.currentTimeMillis(), peerPerson)
             builder.setStyle(messagingStyle)
 
             val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
@@ -536,6 +562,9 @@ object NotificationHelper {
                 putExtra(EXTRA_NOTIFICATION_ID, notificationId)
                 putExtra(EXTRA_CHAT_TITLE, title)
                 putExtra(EXTRA_ORIGINAL_BODY, body)
+                if (!senderUid.isNullOrBlank()) {
+                    putExtra(EXTRA_SENDER_UID, senderUid)
+                }
             }
             val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -661,7 +690,9 @@ object NotificationHelper {
         chatTitle: String,
         originalBody: String?,
         replyText: String,
-        failedReason: String? = null
+        failedReason: String? = null,
+        senderAvatarBitmap: Bitmap? = null,
+        senderUid: String? = null
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -677,11 +708,21 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val peerName = chatTitle.ifBlank { "Contacto VYB" }
+        val resolvedAvatarBitmap = senderAvatarBitmap
+            ?: NotificationAvatarLoader.createInitialsAvatarBitmap(peerName)
+        val peerIcon = IconCompat.createWithBitmap(resolvedAvatarBitmap)
+
         val mePerson = Person.Builder().setName("Tú").build()
-        val peerPerson = Person.Builder().setName(chatTitle.ifBlank { "Contacto VYB" }).build()
+        val peerPerson = Person.Builder()
+            .setName(peerName)
+            .apply {
+                if (!senderUid.isNullOrBlank()) setKey(senderUid)
+            }
+            .setIcon(peerIcon)
+            .build()
         val now = System.currentTimeMillis()
         val style = NotificationCompat.MessagingStyle(mePerson)
-            .setConversationTitle(chatTitle)
         if (!originalBody.isNullOrBlank()) {
             style.addMessage(originalBody, now - 1000L, peerPerson)
         }
@@ -693,6 +734,7 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CHAT)
             .setSmallIcon(R.drawable.ic_stat_vyb)
+            .setLargeIcon(resolvedAvatarBitmap)
             .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
             .setContentTitle(chatTitle)
             .setContentText(failedReason ?: "Tú: $replyText")
@@ -704,8 +746,14 @@ object NotificationHelper {
             .setContentIntent(contentPi)
             .build()
 
+        val chatTag = chatId.takeIf { it.isNotBlank() }?.let { "chat_$it" }
         runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId, notification)
+            val nm = NotificationManagerCompat.from(context)
+            if (chatTag != null) {
+                nm.notify(chatTag, notificationId, notification)
+            } else {
+                nm.notify(notificationId, notification)
+            }
         }
     }
 

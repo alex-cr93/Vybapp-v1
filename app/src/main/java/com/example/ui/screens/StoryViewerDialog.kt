@@ -94,10 +94,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import android.net.Uri
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.example.R
 import com.example.core.BitmapMemoryCache
 import com.example.data.model.PublicUser
 import com.example.data.model.Story
@@ -313,7 +318,7 @@ internal fun StoryViewerDialog(
                     if (f != null) {
                         val exo = remember(f) {
                             ExoPlayer.Builder(context).build().apply {
-                                setMediaItem(MediaItem.fromUri(f.toURI().toString()))
+                                setMediaItem(MediaItem.fromUri(Uri.fromFile(f)))
                                 prepare()
                                 playWhenReady = true
                             }
@@ -327,6 +332,10 @@ internal fun StoryViewerDialog(
                                         isVideoReady = true
                                     }
                                 }
+
+                                override fun onPlayerError(error: PlaybackException) {
+                                    isVideoReady = true
+                                }
                             }
                             exo.addListener(listener)
                             onDispose {
@@ -339,7 +348,25 @@ internal fun StoryViewerDialog(
                             }
                         }
                         AndroidView(
-                            factory = { ctx -> PlayerView(ctx).apply { player = exo; useController = false } },
+                            factory = { ctx ->
+                                (LayoutInflater.from(ctx).inflate(
+                                    R.layout.vyb_texture_player_fit_view,
+                                    null,
+                                    false
+                                ) as PlayerView).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    player = exo
+                                    useController = false
+                                }
+                            },
+                            update = { pv ->
+                                if (pv.player !== exo) {
+                                    pv.player = exo
+                                }
+                            },
                             onRelease = { pv -> pv.player = null },
                             modifier = Modifier.fillMaxSize()
                         )

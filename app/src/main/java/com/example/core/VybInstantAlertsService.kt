@@ -243,6 +243,19 @@ class VybInstantAlertsService : Service() {
                                     val isNew = runCatching { prefs.markEventNotifiedIfNew(eventKey) }.getOrDefault(true)
                                     if (isNew) {
                                         val title = ChatViewModel.resolveChatDisplayTitle(chat, uid)
+                                        val isGroup = chat.chatType == "group"
+                                        val senderDisplayName = senderId?.let { chat.participantNames[it] }
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: title
+                                        val senderAvatarUrl = senderId?.let { chat.participantAvatars[it] }
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: ChatViewModel.resolvePeerAvatar(chat, uid)
+                                        val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                            context = applicationContext,
+                                            avatarUrl = senderAvatarUrl,
+                                            displayName = senderDisplayName,
+                                            senderUid = senderId
+                                        )
                                         val body = when {
                                             isBuzz -> "$title te envió un bip"
                                             else -> chat.lastMessageText.ifBlank { "Tienes un mensaje nuevo" }
@@ -258,7 +271,11 @@ class VybInstantAlertsService : Service() {
                                             body = body,
                                             notificationId = eventKey.hashCode(),
                                             targetChatId = chat.id,
-                                            unreadCount = totalUnread.coerceAtLeast(1)
+                                            unreadCount = totalUnread.coerceAtLeast(1),
+                                            senderAvatarBitmap = avatarBitmap,
+                                            senderName = senderDisplayName,
+                                            senderUid = senderId,
+                                            isGroupConversation = isGroup
                                         )
                                     }
                                 }
@@ -290,6 +307,12 @@ class VybInstantAlertsService : Service() {
                                 val eventKey = "call_${call.id}"
                                 val isNew = runCatching { prefs.markEventNotifiedIfNew(eventKey) }.getOrDefault(true)
                                 if (isNew) {
+                                    val callerBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                        context = applicationContext,
+                                        avatarUrl = call.callerAvatar,
+                                        displayName = call.callerName,
+                                        senderUid = call.callerId
+                                    )
                                     NotificationHelper.showIncomingCallNotification(
                                         context = applicationContext,
                                         callId = call.id,
@@ -297,7 +320,8 @@ class VybInstantAlertsService : Service() {
                                         callerAvatar = call.callerAvatar,
                                         callType = call.callType,
                                         isGroupCall = call.groupCall,
-                                        groupTitle = call.groupTitle
+                                        groupTitle = call.groupTitle,
+                                        callerAvatarBitmap = callerBitmap
                                     )
                                 }
                             }
@@ -335,13 +359,22 @@ class VybInstantAlertsService : Service() {
                                 val eventKey = "req_${req.id}"
                                 val isNew = runCatching { prefs.markEventNotifiedIfNew(eventKey) }.getOrDefault(true)
                                 if (isNew && !ActiveChatTracker.isAppForeground) {
+                                    val reqBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                        context = applicationContext,
+                                        avatarUrl = req.fromAvatarUrl,
+                                        displayName = req.fromName,
+                                        senderUid = req.fromUid
+                                    )
                                     NotificationHelper.showNotification(
                                         context = applicationContext,
                                         channelType = "request",
                                         title = "Nueva solicitud de chat",
                                         body = "${req.fromName} (@${req.fromUsername}) quiere chatear contigo",
                                         notificationId = req.id.hashCode(),
-                                        openRequestsTab = true
+                                        openRequestsTab = true,
+                                        senderAvatarBitmap = reqBitmap,
+                                        senderName = req.fromName,
+                                        senderUid = req.fromUid
                                     )
                                 }
                             }

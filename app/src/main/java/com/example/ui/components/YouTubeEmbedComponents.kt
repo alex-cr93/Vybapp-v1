@@ -3,19 +3,26 @@ package com.example.ui.components
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
@@ -47,6 +55,8 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,11 +96,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.ui.theme.LocalVybColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
@@ -215,12 +227,86 @@ object YouTubeOEmbedCache {
     }
 }
 
-private fun buildYouTubeEmbedHtml(videoId: String): String {
+enum class YouTubeInlinePlaybackState {
+    LOADING,
+    READY,
+    PLAYING,
+    BUFFERING,
+    PAUSED,
+    ENDED,
+    ERROR
+}
+
+data class YouTubeEmbedError(
+    val code: Int,
+    val isEmbedRestricted: Boolean,
+    val userMessage: String
+)
+
+internal fun buildYouTubeEmbedOrigin(packageName: String): String {
+    val cleanPkg = packageName.trim().lowercase(Locale.US)
+        .filter { it.isLetterOrDigit() || it == '.' || it == '-' }
+        .trim('.')
+        .ifBlank { "vyb.app" }
+    return "https://$cleanPkg"
+}
+
+internal fun classifyYouTubeError(errorCode: Int): YouTubeEmbedError = when (errorCode) {
+    101, 150 -> YouTubeEmbedError(
+        code = errorCode,
+        isEmbedRestricted = true,
+        userMessage = "El autor restringió la reproducción embebida"
+    )
+    100 -> YouTubeEmbedError(
+        code = errorCode,
+        isEmbedRestricted = false,
+        userMessage = "Video no disponible o privado"
+    )
+    153 -> YouTubeEmbedError(
+        code = errorCode,
+        isEmbedRestricted = true,
+        userMessage = "YouTube bloqueó el reproductor embebido"
+    )
+    else -> YouTubeEmbedError(
+        code = errorCode,
+        isEmbedRestricted = false,
+        userMessage = "No se pudo reproducir aquí"
+    )
+}
+
+internal fun isAllowedYouTubeSubframeUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    if (url.equals("about:blank", ignoreCase = true)) return true
+    val host = runCatching { URL(url).host.lowercase(Locale.US) }.getOrNull() ?: return false
+    return host == "youtube.com" ||
+        host.endsWith(".youtube.com") ||
+        host == "youtube-nocookie.com" ||
+        host.endsWith(".youtube-nocookie.com") ||
+        host == "googlevideo.com" ||
+        host.endsWith(".googlevideo.com") ||
+        host == "ytimg.com" ||
+        host.endsWith(".ytimg.com") ||
+        host == "ggpht.com" ||
+        host.endsWith(".ggpht.com") ||
+        host == "gstatic.com" ||
+        host.endsWith(".gstatic.com") ||
+        host == "google.com" ||
+        host.endsWith(".google.com")
+}
+
+internal fun buildYouTubeEmbedHtml(videoId: String, embedOrigin: String): String {
     val safeId = videoId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(11)
+    val encodedOrigin = URLEncoder.encode(embedOrigin, "UTF-8")
+    val iframeSrc =
+        "https://www.youtube.com/embed/$safeId" +
+            "?enablejsapi=1&autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1&iv_load_policy=3" +
+            "&origin=$encodedOrigin&widget_referrer=$encodedOrigin"
     return """
         <!DOCTYPE html>
         <html>
         <head>
+            <meta charset="utf-8" />
+            <meta name="referrer" content="strict-origin-when-cross-origin" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
             <style>
                 html, body {
@@ -242,30 +328,37 @@ private fun buildYouTubeEmbedHtml(videoId: String): String {
             </style>
         </head>
         <body>
-            <div id="player"></div>
-            <script src="https://www.youtube.com/iframe_api"></script>
+            <iframe
+                id="player"
+                src="$iframeSrc"
+                frameborder="0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen
+                onload="try { if (window.VybPlayerBridge) window.VybPlayerBridge.onIframeLoaded(); } catch (e) {}">
+            </iframe>
+            <script src="https://www.youtube.com/iframe_api" async></script>
             <script>
                 var player;
                 function onYouTubeIframeAPIReady() {
-                    player = new YT.Player('player', {
-                        width: '100%',
-                        height: '100%',
-                        videoId: '$safeId',
-                        playerVars: {
-                            autoplay: 1,
-                            playsinline: 1,
-                            rel: 0,
-                            modestbranding: 1,
-                            fs: 0,
-                            iv_load_policy: 3,
-                            origin: 'https://www.youtube.com'
-                        },
-                        events: {
-                            onReady: function(event) {
-                                try { event.target.playVideo(); } catch (e) {}
+                    try {
+                        player = new YT.Player('player', {
+                            events: {
+                                onReady: function(event) {
+                                    try { if (window.VybPlayerBridge) window.VybPlayerBridge.onPlayerReady(); } catch (e) {}
+                                    try { event.target.playVideo(); } catch (e) {}
+                                },
+                                onStateChange: function(event) {
+                                    try { if (window.VybPlayerBridge) window.VybPlayerBridge.onPlayerState(event.data); } catch (e) {}
+                                },
+                                onError: function(event) {
+                                    try { if (window.VybPlayerBridge) window.VybPlayerBridge.onPlayerError(event.data); } catch (e) {}
+                                }
                             }
-                        }
-                    });
+                        });
+                    } catch (e) {
+                        try { if (window.VybPlayerBridge) window.VybPlayerBridge.onPlayerError(-1); } catch (err) {}
+                    }
                 }
             </script>
         </body>
@@ -273,15 +366,72 @@ private fun buildYouTubeEmbedHtml(videoId: String): String {
     """.trimIndent()
 }
 
+private class VybYouTubePlayerBridge(
+    private val mainHandler: Handler,
+    private val onIframeLoadedCallback: () -> Unit,
+    private val onReadyCallback: () -> Unit,
+    private val onStateCallback: (Int) -> Unit,
+    private val onErrorCallback: (Int) -> Unit
+) {
+    @JavascriptInterface
+    fun onIframeLoaded() {
+        mainHandler.post { onIframeLoadedCallback() }
+    }
+
+    @JavascriptInterface
+    fun onPlayerReady() {
+        mainHandler.post { onReadyCallback() }
+    }
+
+    @JavascriptInterface
+    fun onPlayerState(state: Int) {
+        mainHandler.post { onStateCallback(state) }
+    }
+
+    @JavascriptInterface
+    fun onPlayerError(errorCode: Int) {
+        mainHandler.post { onErrorCallback(errorCode) }
+    }
+}
+
+private fun openYouTubeExternally(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun YouTubeEmbeddedWebPlayer(
     videoId: String,
     reloadKey: Int,
-    onLoadError: () -> Unit,
+    onIframeLoaded: () -> Unit,
+    onPlayerReady: () -> Unit,
+    onPlayerStateChanged: (Int) -> Unit,
+    onPlayerError: (Int) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val html = remember(videoId) { buildYouTubeEmbedHtml(videoId) }
+    val context = LocalContext.current
+    val embedOrigin = remember(context.packageName) {
+        buildYouTubeEmbedOrigin(context.packageName)
+    }
+    val html = remember(videoId, embedOrigin) {
+        buildYouTubeEmbedHtml(videoId, embedOrigin)
+    }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val bridge = remember(videoId, reloadKey) {
+        VybYouTubePlayerBridge(
+            mainHandler = mainHandler,
+            onIframeLoadedCallback = onIframeLoaded,
+            onReadyCallback = onPlayerReady,
+            onStateCallback = onPlayerStateChanged,
+            onErrorCallback = onPlayerError
+        )
+    }
 
     AndroidView(
         factory = { ctx ->
@@ -291,6 +441,16 @@ private fun YouTubeEmbeddedWebPlayer(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 setBackgroundColor(AndroidColor.BLACK)
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+                val currentWebView = this
+                runCatching {
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(currentWebView, true)
+                    }
+                }
+
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -298,17 +458,57 @@ private fun YouTubeEmbeddedWebPlayer(
                     loadWithOverviewMode = true
                     useWideViewPort = true
                     cacheMode = WebSettings.LOAD_DEFAULT
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     allowFileAccess = false
                     allowContentAccess = false
+                    // Remove Android WebView "; wv" token so YouTube serves the full mobile HTML5 player
+                    userAgentString = userAgentString.replace("; wv", "")
                 }
-                webChromeClient = WebChromeClient()
+
+                addJavascriptInterface(bridge, "VybPlayerBridge")
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun getDefaultVideoPoster(): Bitmap {
+                        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                            eraseColor(AndroidColor.BLACK)
+                        }
+                    }
+
+                    override fun onPermissionRequest(request: PermissionRequest?) {
+                        val req = request ?: return
+                        // Allow protected media ID (EME/DRM) for YouTube/VEVO streams; deny camera/mic.
+                        val protectedMedia = req.resources.filter {
+                            it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                        }.toTypedArray()
+                        if (protectedMedia.isNotEmpty()) {
+                            req.grant(protectedMedia)
+                        } else {
+                            req.deny()
+                        }
+                    }
+                }
+
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
-                        // Never open external browser or external YouTube app
+                        val req = request ?: return false
+                        val targetUrl = req.url?.toString().orEmpty()
+                        if (!req.isForMainFrame) {
+                            return !isAllowedYouTubeSubframeUrl(targetUrl)
+                        }
+                        // Main-frame link tap (e.g. user tapped "Watch on YouTube") -> open externally
+                        if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+                            if (targetUrl.startsWith(embedOrigin, ignoreCase = true) ||
+                                targetUrl.contains("youtube.com/embed/", ignoreCase = true) ||
+                                targetUrl.contains("youtube-nocookie.com/embed/", ignoreCase = true)
+                            ) {
+                                return false
+                            }
+                            onOpenExternalUrl(targetUrl)
+                            return true
+                        }
                         return true
                     }
 
@@ -318,13 +518,16 @@ private fun YouTubeEmbeddedWebPlayer(
                         error: android.webkit.WebResourceError?
                     ) {
                         if (request?.isForMainFrame == true) {
-                            onLoadError()
+                            onPlayerError(-2)
                         }
                     }
                 }
+
+                onResume()
+                resumeTimers()
                 tag = "${videoId}_$reloadKey"
                 loadDataWithBaseURL(
-                    "https://www.youtube.com",
+                    "$embedOrigin/",
                     html,
                     "text/html",
                     "UTF-8",
@@ -336,8 +539,11 @@ private fun YouTubeEmbeddedWebPlayer(
             val expectedTag = "${videoId}_$reloadKey"
             if (webView.tag != expectedTag) {
                 webView.tag = expectedTag
+                webView.removeJavascriptInterface("VybPlayerBridge")
+                webView.addJavascriptInterface(bridge, "VybPlayerBridge")
+                webView.onResume()
                 webView.loadDataWithBaseURL(
-                    "https://www.youtube.com",
+                    "$embedOrigin/",
                     html,
                     "text/html",
                     "UTF-8",
@@ -347,6 +553,7 @@ private fun YouTubeEmbeddedWebPlayer(
         },
         onRelease = { webView ->
             runCatching {
+                webView.removeJavascriptInterface("VybPlayerBridge")
                 webView.stopLoading()
                 webView.loadUrl("about:blank")
                 webView.onPause()
@@ -361,7 +568,8 @@ private fun YouTubeEmbeddedWebPlayer(
 /**
  * Interactive YouTube / YouTube Music card rendered directly inside a chat bubble.
  * Shows thumbnail + fetched title by default and expands into the official embedded
- * YouTube IFrame Player inline inside VYB when tapped, without leaving the app.
+ * YouTube IFrame Player inline inside VYB when tapped, with real error detection
+ * and one-tap fallback to YouTube for copyright/VEVO embed-restricted videos.
  */
 @Composable
 fun YouTubeInlineChatCard(
@@ -372,11 +580,23 @@ fun YouTubeInlineChatCard(
     onStopPlaying: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val vybColors = LocalVybColors.current
     var metadata by remember(link.videoId) {
         mutableStateOf(YouTubeOEmbedCache.peek(link.videoId))
     }
-    var embedError by remember(link.videoId, isPlaying) { mutableStateOf(false) }
+    var playbackState by remember(link.videoId, isPlaying) {
+        mutableStateOf(YouTubeInlinePlaybackState.LOADING)
+    }
+    var embedError by remember(link.videoId, isPlaying) {
+        mutableStateOf<YouTubeEmbedError?>(null)
+    }
+    var iframeLoaded by remember(link.videoId, isPlaying) {
+        mutableStateOf(false)
+    }
+    var showSlowLoadHint by remember(link.videoId, isPlaying) {
+        mutableStateOf(false)
+    }
     var reloadKey by remember(link.videoId) { mutableIntStateOf(0) }
 
     LaunchedEffect(link.videoId) {
@@ -385,10 +605,37 @@ fun YouTubeInlineChatCard(
         }
     }
 
+    LaunchedEffect(isPlaying, reloadKey, playbackState) {
+        if (isPlaying && playbackState == YouTubeInlinePlaybackState.LOADING) {
+            showSlowLoadHint = false
+            delay(7_500L)
+            if (playbackState == YouTubeInlinePlaybackState.LOADING) {
+                showSlowLoadHint = true
+            }
+        } else {
+            showSlowLoadHint = false
+        }
+    }
+
     val titleText = metadata?.title
         ?: if (link.isYouTubeMusic) "Canción de YouTube Music" else "Video de YouTube"
     val authorText = metadata?.authorName ?: link.sourceLabel
     val thumbUrl = metadata?.thumbnailUrl ?: link.thumbnailUrl
+
+    val statusSuffix = if (!isPlaying) {
+        null
+    } else {
+        when (playbackState) {
+            YouTubeInlinePlaybackState.LOADING,
+            YouTubeInlinePlaybackState.BUFFERING -> "Cargando…"
+            YouTubeInlinePlaybackState.READY,
+            YouTubeInlinePlaybackState.PLAYING -> "Reproduciendo en VYB"
+            YouTubeInlinePlaybackState.PAUSED -> "En pausa"
+            YouTubeInlinePlaybackState.ENDED -> "Finalizado"
+            YouTubeInlinePlaybackState.ERROR ->
+                if (embedError?.isEmbedRestricted == true) "Restringido en embebido" else "Error de reproducción"
+        }
+    }
 
     val cardBg = if (isMine) {
         Color.Black.copy(alpha = 0.24f)
@@ -415,70 +662,16 @@ fun YouTubeInlineChatCard(
             .testTag("youtube_chat_card_${link.videoId}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            AnimatedContent(
-                targetState = isPlaying,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                label = "youtube_card_playback_${link.videoId}"
-            ) { active ->
-                if (active) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .background(Color.Black)
-                    ) {
-                        if (embedError) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "No se pudo cargar el reproductor",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                TextButton(
-                                    onClick = {
-                                        embedError = false
-                                        reloadKey++
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Reintentar", color = Color.White)
-                                }
-                            }
-                        } else {
-                            YouTubeEmbeddedWebPlayer(
-                                videoId = link.videoId,
-                                reloadKey = reloadKey,
-                                onLoadError = { embedError = true },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("youtube_webview_${link.videoId}")
-                            )
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .background(Color(0xFF0E0E14))
-                            .clickable(onClick = onStartPlaying)
-                            .testTag("youtube_play_trigger_${link.videoId}"),
-                        contentAlignment = Alignment.Center
-                    ) {
+            // Direct conditional switch (no AnimatedContent alpha layer) to prevent Samsung/HWUI black WebView surfaces.
+            if (isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(Color.Black)
+                ) {
+                    val activeError = embedError
+                    if (activeError != null) {
                         AsyncImage(
                             model = thumbUrl,
                             contentDescription = titleText,
@@ -488,58 +681,223 @@ fun YouTubeInlineChatCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Black.copy(alpha = 0.16f),
-                                            Color.Black.copy(alpha = 0.45f)
-                                        )
-                                    )
-                                )
+                                .background(Color.Black.copy(alpha = 0.78f))
                         )
-                        // Source badge top-left
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.68f),
+                        Column(
                             modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            Text(
+                                text = activeError.userMessage,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MusicNote,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = link.sourceLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                Button(
+                                    onClick = { openYouTubeExternally(context, link.canonicalWatchUrl) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("youtube_open_external_error_${link.videoId}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Abrir en YouTube",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        embedError = null
+                                        iframeLoaded = false
+                                        playbackState = YouTubeInlinePlaybackState.LOADING
+                                        reloadKey++
+                                    },
+                                    modifier = Modifier.testTag("youtube_retry_button_${link.videoId}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Reintentar",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        YouTubeEmbeddedWebPlayer(
+                            videoId = link.videoId,
+                            reloadKey = reloadKey,
+                            onIframeLoaded = {
+                                iframeLoaded = true
+                            },
+                            onPlayerReady = {
+                                embedError = null
+                                if (playbackState == YouTubeInlinePlaybackState.LOADING) {
+                                    playbackState = YouTubeInlinePlaybackState.READY
+                                }
+                            },
+                            onPlayerStateChanged = { state ->
+                                when (state) {
+                                    1 -> {
+                                        embedError = null
+                                        playbackState = YouTubeInlinePlaybackState.PLAYING
+                                    }
+                                    2 -> playbackState = YouTubeInlinePlaybackState.PAUSED
+                                    3 -> playbackState = YouTubeInlinePlaybackState.BUFFERING
+                                    0 -> playbackState = YouTubeInlinePlaybackState.ENDED
+                                    5 -> playbackState = YouTubeInlinePlaybackState.READY
+                                }
+                            },
+                            onPlayerError = { code ->
+                                embedError = classifyYouTubeError(code)
+                                playbackState = YouTubeInlinePlaybackState.ERROR
+                            },
+                            onOpenExternalUrl = { url ->
+                                openYouTubeExternally(context, url)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("youtube_webview_${link.videoId}")
+                        )
+
+                        // Show clean thumbnail + spinner until the iframe is ready so the user never stares at a black box
+                        if (!iframeLoaded && playbackState == YouTubeInlinePlaybackState.LOADING) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
                         }
-                        // Center Play button (48dp touch target)
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(vybColors.accentBrush)
-                                .border(1.5.dp, Color.White.copy(alpha = 0.72f), CircleShape),
-                            contentAlignment = Alignment.Center
+
+                        if (showSlowLoadHint) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.80f),
+                                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
+                                onClick = { openYouTubeExternally(context, link.canonicalWatchUrl) },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                                    .testTag("youtube_slow_fallback_${link.videoId}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "¿No carga? Abrir en YouTube",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(Color(0xFF0E0E14))
+                        .clickable(onClick = onStartPlaying)
+                        .testTag("youtube_play_trigger_${link.videoId}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = thumbUrl,
+                        contentDescription = titleText,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.16f),
+                                        Color.Black.copy(alpha = 0.45f)
+                                    )
+                                )
+                            )
+                    )
+                    // Source badge top-left
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Reproducir en VYB",
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = link.sourceLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                         }
+                    }
+                    // Center Play button (50dp touch target)
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(vybColors.accentBrush)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.72f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Reproducir en VYB",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
                     }
                 }
             }
@@ -547,9 +905,9 @@ fun YouTubeInlineChatCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
@@ -564,7 +922,7 @@ fun YouTubeInlineChatCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isPlaying) "$authorText · Reproduciendo en VYB" else authorText,
+                        text = if (statusSuffix != null) "$authorText · $statusSuffix" else authorText,
                         style = MaterialTheme.typography.labelSmall,
                         color = secondaryInk,
                         maxLines = 1,
@@ -572,26 +930,44 @@ fun YouTubeInlineChatCard(
                     )
                 }
 
+                if (isPlaying) {
+                    IconButton(
+                        onClick = { openYouTubeExternally(context, link.canonicalWatchUrl) },
+                        modifier = Modifier.testTag("youtube_open_external_${link.videoId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Abrir en YouTube",
+                            tint = secondaryInk,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
                 IconButton(
                     onClick = if (isPlaying) onStopPlaying else onStartPlaying,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isPlaying) {
-                                Color.White.copy(alpha = if (isMine) 0.22f else 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = if (isMine) 0.25f else 0.14f)
-                            }
-                        )
-                        .testTag("youtube_toggle_button_${link.videoId}")
+                    modifier = Modifier.testTag("youtube_toggle_button_${link.videoId}")
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Detener reproducción" else "Reproducir",
-                        tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isPlaying) {
+                                    Color.White.copy(alpha = if (isMine) 0.22f else 0.12f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isMine) 0.25f else 0.14f)
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "Detener reproducción" else "Reproducir",
+                            tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

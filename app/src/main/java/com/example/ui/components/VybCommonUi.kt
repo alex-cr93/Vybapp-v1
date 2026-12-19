@@ -104,10 +104,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import android.net.Uri
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.BitmapMemoryCache
 import com.example.core.MediaUtils
 import com.example.data.model.PrivacyVisibility
@@ -1148,7 +1154,7 @@ fun ZoomableMediaLightbox(
             loadFailed = false
             val file = loadFullMediaFile(mediaId)
             loadedFile = file
-            loadFailed = file == null && previewDataUri.isNullOrBlank()
+            loadFailed = file == null && (mediaType == "video" || previewDataUri.isNullOrBlank())
             isLoading = false
         }
     }
@@ -1196,16 +1202,24 @@ fun ZoomableMediaLightbox(
         ) {
             if (mediaType == "video") {
                 val file = loadedFile
-                if (file != null) {
+                var playbackFailed by remember(file) { mutableStateOf(false) }
+                if (file != null && !playbackFailed) {
                     val exoPlayer = remember(file) {
                         ExoPlayer.Builder(context).build().apply {
-                            setMediaItem(MediaItem.fromUri(file.toURI().toString()))
+                            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                             prepare()
                             playWhenReady = true
                         }
                     }
                     DisposableEffect(exoPlayer) {
+                        val listener = object : Player.Listener {
+                            override fun onPlayerError(error: PlaybackException) {
+                                playbackFailed = true
+                            }
+                        }
+                        exoPlayer.addListener(listener)
                         onDispose {
+                            exoPlayer.removeListener(listener)
                             runCatching {
                                 exoPlayer.stop()
                                 exoPlayer.clearVideoSurface()
@@ -1215,17 +1229,30 @@ fun ZoomableMediaLightbox(
                     }
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            (LayoutInflater.from(ctx).inflate(
+                                R.layout.vyb_texture_player_fit_view,
+                                null,
+                                false
+                            ) as PlayerView).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
                                 player = exoPlayer
                                 useController = true
+                            }
+                        },
+                        update = { pv ->
+                            if (pv.player !== exoPlayer) {
+                                pv.player = exoPlayer
                             }
                         },
                         onRelease = { pv -> pv.player = null },
                         modifier = Modifier.fillMaxSize()
                     )
-                } else if (loadFailed) {
+                } else if (loadFailed || playbackFailed) {
                     Text(
-                        text = "No se pudo cargar el video.",
+                        text = "No se pudo reproducir el video.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.85f)
                     )

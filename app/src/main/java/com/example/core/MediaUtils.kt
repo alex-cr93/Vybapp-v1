@@ -741,7 +741,7 @@ object MediaUtils {
             val finalBytes: ByteArray = if (canPassthrough) {
                 onProgress(0.85f)
                 context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: return@withContext Result.failure(IllegalStateException("No se pudo leer el video de portada."))
+                    ?: return@withContext Result.failure(IllegalStateException("No se pudo leer tu Portada Live."))
             } else {
                 val workDir = File(context.cacheDir, "media_work").apply { mkdirs() }
                 val outputFile = File(workDir, "vyb_cover_${UUID.randomUUID().toString().take(12)}.mp4")
@@ -785,7 +785,7 @@ object MediaUtils {
                         Result.failure(
                             fallback.exceptionOrNull()
                                 ?: primary.exceptionOrNull()
-                                ?: IllegalStateException("No se pudo optimizar el video de portada a 10 segundos.")
+                                ?: IllegalStateException("No se pudo optimizar tu Portada Live a 10 segundos.")
                         )
                     }
                 }
@@ -806,7 +806,7 @@ object MediaUtils {
                         } else {
                             val err = secondAttempt?.exceptionOrNull()?.localizedMessage
                                 ?: firstAttempt.exceptionOrNull()?.localizedMessage
-                                ?: "No se pudo procesar el video de portada."
+                                ?: "No se pudo procesar tu Portada Live."
                             return@withContext Result.failure(IllegalStateException(err))
                         }
                     }
@@ -815,11 +815,11 @@ object MediaUtils {
             }
 
             if (finalBytes.isEmpty()) {
-                return@withContext Result.failure(IllegalStateException("El video de portada quedó vacío."))
+                return@withContext Result.failure(IllegalStateException("Tu Portada Live quedó vacía."))
             }
             if (finalBytes.size > MAX_COVER_VIDEO_BYTES) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("El video de portada supera 5 MB. Prueba con un clip más ligero.")
+                    IllegalArgumentException("Tu Portada Live supera 5 MB. Prueba con un clip más ligero.")
                 )
             }
             onProgress(1f)

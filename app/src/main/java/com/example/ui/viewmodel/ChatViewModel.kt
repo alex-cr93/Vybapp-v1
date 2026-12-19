@@ -13,6 +13,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.MessageUnlockEvaluator
+import com.example.core.OfflineMessageOutboxStore
+import com.example.core.QueuedTextMessage
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRequest
@@ -91,7 +93,8 @@ data class DirectoryContactsUiState(
 class ChatViewModel(
     private val chatRepository: ChatRepository,
     private val userRepository: UserRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val outboxStore: OfflineMessageOutboxStore? = null
 ) : ViewModel() {
 
     private val _chatSearch = MutableStateFlow("")
@@ -162,6 +165,131 @@ class ChatViewModel(
     private val _exhaustedOlderMessagesChats = MutableStateFlow<Set<String>>(emptySet())
     private val _isLoadingOlderMessages = MutableStateFlow(false)
     val isLoadingOlderMessages: StateFlow<Boolean> = _isLoadingOlderMessages.asStateFlow()
+
+    private val _isNetworkOnline = MutableStateFlow(true)
+    val isNetworkOnline: StateFlow<Boolean> = _isNetworkOnline.asStateFlow()
+
+    private val _pendingOutbox = MutableStateFlow<List<QueuedTextMessage>>(
+        outboxStore?.loadAll().orEmpty()
+    )
+    val pendingOutboxByChat: StateFlow<Map<String, List<QueuedTextMessage>>> = _pendingOutbox
+        .map { items -> items.groupBy { it.chatId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    private var outboxFlushJob: Job? = null
+    private var lastKnownSender: PublicUser? = null
+
+    fun onConnectivityChanged(isOnline: Boolean) {
+        val wasOffline = !_isNetworkOnline.value
+        _isNetworkOnline.value = isOnline
+        if (isOnline && (wasOffline || _pendingOutbox.value.any { it.status != QueuedTextMessage.STATUS_SENDING })) {
+            flushPendingOutbox()
+        }
+    }
+
+    fun retryQueuedMessage(localId: String) {
+        val target = _pendingOutbox.value.firstOrNull { it.localId == localId } ?: return
+        updateOutboxItemStatus(localId, QueuedTextMessage.STATUS_PENDING, incrementAttempt = false)
+        flushPendingOutbox(onlyLocalId = target.localId)
+    }
+
+    fun cancelQueuedMessage(localId: String) {
+        val updated = outboxStore?.remove(localId)
+            ?: _pendingOutbox.value.filterNot { it.localId == localId }
+        _pendingOutbox.value = updated
+    }
+
+    fun flushPendingOutbox(onlyLocalId: String? = null) {
+        if (!_isNetworkOnline.value) return
+        if (onlyLocalId == null && outboxFlushJob?.isActive == true) return
+        val job = viewModelScope.launch {
+            val snapshot = _pendingOutbox.value
+                .filter { item ->
+                    if (onlyLocalId != null) item.localId == onlyLocalId
+                    else item.status != QueuedTextMessage.STATUS_SENDING
+                }
+                .sortedBy { it.createdAtMillis }
+            if (snapshot.isEmpty()) return@launch
+
+            val liveChats = (rawChatsState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+            snapshot.forEach { item ->
+                if (!_isNetworkOnline.value) return@launch
+                val chat = liveChats[item.chatId] ?: return@forEach
+                val sender = lastKnownSender?.takeIf { it.userId == item.senderId }
+                    ?: PublicUser(
+                        userId = item.senderId,
+                        displayName = item.senderName,
+                        avatarUrl = item.senderAvatar
+                    )
+                updateOutboxItemStatus(item.localId, QueuedTextMessage.STATUS_SENDING, incrementAttempt = true)
+                val res = chatRepository.sendTextMessage(
+                    chat = chat,
+                    sender = sender,
+                    text = item.text,
+                    bombDurationSec = item.bombDurationSec,
+                    unlockConfig = null
+                )
+                if (res.isSuccess) {
+                    val updated = outboxStore?.remove(item.localId)
+                        ?: _pendingOutbox.value.filterNot { it.localId == item.localId }
+                    _pendingOutbox.value = updated
+                } else {
+                    val isTransient = OfflineMessageOutboxStore.isNetworkOrTransientFailure(res.exceptionOrNull())
+                    val nextStatus = if (isTransient && !_isNetworkOnline.value) {
+                        QueuedTextMessage.STATUS_PENDING
+                    } else {
+                        QueuedTextMessage.STATUS_FAILED
+                    }
+                    updateOutboxItemStatus(item.localId, nextStatus, incrementAttempt = false)
+                }
+            }
+        }
+        if (onlyLocalId == null) {
+            outboxFlushJob = job
+        }
+    }
+
+    private fun enqueueOfflineTextMessage(
+        chat: Chat,
+        sender: PublicUser,
+        text: String,
+        bombDurationSec: Int?,
+        initialStatus: String
+    ) {
+        val queued = QueuedTextMessage(
+            localId = "outbox_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}",
+            chatId = chat.id,
+            senderId = sender.userId,
+            senderName = sender.displayName,
+            senderAvatar = sender.avatarUrl,
+            text = text,
+            bombDurationSec = bombDurationSec,
+            createdAtMillis = System.currentTimeMillis(),
+            status = initialStatus
+        )
+        val updated = outboxStore?.enqueue(queued)
+            ?: (_pendingOutbox.value + queued).sortedBy { it.createdAtMillis }
+        _pendingOutbox.value = updated
+    }
+
+    private fun updateOutboxItemStatus(
+        localId: String,
+        status: String,
+        incrementAttempt: Boolean
+    ) {
+        val updated = outboxStore?.updateStatus(localId, status, incrementAttempt)
+            ?: _pendingOutbox.value.map { item ->
+                if (item.localId == localId) {
+                    item.copy(
+                        status = status,
+                        attemptCount = if (incrementAttempt) item.attemptCount + 1 else item.attemptCount
+                    )
+                } else {
+                    item
+                }
+            }
+        _pendingOutbox.value = updated
+    }
 
     val rawChatsState: StateFlow<UiState<List<Chat>>> = chatRepository.observeChats(currentUserId)
         .map<List<Chat>, UiState<List<Chat>>> { UiState.Success(it) }
@@ -287,30 +415,17 @@ class ChatViewModel(
                     chatRepository.observeMessages(chatId, currentUserId, pageSize = 50L),
                     _olderMessagesByChat.map { it[chatId].orEmpty() },
                     _explodedBombTombstones.map { it[chatId].orEmpty() }
-                ) { liveMessages, olderMessages, tombstones ->
+                ) { liveMessages, olderMessages, _ ->
                     val currentLiveById = liveMessages.associateBy { it.id }
-                    val prevLiveBombs = lastLiveBombsByChat[chatId].orEmpty()
-                    val vanishedTriggered = prevLiveBombs.values.filter { prev ->
-                        prev.id !in currentLiveById &&
-                            prev.bombDurationSec != null &&
-                            prev.bombTriggeredAt != null &&
-                            prev.deletedForEveryone != true
-                    }
                     lastLiveBombsByChat[chatId] = currentLiveById.filterValues { it.bombDurationSec != null }
-                    if (vanishedTriggered.isNotEmpty()) {
-                        vanishedTriggered.forEach { vanished ->
-                            markBombExplodedTombstone(chatId, vanished)
-                        }
-                    }
                     val mergedOlderAndLive = buildMap<String, ChatMessage> {
                         olderMessages.forEach { put(it.id, it) }
                         liveMessages.forEach { put(it.id, it) }
-                    }.values.sortedBy { it.createdAt ?: Timestamp(0, 0) }
-                    val mergedTombstones = (_explodedBombTombstones.value[chatId].orEmpty() + tombstones)
-                        .distinctBy { it.id }
-                    val mergedList = mergeMessagesWithBombTombstones(mergedOlderAndLive, mergedTombstones)
-                    cachedMessagesByChat[chatId] = mergedList
-                    UiState.Success(mergedList) as UiState<List<ChatMessage>>
+                    }.values
+                        .filterNot { it.messageType == "bomb_destroyed_ghost" }
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    cachedMessagesByChat[chatId] = mergedOlderAndLive
+                    UiState.Success(mergedOlderAndLive) as UiState<List<ChatMessage>>
                 }
                     .onStart {
                         cachedMessagesByChat[chatId]?.let { cached ->
@@ -1066,16 +1181,45 @@ class ChatViewModel(
             }
         }
 
+        lastKnownSender = sender
+        val resolvedBomb = if (unlockConfig != null) null else bombDurationSec
+
+        if (unlockConfig == null && !_isNetworkOnline.value) {
+            enqueueOfflineTextMessage(
+                chat = chat,
+                sender = sender,
+                text = trimmed,
+                bombDurationSec = resolvedBomb,
+                initialStatus = QueuedTextMessage.STATUS_PENDING
+            )
+            return
+        }
+
         viewModelScope.launch {
             val res = chatRepository.sendTextMessage(
                 chat = chat,
                 sender = sender,
                 text = trimmed,
-                bombDurationSec = if (unlockConfig != null) null else bombDurationSec,
+                bombDurationSec = resolvedBomb,
                 unlockConfig = unlockConfig
             )
             if (res.isFailure) {
-                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Error al enviar mensaje."
+                val err = res.exceptionOrNull()
+                if (unlockConfig == null && OfflineMessageOutboxStore.isNetworkOrTransientFailure(err)) {
+                    enqueueOfflineTextMessage(
+                        chat = chat,
+                        sender = sender,
+                        text = trimmed,
+                        bombDurationSec = resolvedBomb,
+                        initialStatus = if (_isNetworkOnline.value) {
+                            QueuedTextMessage.STATUS_FAILED
+                        } else {
+                            QueuedTextMessage.STATUS_PENDING
+                        }
+                    )
+                } else {
+                    _errorMessage.value = err?.localizedMessage ?: "Error al enviar mensaje."
+                }
             }
         }
     }
@@ -1404,7 +1548,6 @@ class ChatViewModel(
             mediaId = message.mediaId,
             cacheDir = cacheDir
         )
-        markBombExplodedTombstone(chatId, message)
         if (!explodingBombIds.add(message.id)) return
         viewModelScope.launch {
             if (delayMs > 0L) {
@@ -1746,6 +1889,7 @@ class ChatViewModel(
             }
             val raw = chat.lastMessageText
             return when {
+                raw.contains("Mensaje autodestruido", ignoreCase = true) -> ""
                 isBuzzPreviewText(raw) ->
                     if (chat.lastMessageSenderId == currentUid) "Enviaste un bip" else "Te envió un bip"
                 else -> raw
@@ -1877,11 +2021,10 @@ class ChatViewModel(
             liveMessages: List<ChatMessage>,
             tombstones: List<ChatMessage>
         ): List<ChatMessage> {
-            if (tombstones.isEmpty()) return liveMessages
-            val liveIds = liveMessages.mapTo(HashSet()) { it.id }
-            val pendingTombstones = tombstones.filter { it.id !in liveIds }
-            if (pendingTombstones.isEmpty()) return liveMessages
-            return (liveMessages + pendingTombstones).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            // Exploded bomb messages disappear completely without leaving ghost tombstones.
+            return liveMessages
+                .filterNot { it.messageType == "bomb_destroyed_ghost" }
+                .sortedBy { it.createdAt ?: Timestamp(0, 0) }
         }
     }
 }

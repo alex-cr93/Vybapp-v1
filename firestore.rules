@@ -129,6 +129,7 @@ service cloud.firestore {
              (!('storiesVisibility' in data) || data.storiesVisibility in ['everyone', 'contacts', 'nobody']) &&
              (!('chatWallpaperPreset' in data) || (data.chatWallpaperPreset is string && data.chatWallpaperPreset.size() <= 40)) &&
              (!('chatWallpaperUrl' in data) || (data.chatWallpaperUrl is string && data.chatWallpaperUrl.size() <= 300000)) &&
+             (!('closeCircleUids' in data) || isBoundedStringList(data.closeCircleUids, 49)) &&
              data.readReceipts is bool &&
              data.showOnlineStatus is bool &&
              data.soundEnabled is bool &&
@@ -166,7 +167,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'closeCircleUids', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('buzzDailyCount' in incoming()) || incoming().buzzDailyCount == 0) &&
                        isValidPrivateUser(incoming());
       allow update: if isSignedIn() &&
@@ -176,7 +177,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateUser(incoming()) &&
                        isValidDailyBuzzUpdate() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'closeCircleUids', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -1053,9 +1054,10 @@ service cloud.firestore {
              data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80 &&
              data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 40 &&
              data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 15728640 &&
-             data.scope in ['public', 'chat'] &&
+             data.scope in ['public', 'chat', 'spectrum_circle', 'spectrum_private'] &&
              isBoundedStringList(data.allowedUids, 50) &&
              data.ownerId in data.allowedUids &&
+             (data.scope != 'spectrum_private' || data.allowedUids == [data.ownerId]) &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -1064,7 +1066,7 @@ service cloud.firestore {
         resource == null ||
         existing().scope == 'public' ||
         existing().ownerId == request.auth.uid ||
-        request.auth.uid in existing().allowedUids
+        (existing().scope != 'spectrum_private' && request.auth.uid in existing().allowedUids)
       );
       allow list: if false;
       allow create: if isSignedIn() &&
@@ -1073,15 +1075,25 @@ service cloud.firestore {
                        incoming().keys().hasAll(['ownerId', 'mimeType', 'totalChunks', 'totalBytes', 'scope', 'allowedUids', 'createdAt']) &&
                        incoming().keys().hasOnly(['ownerId', 'mimeType', 'totalChunks', 'totalBytes', 'scope', 'allowedUids', 'createdAt']) &&
                        isValidMediaMeta(incoming());
-      allow update: if false;
+      allow update: if isSignedIn() &&
+                       isValidId(mediaId) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().mimeType == existing().mimeType &&
+                       incoming().totalChunks == existing().totalChunks &&
+                       incoming().totalBytes == existing().totalBytes &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidMediaMeta(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['scope', 'allowedUids']);
       allow delete: if isSignedIn() && isValidId(mediaId) && existing().ownerId == request.auth.uid;
     }
 
     function isValidMediaChunk(data) {
       return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-             data.scope in ['public', 'chat'] &&
+             data.scope in ['public', 'chat', 'spectrum_circle', 'spectrum_private'] &&
              isBoundedStringList(data.allowedUids, 50) &&
              data.ownerId in data.allowedUids &&
+             (data.scope != 'spectrum_private' || data.allowedUids == [data.ownerId]) &&
              data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 40 &&
              data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 750000 &&
              isValidTimestamp(data.createdAt);
@@ -1092,7 +1104,7 @@ service cloud.firestore {
         resource == null ||
         existing().scope == 'public' ||
         existing().ownerId == request.auth.uid ||
-        request.auth.uid in existing().allowedUids
+        (existing().scope != 'spectrum_private' && request.auth.uid in existing().allowedUids)
       );
       allow list: if false;
       allow create: if isSignedIn() &&
@@ -1101,7 +1113,15 @@ service cloud.firestore {
                        incoming().keys().hasAll(['ownerId', 'scope', 'allowedUids', 'chunkIndex', 'dataBase64', 'createdAt']) &&
                        incoming().keys().hasOnly(['ownerId', 'scope', 'allowedUids', 'chunkIndex', 'dataBase64', 'createdAt']) &&
                        isValidMediaChunk(incoming());
-      allow update: if false;
+      allow update: if isSignedIn() &&
+                       isValidId(chunkIndex) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().chunkIndex == existing().chunkIndex &&
+                       incoming().dataBase64 == existing().dataBase64 &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidMediaChunk(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['scope', 'allowedUids']);
       allow delete: if isSignedIn() && isValidId(chunkIndex) && existing().ownerId == request.auth.uid;
     }
 
@@ -1237,6 +1257,70 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['participantUids', 'senderId', 'targetUid', 'sdpMid', 'sdpMLineIndex', 'sdpCandidate', 'createdAt']) &&
                        isValidIceCandidate(incoming());
       allow update, delete: if false;
+    }
+
+    // 10. /spectrum_memories/{memoryId} (Espectro VYB interactive timeline)
+    function isValidSpectrumMemory(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.year is int && data.year >= 2000 && data.year <= 2100 &&
+             data.month is int && data.month >= 1 && data.month <= 12 &&
+             data.day is int && data.day >= 1 && data.day <= 31 &&
+             data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.type in ['photo', 'moment', 'audio'] &&
+             data.visibility in ['public', 'close_circle', 'private'] &&
+             isBoundedStringList(data.allowedUids, 50) &&
+             data.ownerId in data.allowedUids &&
+             (data.visibility != 'private' || data.allowedUids == [data.ownerId]) &&
+             (!('mediaId' in data) || (data.mediaId is string && data.mediaId.size() <= 128)) &&
+             (!('previewDataUri' in data) || (data.previewDataUri is string && data.previewDataUri.size() <= 300000)) &&
+             (!('dominantColorHex' in data) || data.dominantColorHex is int) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 600)) &&
+             (!('caption' in data) || (data.caption is string && data.caption.size() <= 220)) &&
+             (!('chapterTitle' in data) || (data.chapterTitle is string && data.chapterTitle.size() <= 60)) &&
+             data.viewCount is int && data.viewCount >= 0 &&
+             (!('reactions' in data) || isValidReactionsMap(data.reactions)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function canReadSpectrumMemory(data) {
+      return data.ownerId == request.auth.uid ||
+             data.visibility == 'public' ||
+             (data.visibility == 'close_circle' && request.auth.uid in data.allowedUids);
+    }
+
+    match /spectrum_memories/{memoryId} {
+      allow get: if isSignedIn() && isValidId(memoryId) && (resource == null || canReadSpectrumMemory(existing()));
+      allow list: if isSignedIn() && request.query.limit <= 200 && canReadSpectrumMemory(resource.data);
+      allow create: if isSignedIn() &&
+                       isValidId(memoryId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().viewCount == 0 &&
+                       incoming().keys().hasAll(['ownerId', 'year', 'month', 'day', 'dateKey', 'type', 'visibility', 'allowedUids', 'viewCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'year', 'month', 'day', 'dateKey', 'type', 'visibility', 'allowedUids', 'mediaId', 'previewDataUri', 'dominantColorHex', 'durationSec', 'caption', 'chapterTitle', 'viewCount', 'reactions', 'createdAt', 'updatedAt']) &&
+                       isValidSpectrumMemory(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(memoryId) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().type == existing().type &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSpectrumMemory(incoming()) &&
+                       (
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'allowedUids', 'caption', 'chapterTitle', 'year', 'month', 'day', 'dateKey', 'updatedAt'])) ||
+                         (canReadSpectrumMemory(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt']) &&
+                          incoming().viewCount == existing().viewCount + 1) ||
+                         (canReadSpectrumMemory(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+                          ('reactions' in incoming()) &&
+                          isValidReactionsUpdate(
+                            ('reactions' in existing() && existing().reactions is map) ? existing().reactions : {},
+                            incoming().reactions,
+                            request.auth.uid
+                          ))
+                       );
+      allow delete: if isSignedIn() && isValidId(memoryId) && existing().ownerId == request.auth.uid;
     }
   }
 }

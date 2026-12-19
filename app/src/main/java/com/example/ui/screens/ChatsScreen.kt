@@ -328,6 +328,7 @@ import com.example.ui.viewmodel.ChatFilter
 import com.example.ui.viewmodel.ChatViewModel
 import com.example.ui.viewmodel.FeedViewModel
 import com.example.ui.viewmodel.MessageDeliveryStatus
+import com.example.ui.viewmodel.SpectrumViewModel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -346,6 +347,7 @@ fun ChatsScreen(
     chatViewModel: ChatViewModel,
     feedViewModel: FeedViewModel,
     assistantViewModel: AssistantViewModel,
+    spectrumViewModel: SpectrumViewModel,
     aiModelChoice: AiModelChoice,
     onSelectModelChoice: (AiModelChoice) -> Unit,
     privateAreaLabel: String?,
@@ -615,6 +617,7 @@ fun ChatsScreen(
             currentUser = currentUser,
             chatViewModel = chatViewModel,
             feedViewModel = feedViewModel,
+            spectrumViewModel = spectrumViewModel,
             isBlocked = target.uid in blockedUids,
             onToggleBlock = { uid, name, currentlyBlocked ->
                 if (currentlyBlocked) {
@@ -1627,14 +1630,6 @@ private enum class SpotlightMode {
     MENU
 }
 
-private enum class RecentMediaFilter(val label: String) {
-    ALL("Todos"),
-    PHOTOS("Fotos"),
-    VIDEOS("Vídeos"),
-    AUDIO("Audio"),
-    DOCS("Docs")
-}
-
 private data class InChatAiLaunchState(
     val mode: InChatAiMode,
     val prompt: String? = null,
@@ -1784,6 +1779,24 @@ private fun ChatRoomScreen(
     val messages = (messagesState as? UiState.Success)?.data ?: emptyList()
     val visibleMessages = remember(messages, hiddenMessageIds) {
         if (hiddenMessageIds.isEmpty()) messages else messages.filterNot { it.id in hiddenMessageIds }
+    }
+    val pendingOutboxByChat by chatViewModel.pendingOutboxByChat.collectAsStateWithLifecycle()
+    val pendingOutboxForChat = remember(pendingOutboxByChat, chat.id) {
+        pendingOutboxByChat[chat.id].orEmpty()
+    }
+    LaunchedEffect(chat.id) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            BitmapMemoryCache.trimDiskMediaCache(context.cacheDir)
+        }
+    }
+    LaunchedEffect(chat.id, visibleMessages.size) {
+        val recentPreviews = visibleMessages
+            .asReversed()
+            .mapNotNull { it.mediaPreviewData }
+            .take(10)
+        if (recentPreviews.isNotEmpty()) {
+            BitmapMemoryCache.prefetchDataUris(recentPreviews, maxDim = 720, maxCount = 8)
+        }
     }
     var sendScrollRequestSeq by remember(chat.id) { mutableIntStateOf(0) }
     var pendingForceScrollToBottom by remember(chat.id) { mutableStateOf(false) }
@@ -2731,8 +2744,8 @@ private fun ChatRoomScreen(
                                     .weight(1f, fill = false)
                                     .basicMarquee(
                                         iterations = Int.MAX_VALUE,
-                                        repeatDelayMillis = 2200,
-                                        initialDelayMillis = 1200
+                                        repeatDelayMillis = 3200,
+                                        initialDelayMillis = 2000
                                     )
                                     .testTag("chat_room_presence_label")
                             )
@@ -3233,7 +3246,7 @@ private fun ChatRoomScreen(
                                             chatViewModel.explodeBombMessage(
                                                 chatId = chat.id,
                                                 message = msg,
-                                                delayMs = 0L,
+                                                delayMs = 900L,
                                                 cacheDir = context.cacheDir
                                             )
                                         },
@@ -3406,7 +3419,20 @@ private fun ChatRoomScreen(
                     }
                 }
             }
-            if (visibleMessages.isNotEmpty()) {
+            if (pendingOutboxForChat.isNotEmpty()) {
+                items(
+                    items = pendingOutboxForChat,
+                    key = { it.localId },
+                    contentType = { "queued_outbox_msg" }
+                ) { queued ->
+                    QueuedOutboxBubbleRow(
+                        item = queued,
+                        onRetry = { chatViewModel.retryQueuedMessage(queued.localId) },
+                        onCancel = { chatViewModel.cancelQueuedMessage(queued.localId) }
+                    )
+                }
+            }
+            if (visibleMessages.isNotEmpty() || pendingOutboxForChat.isNotEmpty()) {
                 item(key = "chat_bottom_anchor", contentType = "bottom_anchor") {
                     Spacer(
                         modifier = Modifier
@@ -5359,10 +5385,10 @@ internal fun formatPeerPresenceLabel(
     val dayDiff = ((nowStart.timeInMillis - seenStart.timeInMillis) / 86_400_000L).toInt()
     val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault()).apply { timeZone = tz }
     return when {
-        dayDiff <= 0 -> "Última vez hoy a las ${timeFmt.format(lastSeenDate)}"
-        dayDiff == 1 -> "Última vez ayer a las ${timeFmt.format(lastSeenDate)}"
+        dayDiff <= 0 -> "Última vez ${timeFmt.format(lastSeenDate)}"
+        dayDiff == 1 -> "Última vez ayer"
         else -> {
-            val dateFmt = SimpleDateFormat("d MMM, HH:mm", Locale.Builder().setLanguage("es").setRegion("CR").build())
+            val dateFmt = SimpleDateFormat("d MMM", Locale.Builder().setLanguage("es").setRegion("CR").build())
                 .apply { timeZone = tz }
             "Última vez ${dateFmt.format(lastSeenDate)}"
         }
@@ -7046,878 +7072,3 @@ private fun PollBubbleContent(
         )
     }
 }
-
-@Composable
-private fun SpotlightQuickActionsCard(
-    message: ChatMessage,
-    canDeleteForEveryone: Boolean,
-    canCopyText: Boolean,
-    onReply: () -> Unit,
-    onCopy: () -> Unit,
-    onDeleteForMe: () -> Unit,
-    onRequestDeleteForEveryone: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
-        modifier = Modifier
-            .widthIn(min = 240.dp, max = 300.dp)
-            .testTag("message_floating_menu")
-    ) {
-        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-            FloatingMenuActionRow(
-                icon = Icons.AutoMirrored.Filled.Reply,
-                title = "Responder",
-                subtitle = null,
-                tint = MaterialTheme.colorScheme.primary,
-                testTag = "menu_action_reply",
-                onClick = onReply
-            )
-            if (canCopyText) {
-                FloatingMenuActionRow(
-                    icon = Icons.Filled.ContentCopy,
-                    title = "Copiar texto",
-                    subtitle = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    testTag = "menu_action_copy",
-                    onClick = onCopy
-                )
-            }
-            HorizontalDivider(
-                thickness = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
-            )
-            FloatingMenuActionRow(
-                icon = Icons.Filled.DeleteOutline,
-                title = "Eliminar para mí",
-                subtitle = "Se oculta solo en este dispositivo",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                testTag = "menu_action_delete_me",
-                onClick = onDeleteForMe
-            )
-            if (canDeleteForEveryone) {
-                FloatingMenuActionRow(
-                    icon = Icons.Filled.DeleteForever,
-                    title = "Eliminar para ambos",
-                    subtitle = "Nadie podrá leer el contenido original",
-                    tint = MaterialTheme.colorScheme.error,
-                    testTag = "menu_action_delete_both",
-                    onClick = onRequestDeleteForEveryone
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingMenuActionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String?,
-    tint: Color,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AttachmentOptionsSheet(
-    recentMessages: List<ChatMessage>,
-    isBusy: Boolean,
-    onDismiss: () -> Unit,
-    onPickPhotos: () -> Unit,
-    onPickVideos: () -> Unit,
-    onOpenSystemGallery: () -> Unit,
-    onOpenCamera: () -> Unit,
-    onPickMusic: () -> Unit,
-    onPickDocument: () -> Unit,
-    onShareLocation: () -> Unit,
-    onPickContact: () -> Unit,
-    onCreatePoll: () -> Unit,
-    onSelectRecentMedia: (ChatMessage) -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var mediaFilter by remember { mutableStateOf(RecentMediaFilter.ALL) }
-
-    fun ChatMessage.isAudioItem(): Boolean {
-        if (messageType == "audio") return true
-        if (messageType != "document") return false
-        val mime = documentMimeType.orEmpty().lowercase()
-        val name = documentName.orEmpty().lowercase()
-        return mime.startsWith("audio/") ||
-            name.endsWith(".mp3") || name.endsWith(".m4a") ||
-            name.endsWith(".wav") || name.endsWith(".ogg") ||
-            name.endsWith(".aac") || name.endsWith(".flac")
-    }
-
-    val recentItems = remember(recentMessages, mediaFilter) {
-        recentMessages
-            .asReversed()
-            .filter { msg ->
-                if (msg.deletedForEveryone == true) return@filter false
-                val isPhoto = msg.messageType == "media" && msg.mediaType == "image"
-                val isVideo = msg.messageType == "media" && msg.mediaType == "video"
-                val isAudio = msg.isAudioItem()
-                val isDoc = msg.messageType == "document" && !isAudio
-                when (mediaFilter) {
-                    RecentMediaFilter.ALL -> isPhoto || isVideo || isAudio || isDoc
-                    RecentMediaFilter.PHOTOS -> isPhoto
-                    RecentMediaFilter.VIDEOS -> isVideo
-                    RecentMediaFilter.AUDIO -> isAudio
-                    RecentMediaFilter.DOCS -> isDoc
-                }
-            }
-    }
-
-    com.example.ui.components.VybActionBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        showNeonBottomGlow = true,
-        modifier = Modifier.testTag("chat_attachment_sheet")
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Compartir en VYB",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Elige el tipo de contenido o un archivo reciente",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cerrar panel de compartir",
-                            tint = vybColors.secondaryText
-                        )
-                    }
-                }
-
-                if (isBusy) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(CircleShape)
-                    )
-                }
-
-                // Modern Dark Navy 8-card grid (3 + 3 + 2 balanced)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AttachmentTileButton(
-                            icon = Icons.Filled.PhotoLibrary,
-                            label = "Fotos",
-                            tint = Color(0xFF3B82F6),
-                            testTag = "attach_photos",
-                            onClick = onPickPhotos,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.VideoLibrary,
-                            label = "Vídeos",
-                            tint = Color(0xFF8B5CF6),
-                            testTag = "attach_videos",
-                            onClick = onPickVideos,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.CameraAlt,
-                            label = "Cámara",
-                            tint = Color(0xFFEC4899),
-                            testTag = "attach_camera",
-                            onClick = onOpenCamera,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AttachmentTileButton(
-                            icon = Icons.Filled.MusicNote,
-                            label = "Música",
-                            tint = Color(0xFFA855F7),
-                            testTag = "attach_music",
-                            onClick = onPickMusic,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.Description,
-                            label = "Documentos",
-                            tint = Color(0xFF6366F1),
-                            testTag = "attach_document",
-                            onClick = onPickDocument,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.LocationOn,
-                            label = "Ubicación",
-                            tint = Color(0xFF22C55E),
-                            testTag = "attach_location",
-                            onClick = onShareLocation,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AttachmentTileButton(
-                            icon = Icons.Filled.Contacts,
-                            label = "Contactos",
-                            tint = Color(0xFF0EA5E9),
-                            testTag = "attach_contact",
-                            onClick = onPickContact,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttachmentTileButton(
-                            icon = Icons.Filled.Poll,
-                            label = "Encuestas",
-                            tint = Color(0xFFF59E0B),
-                            testTag = "attach_poll",
-                            onClick = onCreatePoll,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    thickness = 0.8.dp,
-                    color = vybColors.hairlineBorder.copy(alpha = 0.72f)
-                )
-
-                // Recent VYB files section with content-type filters
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Archivos recientes",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    TextButton(
-                        onClick = onOpenSystemGallery,
-                        modifier = Modifier.testTag("attach_full_gallery_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PermMedia,
-                            contentDescription = null,
-                            tint = vybColors.linkAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Galería completa",
-                            color = vybColors.linkAccent,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(RecentMediaFilter.entries) { f ->
-                        val selected = mediaFilter == f
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .then(
-                                    if (selected) {
-                                        Modifier.background(vybColors.accentBrush)
-                                    } else {
-                                        Modifier
-                                            .background(vybColors.tileSurface)
-                                            .border(
-                                                width = 0.8.dp,
-                                                color = vybColors.hairlineBorder,
-                                                shape = RoundedCornerShape(999.dp)
-                                            )
-                                    }
-                                )
-                                .clickable { mediaFilter = f }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                .testTag("recent_filter_${f.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = f.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Color.White else vybColors.secondaryText
-                            )
-                        }
-                    }
-                }
-
-                if (recentItems.isEmpty()) {
-                    Surface(
-                        onClick = {
-                            when (mediaFilter) {
-                                RecentMediaFilter.AUDIO -> onPickMusic()
-                                RecentMediaFilter.DOCS -> onPickDocument()
-                                else -> onOpenSystemGallery()
-                            }
-                        },
-                        shape = RoundedCornerShape(18.dp),
-                        color = vybColors.tileSurface,
-                        border = BorderStroke(0.8.dp, vybColors.hairlineBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(vybColors.accentBrush),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = when (mediaFilter) {
-                                        RecentMediaFilter.AUDIO -> Icons.Filled.MusicNote
-                                        RecentMediaFilter.DOCS -> Icons.Filled.Description
-                                        else -> Icons.Filled.PermMedia
-                                    },
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Sin archivos recientes (${mediaFilter.label})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = when (mediaFilter) {
-                                        RecentMediaFilter.AUDIO -> "Toca para elegir un archivo de música"
-                                        RecentMediaFilter.DOCS -> "Toca para seleccionar un documento"
-                                        else -> "Toca para explorar fotos y vídeos"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                            .testTag("attach_recent_media_grid")
-                    ) {
-                        items(recentItems.take(16), key = { it.id }) { itemMsg ->
-                            val isAudio = itemMsg.isAudioItem()
-                            val isDoc = itemMsg.messageType == "document" && !isAudio
-                            if (isAudio || isDoc) {
-                                Surface(
-                                    onClick = { onSelectRecentMedia(itemMsg) },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = vybColors.tileSurface,
-                                    border = BorderStroke(0.8.dp, vybColors.hairlineBorder),
-                                    modifier = Modifier
-                                        .width(126.dp)
-                                        .height(104.dp)
-                                        .testTag("recent_media_tile_${itemMsg.id}")
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    (if (isAudio) Color(0xFFA855F7) else Color(0xFF6366F1))
-                                                        .copy(alpha = 0.22f)
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isAudio) Icons.Filled.MusicNote else Icons.Filled.Description,
-                                                contentDescription = null,
-                                                tint = if (isAudio) Color(0xFFC084FC) else Color(0xFF818CF8),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Column {
-                                            Text(
-                                                text = itemMsg.documentName?.ifBlank { null }
-                                                    ?: if (itemMsg.messageType == "audio") "Nota de voz" else "Archivo",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (isAudio) "Audio" else "Documento",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = vybColors.secondaryText
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                val preview = itemMsg.mediaPreviewData
-                                val cachedBmp = remember(preview) {
-                                    preview?.let { BitmapMemoryCache.getCached(it, maxDim = 360) }
-                                }
-                                val thumbBmp by produceState(initialValue = cachedBmp, key1 = preview) {
-                                    value = preview?.let { BitmapMemoryCache.decodeDataUriCached(it, maxDim = 360) }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(104.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(vybColors.tileSurface)
-                                        .border(0.8.dp, vybColors.hairlineBorder, RoundedCornerShape(16.dp))
-                                        .clickable { onSelectRecentMedia(itemMsg) }
-                                        .testTag("recent_media_tile_${itemMsg.id}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val bmp = thumbBmp
-                                    if (bmp != null) {
-                                        Image(
-                                            bitmap = bmp,
-                                            contentDescription = itemMsg.text.ifBlank { "Archivo multimedia reciente" },
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (itemMsg.mediaType == "video") Icons.Filled.PlayCircleFilled else Icons.Filled.PhotoLibrary,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-                                    if (itemMsg.mediaType == "video") {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.Black.copy(alpha = 0.65f),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.PlayArrow,
-                                                contentDescription = "Vídeo",
-                                                tint = Color.White,
-                                                modifier = Modifier
-                                                    .padding(4.dp)
-                                                    .size(15.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AttachmentTileButton(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    val vybColors = LocalVybColors.current
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(20.dp),
-        color = vybColors.tileSurface,
-        border = BorderStroke(
-            width = 0.85.dp,
-            color = if (vybColors.isDark) {
-                vybColors.hairlineBorder.copy(alpha = if (enabled) 0.90f else 0.40f)
-            } else {
-                vybColors.hairlineBorder
-            }
-        ),
-        modifier = modifier
-            .heightIn(min = 96.dp)
-            .alpha(if (enabled) 1f else 0.52f)
-            .testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                tint.copy(alpha = if (vybColors.isDark) 0.95f else 0.90f),
-                                tint.copy(alpha = if (vybColors.isDark) 0.68f else 0.72f)
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = Color.White,
-                    modifier = Modifier.size(23.dp)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun ContactShareDialog(
-    contacts: List<SavedContact>,
-    onSelectContact: (SavedContact) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = vybColors.sheetSurface,
-        tonalElevation = 0.dp,
-        title = { Text("Compartir contacto", fontWeight = FontWeight.Bold) },
-        text = {
-            if (contacts.isEmpty()) {
-                Text(
-                    text = "Aún no tienes contactos guardados. Búscalos primero desde el ícono de Contactos en la pantalla principal de Chats.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 280.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(contacts, key = { it.contactUid }) { contact ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectContact(contact) }
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VybAvatar(
-                                avatarUrl = contact.avatarUrl,
-                                displayName = contact.displayName,
-                                size = 40.dp
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = contact.displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "@${contact.username}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = vybColors.secondaryText
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Cerrar") }
-        }
-    )
-}
-
-@Composable
-private fun PollCreateDialog(
-    onCreatePoll: (question: String, options: List<String>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var question by remember { mutableStateOf("") }
-    var options by remember { mutableStateOf(listOf("", "")) }
-    val validOptions = options.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-    val isValid = question.trim().isNotBlank() && validOptions.size >= 2
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nueva encuesta") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = question,
-                    onValueChange = { question = it.take(240) },
-                    label = { Text("Pregunta") },
-                    placeholder = { Text("Ej. ¿A qué hora nos vemos?") },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("poll_question_input")
-                )
-                options.forEachIndexed { idx, opt ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = opt,
-                            onValueChange = { value ->
-                                options = options.toMutableList().also { it[idx] = value.take(80) }
-                            },
-                            label = { Text("Opción ${idx + 1}") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (options.size > 2) {
-                            IconButton(
-                                onClick = {
-                                    options = options.toMutableList().also { it.removeAt(idx) }
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Quitar opción")
-                            }
-                        }
-                    }
-                }
-                if (options.size < 6) {
-                    TextButton(
-                        onClick = { options = options + "" },
-                        modifier = Modifier.align(Alignment.Start)
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Agregar opción")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onCreatePoll(question, validOptions) },
-                enabled = isValid,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier.testTag("poll_send_button")
-            ) {
-                Text("Publicar encuesta", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
-        }
-    )
-}
-
-@Composable
-private fun AudioMessageContent(
-    seedKey: String,
-    isMine: Boolean,
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    progress: Float,
-    durationLabel: String,
-    onTogglePlay: () -> Unit,
-    onSeek: (Float) -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    val contentTint = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
-    val subTint = if (isMine) Color.White.copy(alpha = 0.82f) else vybColors.secondaryText
-    val pillColor = if (isMine) Color.White.copy(alpha = 0.22f) else vybColors.linkAccent.copy(alpha = 0.14f)
-    val iconTint = if (isMine) Color.White else vybColors.linkAccent
-    val inactiveWaveColor = if (isMine) {
-        Color.White.copy(alpha = 0.34f)
-    } else if (vybColors.isDark) {
-        Color.White.copy(alpha = 0.24f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-
-    Row(
-        modifier = Modifier.widthIn(min = 212.dp, max = 264.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(
-            onClick = onTogglePlay,
-            enabled = !isLoading,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(pillColor)
-                .testTag("voice_play_button_$seedKey")
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    color = iconTint,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Pausar nota de voz" else "Reproducir nota de voz",
-                    tint = iconTint
-                )
-            }
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            VoiceNoteWaveform(
-                seedKey = seedKey,
-                progress = progress,
-                isPlaying = isPlaying,
-                activeBarColor = iconTint,
-                inactiveBarColor = inactiveWaveColor,
-                onSeek = onSeek,
-                barCount = 30,
-                touchHeight = 48.dp,
-                visualHeight = 26.dp,
-                enabled = !isLoading,
-                modifier = Modifier.testTag("voice_waveform_$seedKey")
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.GraphicEq,
-                        contentDescription = null,
-                        tint = iconTint.copy(alpha = 0.88f),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Nota de voz",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentTint.copy(alpha = 0.9f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Text(
-                    text = durationLabel,
-                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                    color = subTint
-                )
-            }
-        }
-    }
-}
-

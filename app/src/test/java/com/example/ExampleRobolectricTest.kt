@@ -948,7 +948,7 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
             org.junit.Assert.assertTrue(pt.y in -0.01f..(h + 0.01f))
         }
 
-        // 4. ChatViewModel merges destroyed bomb ghost tombstones without duplicating live IDs
+        // 4. Exploded bomb messages disappear completely without leaving ghost tombstones
         val ts1 = com.google.firebase.Timestamp(1000L, 0)
         val ts2 = com.google.firebase.Timestamp(1005L, 0)
         val ts3 = com.google.firebase.Timestamp(1010L, 0)
@@ -970,8 +970,8 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
             liveMessages = listOf(m1, m3),
             tombstones = listOf(ghost2, duplicateGhost3)
         )
-        assertEquals(listOf("m1", "m2", "m3"), merged.map { it.id })
-        assertEquals("bomb_destroyed_ghost", merged[1].messageType)
-        assertEquals("text", merged[2].messageType)
+        assertEquals(listOf("m1", "m3"), merged.map { it.id })
+        assertEquals("text", merged[0].messageType)
+        assertEquals("text", merged[1].messageType)
     }
 }

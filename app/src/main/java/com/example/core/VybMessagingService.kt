@@ -156,6 +156,18 @@ class VybMessagingService : FirebaseMessagingService() {
                         runCatching { withTimeoutOrNull(250L) { prefs.incrementUnreadBadgeCount() } }
                             .getOrNull() ?: 1
                     }
+                    val rawSenderAvatar = data["senderAvatar"]?.takeIf { it.isNotBlank() }
+                        ?: data["senderAvatarUrl"]?.takeIf { it.isNotBlank() }
+                        ?: data["avatarUrl"]?.takeIf { it.isNotBlank() }
+                        ?: notif?.imageUrl?.toString()?.takeIf { it.isNotBlank() }
+                    val senderDisplayName = data["senderName"]?.takeIf { it.isNotBlank() } ?: title
+                    val isGroup = data["isGroup"] == "true" || data["chatType"] == "group"
+                    val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                        context = appContext,
+                        avatarUrl = rawSenderAvatar,
+                        displayName = senderDisplayName,
+                        senderUid = senderId
+                    )
                     NotificationHelper.showNotification(
                         context = appContext,
                         channelType = channelType,
@@ -165,7 +177,11 @@ class VybMessagingService : FirebaseMessagingService() {
                         targetChatId = targetChatId,
                         openRequestsTab = openRequests,
                         openCallsTab = openCalls,
-                        unreadCount = resolvedUnreadCount
+                        unreadCount = resolvedUnreadCount,
+                        senderAvatarBitmap = avatarBitmap,
+                        senderName = senderDisplayName,
+                        senderUid = senderId,
+                        isGroupConversation = isGroup
                     )
                 }
             }

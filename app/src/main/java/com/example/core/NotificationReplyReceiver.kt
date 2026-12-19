@@ -44,15 +44,24 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         val notificationId = intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, chatId.hashCode())
         val chatTitle = intent.getStringExtra(NotificationHelper.EXTRA_CHAT_TITLE).orEmpty().ifBlank { "Chat VYB" }
         val originalBody = intent.getStringExtra(NotificationHelper.EXTRA_ORIGINAL_BODY)
+        val extraSenderUid = intent.getStringExtra(NotificationHelper.EXTRA_SENDER_UID)?.takeIf { it.isNotBlank() }
 
         if (replyText.isBlank()) return
 
         val appContext = context.applicationContext
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            var resolvedPeerUid: String? = extraSenderUid
+            var peerAvatarBitmap: android.graphics.Bitmap? = null
             try {
                 val uid = Firebase.auth.currentUser?.uid
                 if (uid.isNullOrBlank()) {
+                    peerAvatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                        context = appContext,
+                        avatarUrl = null,
+                        displayName = chatTitle,
+                        senderUid = resolvedPeerUid
+                    )
                     NotificationHelper.showRepliedConfirmation(
                         context = appContext,
                         notificationId = notificationId,
@@ -60,7 +69,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         chatTitle = chatTitle,
                         originalBody = originalBody,
                         replyText = replyText,
-                        failedReason = "Inicia sesión en VYB para responder."
+                        failedReason = "Inicia sesión en VYB para responder.",
+                        senderAvatarBitmap = peerAvatarBitmap,
+                        senderUid = resolvedPeerUid
                     )
                     return@launch
                 }
@@ -73,6 +84,15 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                 val sender = userSnap.toObject(PublicUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: PublicUser(userId = uid, displayName = "Usuario VYB", username = "usuario")
 
+                resolvedPeerUid = extraSenderUid ?: chat?.participantUids?.firstOrNull { it != uid }
+                val peerAvatarUrl = resolvedPeerUid?.let { chat?.participantAvatars?.get(it) }
+                peerAvatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                    context = appContext,
+                    avatarUrl = peerAvatarUrl,
+                    displayName = chatTitle,
+                    senderUid = resolvedPeerUid
+                )
+
                 if (chat == null || uid !in chat.participantUids) {
                     NotificationHelper.showRepliedConfirmation(
                         context = appContext,
@@ -81,7 +101,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         chatTitle = chatTitle,
                         originalBody = originalBody,
                         replyText = replyText,
-                        failedReason = "Esta conversación ya no está disponible."
+                        failedReason = "Esta conversación ya no está disponible.",
+                        senderAvatarBitmap = peerAvatarBitmap,
+                        senderUid = resolvedPeerUid
                     )
                     return@launch
                 }
@@ -95,7 +117,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         chatId = chatId,
                         chatTitle = chatTitle,
                         originalBody = originalBody,
-                        replyText = replyText
+                        replyText = replyText,
+                        senderAvatarBitmap = peerAvatarBitmap,
+                        senderUid = resolvedPeerUid
                     )
                 } else {
                     NotificationHelper.showRepliedConfirmation(
@@ -105,7 +129,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         chatTitle = chatTitle,
                         originalBody = originalBody,
                         replyText = replyText,
-                        failedReason = "No se pudo enviar la respuesta. Reintenta en la app."
+                        failedReason = "No se pudo enviar la respuesta. Reintenta en la app.",
+                        senderAvatarBitmap = peerAvatarBitmap,
+                        senderUid = resolvedPeerUid
                     )
                 }
             } catch (_: Exception) {
@@ -116,7 +142,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                     chatTitle = chatTitle,
                     originalBody = originalBody,
                     replyText = replyText,
-                    failedReason = "Sin conexión para enviar tu respuesta."
+                    failedReason = "Sin conexión para enviar tu respuesta.",
+                    senderAvatarBitmap = peerAvatarBitmap,
+                    senderUid = resolvedPeerUid
                 )
             } finally {
                 pendingResult.finish()

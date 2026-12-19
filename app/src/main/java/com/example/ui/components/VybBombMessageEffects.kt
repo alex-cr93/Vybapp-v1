@@ -434,8 +434,11 @@ fun VybBombMessageContainer(
     val durationSec = message.bombDurationSec
     val triggeredAt = message.bombTriggeredAt
     val isInitialGhostTombstone = message.messageType == "bomb_destroyed_ghost"
+    if (isInitialGhostTombstone) {
+        return
+    }
 
-    if (durationSec == null && !isInitialGhostTombstone) {
+    if (durationSec == null) {
         Box(
             modifier = Modifier.combinedClickable(
                 onClick = {},
@@ -489,7 +492,7 @@ fun VybBombMessageContainer(
     }
 
     var isVaporizing by remember(message.id) { mutableStateOf(false) }
-    var showGhostPill by remember(message.id) { mutableStateOf(isInitialGhostTombstone) }
+    var isFullyVanished by remember(message.id) { mutableStateOf(false) }
     val dissolveProgress = remember(message.id) { Animatable(0f) }
     var bubbleSize by remember(message.id) { mutableStateOf(IntSize.Zero) }
     var fxTick by remember(message.id) { mutableLongStateOf(0L) }
@@ -497,13 +500,6 @@ fun VybBombMessageContainer(
     var jitterY by remember(message.id) { mutableFloatStateOf(0f) }
 
     val sim = remember(message.id) { BombFxSimulation() }
-
-    // If a tombstone replaces a still-resting message (e.g. peer expired earlier while offline or opening), show ghost
-    LaunchedEffect(isInitialGhostTombstone) {
-        if (isInitialGhostTombstone && !isVaporizing) {
-            showGhostPill = true
-        }
-    }
 
     val currentStage = when {
         isVaporizing || remainingSecFloat <= 0f && isTriggered -> VybBombVisualStage.STAGE_3_VAPORIZE
@@ -625,30 +621,25 @@ fun VybBombMessageContainer(
         dissolveProgress.snapTo(0f)
     }
 
-    // Step particles smoothly through Stage 3 until all embers/smoke fade
+    // Step particles smoothly through Stage 3 until bubble vaporizes and disappears completely
     LaunchedEffect(isVaporizing) {
         if (!isVaporizing) return@LaunchedEffect
         var lastNs = System.nanoTime()
         var elapsedStage3 = 0f
-        var triggeredGhost = false
         var triggeredDelete = false
 
-        while (elapsedStage3 < 1.85f || sim.particles.isNotEmpty() || sim.shockwaves.isNotEmpty()) {
+        while (elapsedStage3 < 0.95f && (elapsedStage3 < 0.65f || sim.particles.isNotEmpty() || sim.shockwaves.isNotEmpty())) {
             val frameNs = withFrameNanos { it }
             val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
             lastNs = frameNs
             elapsedStage3 += dt
 
-            val dissolveFrac = (elapsedStage3 / 0.62f).coerceIn(0f, 1f)
+            val dissolveFrac = (elapsedStage3 / 0.58f).coerceIn(0f, 1f)
             // Cubic ease out
             val eased = 1f - (1f - dissolveFrac).pow(3f)
             dissolveProgress.snapTo(eased)
 
-            if (!triggeredGhost && elapsedStage3 >= 0.46f) {
-                triggeredGhost = true
-                showGhostPill = true
-            }
-            if (!triggeredDelete && elapsedStage3 >= 1.50f) {
+            if (!triggeredDelete && elapsedStage3 >= 0.85f) {
                 triggeredDelete = true
                 onTriggeredExpired()
             }
@@ -656,52 +647,46 @@ fun VybBombMessageContainer(
             sim.step(dt, density)
             fxTick++
         }
+        isFullyVanished = true
         if (!triggeredDelete) {
             onTriggeredExpired()
         }
+    }
+
+    if (isFullyVanished) {
+        return
     }
 
     Box(
         contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart,
         modifier = Modifier
             .combinedClickable(
-                enabled = !isVaporizing && !showGhostPill,
+                enabled = !isVaporizing,
                 onClick = {},
                 onDoubleClick = onDoubleTap,
                 onLongClick = onLongPress
             )
     ) {
-        if (!showGhostPill || dissolveProgress.value < 0.99f) {
-            Box(
-                modifier = Modifier
-                    .onSizeChanged { bubbleSize = it }
-                    .alpha(if (showGhostPill && dissolveProgress.value >= 0.99f) 0f else 1f)
-            ) {
-                VybBombSurfaceWrapper(
-                    isMine = isMine,
-                    stage = currentStage,
-                    remainingSecFloat = remainingSecFloat,
-                    durationSec = safeDuration,
-                    isTriggered = isTriggered,
-                    jitterX = jitterX,
-                    jitterY = jitterY,
-                    crackProgress = crackProgress,
-                    dissolveProgress = dissolveProgress.value,
-                    sim = sim,
-                    fxTick = fxTick
-                ) {
-                    content(currentStage, remainingSecFloat, isTriggered)
-                }
-            }
-        }
-
-        if (showGhostPill) {
-            VybDestroyedBombGhostPill(
+        Box(
+            modifier = Modifier
+                .onSizeChanged { bubbleSize = it }
+                .alpha(if (dissolveProgress.value >= 0.99f && sim.particles.isEmpty()) 0f else 1f)
+        ) {
+            VybBombSurfaceWrapper(
                 isMine = isMine,
-                createdAt = message.createdAt,
-                animateIn = !isInitialGhostTombstone || isVaporizing,
-                modifier = Modifier.testTag("msg_bomb_destroyed_${message.id}")
-            )
+                stage = currentStage,
+                remainingSecFloat = remainingSecFloat,
+                durationSec = safeDuration,
+                isTriggered = isTriggered,
+                jitterX = jitterX,
+                jitterY = jitterY,
+                crackProgress = crackProgress,
+                dissolveProgress = dissolveProgress.value,
+                sim = sim,
+                fxTick = fxTick
+            ) {
+                content(currentStage, remainingSecFloat, isTriggered)
+            }
         }
     }
 }

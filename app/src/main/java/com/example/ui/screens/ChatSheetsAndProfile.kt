@@ -125,7 +125,13 @@ import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.VybRoundedSquareAvatar
 import com.example.ui.components.formatCostaRicaPhone
 import com.example.ui.components.formatRelativeTime
+import com.example.data.model.SpectrumFilter
+import com.example.data.model.SpectrumMemory
+import com.example.data.model.SpectrumTimelineLogic
 import com.example.data.model.ThemeMode
+import com.example.ui.components.EspectroMemoryViewerDialog
+import com.example.ui.components.EspectroVybSection
+import com.example.ui.components.EspectroYearRecapDialog
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VYBTheme
 import com.example.ui.theme.VybElectricBlue
@@ -133,6 +139,8 @@ import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.ChatViewModel
 import com.example.ui.viewmodel.FeedViewModel
+import com.example.ui.viewmodel.SpectrumViewModel
+import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -145,6 +153,14 @@ data class GroupMemberSelection(
     val avatarUrl: String? = null
 )
 
+private data class VisitorSpectrumViewerSession(
+    val memoryIds: List<String>,
+    val fallbackMemories: List<SpectrumMemory>,
+    val initialIndex: Int = 0,
+    val titleOverride: String? = null,
+    val autoAdvance: Boolean = false
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactProfileSheet(
@@ -155,6 +171,7 @@ fun ContactProfileSheet(
     currentUser: PublicUser,
     chatViewModel: ChatViewModel,
     feedViewModel: FeedViewModel,
+    spectrumViewModel: SpectrumViewModel,
     isBlocked: Boolean = false,
     onToggleBlock: (uid: String, displayName: String, currentlyBlocked: Boolean) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
@@ -164,21 +181,7 @@ fun ContactProfileSheet(
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
-    val allowedAuthorIds by feedViewModel.allowedAuthorIds.collectAsStateWithLifecycle()
-    val storiesState by feedViewModel.storiesState.collectAsStateWithLifecycle()
-    val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
-    val isSavedContact = contactUid in allowedAuthorIds
-
-    val contactActiveStories = remember(storiesState, contactUid) {
-        val nowMs = System.currentTimeMillis()
-        ((storiesState as? UiState.Success)?.data ?: emptyList())
-            .filter { story ->
-                story.active &&
-                    story.authorId == contactUid &&
-                    (story.expiresAt == null || story.expiresAt.toDate().time > nowMs)
-            }
-            .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
-    }
+    val inlineAudioState by spectrumViewModel.inlineAudioState.collectAsStateWithLifecycle()
 
     LaunchedEffect(contactUid) {
         chatViewModel.ensureObservingPublicProfile(contactUid)
@@ -189,16 +192,32 @@ fun ContactProfileSheet(
     val displayName = liveProfile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName.ifBlank { "Usuario VYB" }
     val username = liveProfile?.username?.takeIf { it.isNotBlank() } ?: fallbackUsername.orEmpty()
     val avatarUrl = liveProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatar
-    val quickStatus = resolveVisibleUserStatus(
-        user = liveProfile,
-        isSavedContact = isSavedContact,
-        isSelf = contactUid == currentUser.userId
-    )
     val bio = liveProfile?.bio?.takeIf { it.isNotBlank() }
-    val locationLabel = liveProfile?.locationLabel?.takeIf { it.isNotBlank() }
 
-    var showContactStoriesViewer by remember { mutableStateOf(false) }
+    // Visitor Espectro VYB state (server-filtered by visibility: public + authorized close_circle)
+    val availableYears = remember { spectrumViewModel.availableYears() }
+    var visitorYear by remember(contactUid) { mutableIntStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
+    var visitorFilter by remember(contactUid) { mutableStateOf(SpectrumFilter.ALL) }
+    var visitorCompactView by remember(contactUid) { mutableStateOf(false) }
+    val visitorMemoriesFlow = remember(contactUid, visitorYear) {
+        spectrumViewModel.observeVisitorMemories(contactUid, visitorYear)
+    }
+    val visitorMemoriesState by visitorMemoriesFlow.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+    val visitorAllMemories = remember(visitorMemoriesState) {
+        (visitorMemoriesState as? UiState.Success)?.data.orEmpty()
+    }
+    val visitorDayStacks = remember(visitorAllMemories, visitorFilter) {
+        SpectrumTimelineLogic.groupMemoriesByDate(
+            SpectrumTimelineLogic.filterMemories(visitorAllMemories, visitorFilter)
+        )
+    }
+    val visitorYearRecap = remember(visitorAllMemories, visitorYear) {
+        SpectrumTimelineLogic.buildYearRecap(visitorYear, visitorAllMemories)
+    }
+
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
+    var showVisitorRecap by remember { mutableStateOf(false) }
+    var activeVisitorViewer by remember { mutableStateOf<VisitorSpectrumViewerSession?>(null) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -209,9 +228,6 @@ fun ContactProfileSheet(
         } else parsed
     }
     val hasCustomContactBg = contactBgPreset != ProfileBackgroundPreset.DEFAULT
-    val contactGradientPreset = remember(liveProfile?.profileGradientPreset) {
-        ProfileGradientPreset.fromKey(liveProfile?.profileGradientPreset)
-    }
     val contactCardBg = MaterialTheme.colorScheme.surface
 
     ModalBottomSheet(
@@ -225,364 +241,243 @@ fun ContactProfileSheet(
             backgroundPresetKey = liveProfile?.profileBackgroundPreset,
             backgroundUrl = liveProfile?.profileBackgroundUrl
         ) {
-        val visitedColors = LocalVybColors.current
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            if (hasCustomContactBg) {
-                ProfileFullScreenBackground(
-                    backgroundPresetKey = liveProfile?.profileBackgroundPreset,
-                    backgroundUrl = liveProfile?.profileBackgroundUrl,
-                    isDark = visitedColors.isDark,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
-            LazyColumn(
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .testTag("contact_profile_sheet"),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            val visitedColors = LocalVybColors.current
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = contactCardBg),
-                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                ProfileMediaCoverBanner(
-                                    coverPhotoUrl = liveProfile?.coverPhotoUrl,
-                                    coverVideoMediaId = liveProfile?.coverVideoMediaId,
-                                    loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-                                    blendTargetColor = contactCardBg,
-                                    isDark = vybColors.isDark,
-                                    height = 148.dp,
-                                    topCornerRadius = 24.dp,
-                                    editable = false
-                                )
-                                Box(
+                if (hasCustomContactBg) {
+                    ProfileFullScreenBackground(
+                        backgroundPresetKey = liveProfile?.profileBackgroundPreset,
+                        backgroundUrl = liveProfile?.profileBackgroundUrl,
+                        isDark = visitedColors.isDark,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .testTag("contact_profile_sheet"),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Clean Visitor Identity Card: Portada Live + Neon Avatar + Name + @username + Bio (NEVER phone, NO status/location/stories)
+                    item(key = "contact_identity_card") {
+                        Card(
+                            shape = RoundedCornerShape(24.dp),
+                            colors = CardDefaults.cardColors(containerColor = contactCardBg),
+                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    ProfileMediaCoverBanner(
+                                        coverPhotoUrl = liveProfile?.coverPhotoUrl,
+                                        coverVideoMediaId = liveProfile?.coverVideoMediaId,
+                                        loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                        blendTargetColor = contactCardBg,
+                                        isDark = vybColors.isDark,
+                                        height = 156.dp,
+                                        topCornerRadius = 24.dp,
+                                        editable = false,
+                                        onSettingsClick = null
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 104.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = contactCardBg,
+                                            modifier = Modifier.padding(2.dp)
+                                        ) {
+                                            VybRoundedSquareAvatar(
+                                                avatarUrl = avatarUrl,
+                                                displayName = displayName,
+                                                size = 86.dp,
+                                                cornerRadius = 22.dp,
+                                                showGradientRing = true,
+                                                statusText = null,
+                                                modifier = Modifier.padding(3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 98.dp),
-                                    contentAlignment = Alignment.Center
+                                        .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(24.dp),
-                                        color = contactCardBg,
-                                        modifier = Modifier.padding(2.dp)
-                                    ) {
-                                        VybRoundedSquareAvatar(
-                                            avatarUrl = avatarUrl,
-                                            displayName = displayName,
-                                            size = 86.dp,
-                                            cornerRadius = 22.dp,
-                                            showGradientRing = true,
-                                            statusText = quickStatus,
-                                            modifier = Modifier.padding(3.dp)
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (username.isNotBlank()) {
+                                        Text(
+                                            text = "@$username",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                                        )
+                                    }
+                                    // Phone number is strictly hidden for visitors by privacy policy
+                                    if (bio != null) {
+                                        Text(
+                                            text = bio,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
                                         )
                                     }
                                 }
                             }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (quickStatus != null) {
-                                    UserStatusBadge(
-                                        status = quickStatus,
-                                        modifier = Modifier.testTag("contact_profile_status")
-                                    )
-                                }
-                                if (username.isNotBlank()) {
-                                    Text(
-                                        text = "@$username",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
-                                    )
-                                }
-                                if (bio != null) {
-                                    Text(
-                                        text = bio,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-
-                                // Visited profile stats & location strip styled with user's gradient palette
-                                val usesGradient = contactGradientPreset.isGradientStyled
-                                val primaryInk = if (usesGradient) Color.White else MaterialTheme.colorScheme.onSurface
-                                val secondaryInk = if (usesGradient) Color.White.copy(alpha = 0.84f) else vybColors.secondaryText
-                                val tileBorder = if (usesGradient) {
-                                    BorderStroke(1.dp, contactGradientPreset.borderColor(vybColors.isDark))
-                                } else {
-                                    BorderStroke(1.dp, vybColors.hairlineBorder)
-                                }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
-                                        .padding(top = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (usesGradient) Color.Transparent else vybColors.nestedSurface,
-                                        border = tileBorder,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .then(
-                                                    if (usesGradient) {
-                                                        Modifier.background(contactGradientPreset.cardBrush(vybColors.isDark))
-                                                    } else Modifier
-                                                )
-                                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = contactActiveStories.size.toString(),
-                                                style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                                fontWeight = FontWeight.Bold,
-                                                color = primaryInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(
-                                                text = "Historias",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = secondaryInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (usesGradient) Color.Transparent else vybColors.nestedSurface,
-                                        border = tileBorder,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .then(
-                                                    if (usesGradient) {
-                                                        Modifier.background(contactGradientPreset.cardBrush(vybColors.isDark))
-                                                    } else Modifier
-                                                )
-                                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = locationLabel ?: "Costa Rica",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = primaryInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(Modifier.height(2.dp))
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.LocationOn,
-                                                    contentDescription = null,
-                                                    tint = if (usesGradient) Color.White else vybColors.sageGreen,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Text(
-                                                    text = "Ubicación",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = secondaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
-                }
 
-                if (contactUid != currentUser.userId) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
+                    if (contactUid != currentUser.userId) {
+                        item(key = "contact_actions") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenDirectChat(contactUid, displayName, avatarUrl)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("contact_profile_message_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Mensaje", color = Color.White)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onStartCall(contactUid, displayName, avatarUrl, false)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("contact_profile_voice_call_button")
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = "Llamada de voz", modifier = Modifier.size(18.dp))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onStartCall(contactUid, displayName, avatarUrl, true)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("contact_profile_video_call_button")
+                                ) {
+                                    Icon(Icons.Filled.Videocam, contentDescription = "Videollamada", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
                                 onClick = {
-                                    onDismiss()
-                                    onOpenDirectChat(contactUid, displayName, avatarUrl)
+                                    if (isBlocked) {
+                                        onToggleBlock(contactUid, displayName, true)
+                                    } else {
+                                        showBlockConfirmDialog = true
+                                    }
                                 },
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isBlocked) vybColors.sinpeEmerald.copy(alpha = 0.6f)
+                                    else MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("contact_profile_message_button")
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("contact_profile_block_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                                    imageVector = Icons.Filled.Block,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Mensaje", color = Color.White)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isBlocked) "Desbloquear contacto" else "Bloquear contacto",
+                                    color = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    onDismiss()
-                                    onStartCall(contactUid, displayName, avatarUrl, false)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("contact_profile_voice_call_button")
-                            ) {
-                                Icon(Icons.Filled.Call, contentDescription = "Llamada de voz", modifier = Modifier.size(18.dp))
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onDismiss()
-                                    onStartCall(contactUid, displayName, avatarUrl, true)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("contact_profile_video_call_button")
-                            ) {
-                                Icon(Icons.Filled.Videocam, contentDescription = "Videollamada", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                if (isBlocked) {
-                                    onToggleBlock(contactUid, displayName, true)
-                                } else {
-                                    showBlockConfirmDialog = true
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isBlocked) vybColors.sinpeEmerald.copy(alpha = 0.6f)
-                                else MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("contact_profile_block_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Block,
-                                contentDescription = null,
-                                tint = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (isBlocked) "Desbloquear contacto" else "Bloquear contacto",
-                                color = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.SemiBold
-                            )
                         }
                     }
-                }
 
-                if (contactActiveStories.isNotEmpty()) {
-                    item(key = "contact_active_stories_card") {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, visitedColors.hairlineBorder),
-                            onClick = { showContactStoriesViewer = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 64.dp)
-                                .testTag("contact_profile_active_stories_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                VybAvatar(
-                                    avatarUrl = avatarUrl,
-                                    displayName = displayName,
-                                    size = 44.dp,
-                                    showStoryRing = true
+                    // Visitor's read-only Espectro VYB (respecting privacy rules)
+                    item(key = "contact_espectro_vyb") {
+                        EspectroVybSection(
+                            isOwner = false,
+                            selectedYear = visitorYear,
+                            availableYears = availableYears,
+                            selectedFilter = visitorFilter,
+                            isCompactView = visitorCompactView,
+                            isLoading = visitorMemoriesState is UiState.Loading,
+                            allMemoriesInYear = visitorAllMemories,
+                            dayStacks = visitorDayStacks,
+                            inlineAudioState = inlineAudioState,
+                            loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
+                            onSelectYear = { visitorYear = it },
+                            onSelectFilter = { visitorFilter = it },
+                            onToggleCompactView = { visitorCompactView = !visitorCompactView },
+                            onUploadClick = {},
+                            onOpenDayStack = { stack ->
+                                activeVisitorViewer = VisitorSpectrumViewerSession(
+                                    memoryIds = stack.memories.map { it.id },
+                                    fallbackMemories = stack.memories,
+                                    initialIndex = 0,
+                                    titleOverride = null,
+                                    autoAdvance = false
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (contactActiveStories.size == 1) {
-                                            "1 historia activa"
-                                        } else {
-                                            "${contactActiveStories.size} historias activas"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Última actualización ${formatRelativeTime(contactActiveStories.last().createdAt)} · Toca para ver",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = visitedColors.secondaryText
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesomeMotion,
-                                    contentDescription = "Ver historias activas",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
+                            },
+                            onOpenMonthPresentation = { month, memories ->
+                                val monthTitle = "${SpectrumTimelineLogic.spanishMonthFull(month)} $visitorYear"
+                                activeVisitorViewer = VisitorSpectrumViewerSession(
+                                    memoryIds = memories.map { it.id },
+                                    fallbackMemories = memories,
+                                    initialIndex = 0,
+                                    titleOverride = monthTitle,
+                                    autoAdvance = true
                                 )
-                            }
-                        }
+                            },
+                            onOpenYearRecap = { showVisitorRecap = true },
+                            onOpenCloseCircle = {},
+                            onToggleInlineAudio = { memory -> spectrumViewModel.toggleInlineAudio(memory) }
+                        )
                     }
                 }
             }
-        }
         }
     }
 
@@ -610,37 +505,51 @@ fun ContactProfileSheet(
         )
     }
 
-    if (showContactStoriesViewer && contactActiveStories.isNotEmpty()) {
-        StoryViewerDialog(
-            stories = contactActiveStories,
-            startIndex = 0,
-            currentUserId = currentUser.userId,
-            authorProfiles = authorProfiles,
-            onViewed = { feedViewModel.markStoryViewed(it) },
-            loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-            loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
-            onEditCaption = { story, updatedCaption, done ->
-                feedViewModel.updateStoryCaption(story, updatedCaption, done)
-            },
-            onDeleteStory = { story ->
-                feedViewModel.deleteStory(story) {
-                    if (contactActiveStories.size <= 1) showContactStoriesViewer = false
-                }
-            },
-            onReply = { story, text ->
-                showContactStoriesViewer = false
-                onDismiss()
-                chatViewModel.startDirectChat(
-                    currentUser = currentUser,
-                    peerUid = story.authorId,
-                    peerName = displayName,
-                    peerAvatar = avatarUrl,
-                    initialMessage = text,
-                    onOpened = { onOpenDirectChat(story.authorId, displayName, avatarUrl) }
+    if (showVisitorRecap) {
+        EspectroYearRecapDialog(
+            recap = visitorYearRecap,
+            isOwner = false,
+            onOpenHighlight = { memory ->
+                showVisitorRecap = false
+                activeVisitorViewer = VisitorSpectrumViewerSession(
+                    memoryIds = listOf(memory.id),
+                    fallbackMemories = listOf(memory),
+                    initialIndex = 0,
+                    titleOverride = null,
+                    autoAdvance = false
                 )
             },
-            onDismiss = { showContactStoriesViewer = false }
+            onDismiss = { showVisitorRecap = false }
         )
+    }
+
+    activeVisitorViewer?.let { session ->
+        val liveById = remember(visitorAllMemories) { visitorAllMemories.associateBy { it.id } }
+        val resolvedMemories = remember(session, liveById) {
+            session.memoryIds.mapIndexedNotNull { idx, id ->
+                liveById[id] ?: session.fallbackMemories.getOrNull(idx)
+            }
+        }
+        if (resolvedMemories.isNotEmpty()) {
+            EspectroMemoryViewerDialog(
+                memories = resolvedMemories,
+                initialIndex = session.initialIndex.coerceIn(0, resolvedMemories.lastIndex),
+                titleOverride = session.titleOverride,
+                autoAdvanceSlideshow = session.autoAdvance,
+                currentUid = currentUser.userId,
+                isOwner = false,
+                loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
+                onRegisterView = { mem -> spectrumViewModel.registerView(mem) },
+                onToggleReaction = { memId, reactionKey ->
+                    spectrumViewModel.toggleReaction(memId, reactionKey)
+                },
+                onUpdateMetadata = { _, _, _, _ -> },
+                onDeleteMemory = {},
+                onDismiss = { activeVisitorViewer = null }
+            )
+        } else {
+            LaunchedEffect(session) { activeVisitorViewer = null }
+        }
     }
 }
 

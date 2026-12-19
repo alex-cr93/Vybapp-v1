@@ -218,6 +218,7 @@ data class PrivateUser(
     val savedPostIds: List<String> = emptyList(),
     val chatWallpaperPreset: String? = null,
     val chatWallpaperUrl: String? = null,
+    val closeCircleUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -204,13 +204,13 @@ val VybOnboardingCards: List<OnboardingGuideCard> = listOf(
         spotlightCornerDp = 20f
     ),
     OnboardingGuideCard(
-        title = "Tu perfil y temas VYB",
-        body = "Actualiza tu estado libre, personaliza tus temas Claro y AMOLED y elige tu portada con foto o video desde Configuración.",
+        title = "Tu perfil y Espectro VYB",
+        body = "Personaliza tu Portada Live, tus temas Claro y AMOLED y revive tus fotos, Momentos y audios en tu Espectro VYB.",
         badge = "Perfil",
         icon = Icons.Filled.Palette,
         routeKey = "perfil",
         targetId = "profile_settings_button",
-        actionHint = "Estado libre, temas VYB y ajustes",
+        actionHint = "Portada Live, Espectro VYB y ajustes",
         spotlightCornerDp = 24f
     )
 )

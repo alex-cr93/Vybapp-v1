@@ -63,6 +63,7 @@
         "savedPostIds": { "type": "array" },
         "chatWallpaperPreset": { "type": "string" },
         "chatWallpaperUrl": { "type": "string" },
+        "closeCircleUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -311,7 +312,7 @@
         "mimeType": { "type": "string" },
         "totalChunks": { "type": "integer" },
         "totalBytes": { "type": "integer" },
-        "scope": { "type": "string", "enum": ["public", "chat"] },
+        "scope": { "type": "string", "enum": ["public", "chat", "spectrum_circle", "spectrum_private"] },
         "allowedUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -323,7 +324,7 @@
       "type": "object",
       "properties": {
         "ownerId": { "type": "string" },
-        "scope": { "type": "string", "enum": ["public", "chat"] },
+        "scope": { "type": "string", "enum": ["public", "chat", "spectrum_circle", "spectrum_private"] },
         "allowedUids": { "type": "array" },
         "chunkIndex": { "type": "integer" },
         "dataBase64": { "type": "string" },
@@ -410,6 +411,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["fromUid", "fromName", "fromUsername", "toUid", "toName", "toUsername", "participantUids", "status", "createdAt", "updatedAt"]
+    },
+    "SpectrumMemory": {
+      "title": "SpectrumMemory",
+      "description": "Chronological memory node in Espectro VYB (photo, moment video, or audio capsule)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "year": { "type": "integer" },
+        "month": { "type": "integer" },
+        "day": { "type": "integer" },
+        "dateKey": { "type": "string" },
+        "type": { "type": "string", "enum": ["photo", "moment", "audio"] },
+        "visibility": { "type": "string", "enum": ["public", "close_circle", "private"] },
+        "allowedUids": { "type": "array" },
+        "mediaId": { "type": "string" },
+        "previewDataUri": { "type": "string" },
+        "dominantColorHex": { "type": "integer" },
+        "durationSec": { "type": "integer" },
+        "caption": { "type": "string" },
+        "chapterTitle": { "type": "string" },
+        "viewCount": { "type": "integer" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "year", "month", "day", "dateKey", "type", "visibility", "allowedUids", "viewCount", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -484,6 +511,10 @@
     "/calls/{callId}/iceCandidates/{candidateId}": {
       "schema": { "$ref": "#/entities/IceCandidate" },
       "description": "WebRTC ICE candidates"
+    },
+    "/spectrum_memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/SpectrumMemory" },
+      "description": "Chronological memories in Espectro VYB with per-memory privacy"
     }
   }
 }
