@@ -53,6 +53,33 @@ val resolvedRecaptchaSiteKey = resolveEnvSecret(
   defaultValue = ""
 )
 
+val resolvedTurnServerUrls = resolveEnvSecret(
+  root = rootDir,
+  key = "TURN_SERVER_URLS",
+  gradleProp = providers.gradleProperty("TURN_SERVER_URLS").orNull,
+  envVar = providers.environmentVariable("TURN_SERVER_URLS").orNull,
+  placeholders = setOf("YOUR_TURN_SERVER_URLS", "MY_TURN_SERVER_URLS"),
+  defaultValue = ""
+)
+
+val resolvedTurnUsername = resolveEnvSecret(
+  root = rootDir,
+  key = "TURN_USERNAME",
+  gradleProp = providers.gradleProperty("TURN_USERNAME").orNull,
+  envVar = providers.environmentVariable("TURN_USERNAME").orNull,
+  placeholders = setOf("YOUR_TURN_USERNAME", "MY_TURN_USERNAME"),
+  defaultValue = ""
+)
+
+val resolvedTurnCredential = resolveEnvSecret(
+  root = rootDir,
+  key = "TURN_CREDENTIAL",
+  gradleProp = providers.gradleProperty("TURN_CREDENTIAL").orNull,
+  envVar = providers.environmentVariable("TURN_CREDENTIAL").orNull,
+  placeholders = setOf("YOUR_TURN_CREDENTIAL", "MY_TURN_CREDENTIAL"),
+  defaultValue = ""
+)
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -84,10 +111,16 @@ android {
     val escapedMapsKey = resolvedMapsApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedDebugToken = resolvedAppCheckDebugToken.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedRecaptchaKey = resolvedRecaptchaSiteKey.replace("\\", "\\\\").replace("\"", "\\\"")
+    val escapedTurnUrls = resolvedTurnServerUrls.replace("\\", "\\\\").replace("\"", "\\\"")
+    val escapedTurnUsername = resolvedTurnUsername.replace("\\", "\\\\").replace("\"", "\\\"")
+    val escapedTurnCredential = resolvedTurnCredential.replace("\\", "\\\\").replace("\"", "\\\"")
     manifestPlaceholders["MAPS_API_KEY"] = resolvedMapsApiKey
     buildConfigField("String", "MAPS_API_KEY", "\"$escapedMapsKey\"")
     buildConfigField("String", "FIREBASE_APPCHECK_DEBUG_TOKEN", "\"$escapedDebugToken\"")
     buildConfigField("String", "RECAPTCHA_SITE_KEY", "\"$escapedRecaptchaKey\"")
+    buildConfigField("String", "TURN_SERVER_URLS", "\"$escapedTurnUrls\"")
+    buildConfigField("String", "TURN_USERNAME", "\"$escapedTurnUsername\"")
+    buildConfigField("String", "TURN_CREDENTIAL", "\"$escapedTurnCredential\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -149,6 +182,9 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("RECAPTCHA_SITE_KEY")
   ignoreList.add("MAPS_API_KEY")
+  ignoreList.add("TURN_SERVER_URLS")
+  ignoreList.add("TURN_USERNAME")
+  ignoreList.add("TURN_CREDENTIAL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

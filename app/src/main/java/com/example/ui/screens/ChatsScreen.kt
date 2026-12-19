@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -102,7 +103,6 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Lock
@@ -156,6 +156,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.withFrameNanos
 import com.example.ui.components.ActiveComposeUnlockModeBar
 import com.example.ui.components.InvisibleInkTextContainer
 import com.example.ui.components.LockUnlockAnimatorView
@@ -163,7 +164,6 @@ import com.example.ui.components.LockedMessageCapsuleContent
 import com.example.ui.components.LockedMessageConfigSheet
 import com.example.ui.components.SendLongPressFirstTimeTooltip
 import com.example.ui.components.SendLongPressQuickMenu
-import com.example.ui.components.TransformUnreadMessageSheet
 import com.example.ui.components.VybEmojiPickerPanel
 import com.example.ui.components.VybLiquidGlassMenu
 import com.example.ui.components.computeSpotlightVerticalPlacement
@@ -1641,6 +1641,45 @@ private data class InChatAiLaunchState(
     val draft: String = ""
 )
 
+internal enum class ChatAutoScrollCommand {
+    NONE,
+    JUMP_TO_BOTTOM,
+    ANIMATE_TO_BOTTOM
+}
+
+internal fun resolveChatAutoScrollCommand(
+    chatId: String,
+    initialScrolledChatId: String?,
+    prevLastMessageId: String?,
+    newLastMessageId: String?,
+    newLastMessageSenderId: String?,
+    currentUserId: String,
+    pendingForceScrollToBottom: Boolean,
+    isNearBottom: Boolean
+): ChatAutoScrollCommand {
+    if (newLastMessageId == null) return ChatAutoScrollCommand.NONE
+    if (initialScrolledChatId != chatId) return ChatAutoScrollCommand.JUMP_TO_BOTTOM
+    if (pendingForceScrollToBottom) return ChatAutoScrollCommand.ANIMATE_TO_BOTTOM
+    if (newLastMessageId != prevLastMessageId) {
+        if (newLastMessageSenderId == currentUserId || isNearBottom) {
+            return ChatAutoScrollCommand.ANIMATE_TO_BOTTOM
+        }
+    }
+    return ChatAutoScrollCommand.NONE
+}
+
+internal fun computeChatBottomScrollIndex(
+    totalItemsCount: Int,
+    visibleMessagesCount: Int,
+    hasLoadOlderHeader: Boolean
+): Int {
+    if (totalItemsCount > 0) return (totalItemsCount - 1).coerceAtLeast(0)
+    if (visibleMessagesCount <= 0) return 0
+    val headerCount = if (hasLoadOlderHeader) 1 else 0
+    // +1 for chat_bottom_anchor sentinel at the end of LazyColumn
+    return (headerCount + visibleMessagesCount).coerceAtLeast(0)
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRoomScreen(
@@ -1743,6 +1782,15 @@ private fun ChatRoomScreen(
 
     val readReceiptsEnabled = privateUser?.readReceipts != false
     val messages = (messagesState as? UiState.Success)?.data ?: emptyList()
+    val visibleMessages = remember(messages, hiddenMessageIds) {
+        if (hiddenMessageIds.isEmpty()) messages else messages.filterNot { it.id in hiddenMessageIds }
+    }
+    var sendScrollRequestSeq by remember(chat.id) { mutableIntStateOf(0) }
+    var pendingForceScrollToBottom by remember(chat.id) { mutableStateOf(false) }
+    fun requestScrollToBottomAfterSend() {
+        pendingForceScrollToBottom = true
+        sendScrollRequestSeq += 1
+    }
     val optimisticBuzzByChat by chatViewModel.optimisticBuzzByChat.collectAsStateWithLifecycle()
     val todayKey = ChatViewModel.currentDateKey()
     val optimisticUsedToday = optimisticBuzzByChat[chat.id]?.takeIf { it.first == todayKey }?.second ?: 0
@@ -2106,8 +2154,6 @@ private fun ChatRoomScreen(
     var showSendQuickMenu by remember(chat.id) { mutableStateOf(false) }
     var showLockedConfigSheetForSend by remember(chat.id) { mutableStateOf(false) }
     var armedComposeUnlockConfig by remember(chat.id) { mutableStateOf<MessageUnlockConfig?>(null) }
-    var transformModeTarget by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
-    var transformLockTarget by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     val senderQuickPreviewIds = remember(chat.id) { mutableStateMapOf<String, Boolean>() }
     val unlockingMessageIds = remember(chat.id) { mutableStateMapOf<String, Boolean>() }
     val unlockCheckLocation by chatViewModel.unlockCheckLocation.collectAsStateWithLifecycle()
@@ -2305,6 +2351,7 @@ private fun ChatRoomScreen(
         selectedBombSec = null
         armedComposeUnlockConfig = null
         messageDraft = ""
+        requestScrollToBottomAfterSend()
         chatViewModel.sendMessageOrCommand(
             chat = chat,
             sender = currentUser,
@@ -2355,6 +2402,7 @@ private fun ChatRoomScreen(
             ).show()
             return
         }
+        requestScrollToBottomAfterSend()
         chatViewModel.sendBuzz(
             chat = chat,
             sender = currentUser,
@@ -2366,20 +2414,83 @@ private fun ChatRoomScreen(
         )
     }
 
+    fun isListNearBottom(): Boolean {
+        val layoutInfo = listState.layoutInfo
+        val total = layoutInfo.totalItemsCount
+        if (total <= 1) return true
+        val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return true
+        return lastVisibleIndex >= total - 3
+    }
+
+    suspend fun scrollChatToBottom(animate: Boolean) {
+        withFrameNanos { }
+        val targetIndex = computeChatBottomScrollIndex(
+            totalItemsCount = listState.layoutInfo.totalItemsCount,
+            visibleMessagesCount = visibleMessages.size,
+            hasLoadOlderHeader = canLoadOlderMessages && visibleMessages.isNotEmpty()
+        )
+        if (animate) {
+            listState.animateScrollToItem(targetIndex)
+        } else {
+            listState.scrollToItem(targetIndex)
+        }
+    }
+
     var initialScrolledChatId by remember { mutableStateOf<String?>(null) }
-    var prevMsgCount by remember(chat.id) { mutableIntStateOf(0) }
-    LaunchedEffect(chat.id, messages.size) {
-        if (messages.isNotEmpty()) {
-            if (initialScrolledChatId != chat.id) {
+    var prevLastMessageId by remember(chat.id) { mutableStateOf<String?>(null) }
+    val lastVisibleMessage = visibleMessages.lastOrNull()
+    val lastVisibleMessageId = lastVisibleMessage?.id
+
+    // Immediate scroll kick as soon as the user taps Send (even while scrolled far up or at 50-msg page cap)
+    LaunchedEffect(chat.id, sendScrollRequestSeq) {
+        if (sendScrollRequestSeq > 0 && visibleMessages.isNotEmpty()) {
+            scrollChatToBottom(animate = true)
+        }
+    }
+
+    // Reliable bottom auto-scroll on initial open, local optimistic send, and Firebase snapshot updates
+    LaunchedEffect(chat.id, lastVisibleMessageId, visibleMessages.size, canLoadOlderMessages) {
+        if (visibleMessages.isEmpty()) return@LaunchedEffect
+        val cmd = resolveChatAutoScrollCommand(
+            chatId = chat.id,
+            initialScrolledChatId = initialScrolledChatId,
+            prevLastMessageId = prevLastMessageId,
+            newLastMessageId = lastVisibleMessageId,
+            newLastMessageSenderId = lastVisibleMessage?.senderId,
+            currentUserId = currentUser.userId,
+            pendingForceScrollToBottom = pendingForceScrollToBottom,
+            isNearBottom = isListNearBottom()
+        )
+        val prevId = prevLastMessageId
+        when (cmd) {
+            ChatAutoScrollCommand.JUMP_TO_BOTTOM -> {
                 initialScrolledChatId = chat.id
-                prevMsgCount = messages.size
-                listState.scrollToItem(messages.lastIndex)
-            } else if (messages.size > prevMsgCount) {
-                prevMsgCount = messages.size
-                listState.animateScrollToItem(messages.lastIndex)
-            } else {
-                prevMsgCount = messages.size
+                prevLastMessageId = lastVisibleMessageId
+                pendingForceScrollToBottom = false
+                scrollChatToBottom(animate = false)
             }
+            ChatAutoScrollCommand.ANIMATE_TO_BOTTOM -> {
+                val arrivedNewLastMsg = lastVisibleMessageId != prevId
+                prevLastMessageId = lastVisibleMessageId
+                if (arrivedNewLastMsg) {
+                    pendingForceScrollToBottom = false
+                }
+                scrollChatToBottom(animate = true)
+            }
+            ChatAutoScrollCommand.NONE -> {
+                prevLastMessageId = lastVisibleMessageId
+            }
+        }
+    }
+
+    // Keep the newest message fully visible above the composer when the soft keyboard (IME) opens/expands
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var prevImeBottomPx by remember(chat.id) { mutableIntStateOf(0) }
+    LaunchedEffect(chat.id, imeBottomPx) {
+        val imeExpanded = imeBottomPx > prevImeBottomPx
+        prevImeBottomPx = imeBottomPx
+        if (imeExpanded && visibleMessages.isNotEmpty() && (isListNearBottom() || pendingForceScrollToBottom)) {
+            scrollChatToBottom(animate = false)
         }
     }
 
@@ -2895,9 +3006,6 @@ private fun ChatRoomScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
-            val visibleMessages = remember(messages, hiddenMessageIds) {
-                if (hiddenMessageIds.isEmpty()) messages else messages.filterNot { it.id in hiddenMessageIds }
-            }
             val groupingMetas = remember(visibleMessages, todayKey) {
                 List(visibleMessages.size) { i -> ChatViewModel.computeMessageGroupingMeta(visibleMessages, i) }
             }
@@ -3298,6 +3406,16 @@ private fun ChatRoomScreen(
                     }
                 }
             }
+            if (visibleMessages.isNotEmpty()) {
+                item(key = "chat_bottom_anchor", contentType = "bottom_anchor") {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .testTag("chat_bottom_anchor")
+                    )
+                }
+            }
             }
             }
         }
@@ -3465,6 +3583,7 @@ private fun ChatRoomScreen(
                             val bomb = pendingMediaBombSec
                             val sendHd = !isVideoDraft && pendingMediaIsHd
                             val captionText = pendingMediaCaption.trim().takeIf { it.isNotBlank() }
+                            requestScrollToBottomAfterSend()
                             chatViewModel.sendMediaAttachment(
                                 context = context,
                                 chat = chat,
@@ -3532,6 +3651,7 @@ private fun ChatRoomScreen(
             SendLongPressFirstTimeTooltip(
                 visible = !sendTooltipDismissed &&
                     !showSendQuickMenu &&
+                    messageDraft.isNotBlank() &&
                     armedComposeUnlockConfig == null &&
                     editingMessage == null &&
                     pendingMediaUri == null &&
@@ -3776,7 +3896,7 @@ private fun ChatRoomScreen(
                             }
                         }
                         val triggerSendLongPressMenu: () -> Unit = {
-                            if (editingMessage == null) {
+                            if (editingMessage == null && messageDraft.isNotBlank()) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 dismissSendTooltipPermanently()
                                 showAttachmentSheet = false
@@ -3784,25 +3904,43 @@ private fun ChatRoomScreen(
                                 showSendQuickMenu = true
                             }
                         }
+                        val startVoiceNoteWithPermission: () -> Unit = {
+                            showAttachmentSheet = false
+                            showBombTimerPicker = false
+                            showSendQuickMenu = false
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                startRecordingSession()
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                        LaunchedEffect(messageDraft.isBlank()) {
+                            if (messageDraft.isBlank() && showSendQuickMenu) {
+                                showSendQuickMenu = false
+                            }
+                        }
                         Box(contentAlignment = Alignment.Center) {
                             SendLongPressQuickMenu(
-                                visible = showSendQuickMenu && editingMessage == null,
+                                visible = showSendQuickMenu && editingMessage == null && messageDraft.isNotBlank(),
                                 onDismiss = { showSendQuickMenu = false },
                                 onSelectLockedMessage = {
                                     dismissSendTooltipPermanently()
-                                    showLockedConfigSheetForSend = true
+                                    if (messageDraft.isNotBlank()) {
+                                        showLockedConfigSheetForSend = true
+                                    }
                                 },
                                 onSelectInvisibleInk = {
                                     dismissSendTooltipPermanently()
-                                    val inkConfig = MessageUnlockConfig(
-                                        type = MessageUnlockType.INVISIBLE_INK,
-                                        isUnlocked = false
-                                    )
                                     if (messageDraft.isNotBlank()) {
+                                        val inkConfig = MessageUnlockConfig(
+                                            type = MessageUnlockType.INVISIBLE_INK,
+                                            isUnlocked = false
+                                        )
                                         sendDraftWithOptionalUnlock(inkConfig)
-                                    } else {
-                                        selectedBombSec = null
-                                        armedComposeUnlockConfig = inkConfig
                                     }
                                 }
                             )
@@ -3842,25 +3980,17 @@ private fun ChatRoomScreen(
                                                 .clip(CircleShape)
                                                 .background(vybColors.accentBrush)
                                                 .combinedClickable(
-                                                    onClick = {
-                                                        showAttachmentSheet = false
-                                                        val granted = ContextCompat.checkSelfPermission(
-                                                            context,
-                                                            Manifest.permission.RECORD_AUDIO
-                                                        ) == PackageManager.PERMISSION_GRANTED
-                                                        if (granted) {
-                                                            startRecordingSession()
-                                                        } else {
-                                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                                        }
-                                                    },
-                                                    onLongClick = triggerSendLongPressMenu
+                                                    onClick = startVoiceNoteWithPermission,
+                                                    onLongClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        startVoiceNoteWithPermission()
+                                                    }
                                                 )
                                                 .testTag("chat_mic_button")
                                         ) {
                                             Icon(
                                                 Icons.Filled.Mic,
-                                                contentDescription = "Grabar nota de voz (mantén presionado para funciones de envío)",
+                                                contentDescription = "Grabar nota de voz",
                                                 tint = Color.White
                                             )
                                         }
@@ -4067,6 +4197,7 @@ private fun ChatRoomScreen(
                                             activePlaybackKey = null
                                         }
                                         val bomb = selectedBombSec
+                                        requestScrollToBottomAfterSend()
                                         chatViewModel.sendVoiceMessage(
                                             chat = chat,
                                             sender = currentUser,
@@ -4163,11 +4294,6 @@ private fun ChatRoomScreen(
             val rawRelTopPx = (rawBounds.top - roomRootTopInWindow).roundToInt()
             val initialBubbleHeightPx = rawBounds.height().coerceAtLeast(with(density) { 48.dp.roundToPx() })
 
-            val canTransformUnread = MessageUnlockEvaluator.canTransformMessage(
-                message = targetMsg,
-                currentUid = currentUser.userId,
-                chat = chat
-            )
             val canDeleteForEveryone = targetMsg.senderId == currentUser.userId && targetMsg.deletedForEveryone != true
             val isLockedOrHiddenForReceiver = targetMsg.senderId != currentUser.userId && (
                 targetMsg.unlockConfig?.isActiveLocked() == true ||
@@ -4179,7 +4305,6 @@ private fun ChatRoomScreen(
 
             val estimatedMenuDp = 24 + 52 +
                 (if (canCopyText) 52 else 0) +
-                (if (canTransformUnread) 68 else 0) +
                 68 +
                 (if (canDeleteForEveryone) 68 else 0)
             val estimatedMenuPx = with(density) { estimatedMenuDp.dp.roundToPx() }
@@ -4349,7 +4474,6 @@ private fun ChatRoomScreen(
                         SpotlightQuickActionsCard(
                             message = targetMsg,
                             canDeleteForEveryone = canDeleteForEveryone,
-                            canTransformUnread = canTransformUnread,
                             canCopyText = canCopyText,
                             onReply = {
                                 editingMessage = null
@@ -4360,10 +4484,6 @@ private fun ChatRoomScreen(
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("Mensaje VYB", targetMsg.text))
                                 Toast.makeText(context, "Mensaje copiado", Toast.LENGTH_SHORT).show()
-                                spotlightTarget = null
-                            },
-                            onTransformMessage = {
-                                transformModeTarget = targetMsg
                                 spotlightTarget = null
                             },
                             onDeleteForMe = {
@@ -4472,46 +4592,7 @@ private fun ChatRoomScreen(
                     dismissSendTooltipPermanently()
                     if (messageDraft.isNotBlank()) {
                         sendDraftWithOptionalUnlock(unlockConfig)
-                    } else {
-                        selectedBombSec = null
-                        armedComposeUnlockConfig = unlockConfig
                     }
-                }
-            )
-        }
-
-        transformModeTarget?.let { targetMsg ->
-            TransformUnreadMessageSheet(
-                onDismiss = { transformModeTarget = null },
-                onSelectInvisibleInk = {
-                    transformModeTarget = null
-                    chatViewModel.transformMessageUnlockConfig(
-                        chatId = chat.id,
-                        message = targetMsg,
-                        unlockConfig = MessageUnlockConfig(
-                            type = MessageUnlockType.INVISIBLE_INK,
-                            isUnlocked = false
-                        )
-                    )
-                },
-                onSelectLockedMessage = {
-                    transformModeTarget = null
-                    transformLockTarget = targetMsg
-                }
-            )
-        }
-
-        transformLockTarget?.let { targetMsg ->
-            LockedMessageConfigSheet(
-                isTransformMode = true,
-                onDismiss = { transformLockTarget = null },
-                onConfirm = { unlockConfig ->
-                    transformLockTarget = null
-                    chatViewModel.transformMessageUnlockConfig(
-                        chatId = chat.id,
-                        message = targetMsg,
-                        unlockConfig = unlockConfig
-                    )
                 }
             )
         }
@@ -4608,6 +4689,7 @@ private fun ChatRoomScreen(
         VybMusicShareBottomSheet(
             onSendYouTubeLink = { musicMessage ->
                 showMusicShareSheet = false
+                requestScrollToBottomAfterSend()
                 chatViewModel.sendMessageOrCommand(
                     chat = chat,
                     sender = currentUser,
@@ -4629,6 +4711,7 @@ private fun ChatRoomScreen(
             contacts = savedContacts,
             onSelectContact = { contact ->
                 showContactShareDialog = false
+                requestScrollToBottomAfterSend()
                 chatViewModel.sendContactAttachment(chat, currentUser, contact)
             },
             onDismiss = { showContactShareDialog = false }
@@ -4638,6 +4721,7 @@ private fun ChatRoomScreen(
     if (showPollCreateDialog) {
         PollCreateDialog(
             onCreatePoll = { question, options ->
+                requestScrollToBottomAfterSend()
                 chatViewModel.sendPoll(
                     chat = chat,
                     sender = currentUser,
@@ -4705,6 +4789,7 @@ private fun ChatRoomScreen(
             onSendTextToChat = { text ->
                 val bomb = selectedBombSec
                 selectedBombSec = null
+                requestScrollToBottomAfterSend()
                 chatViewModel.sendMessageOrCommand(
                     chat = chat,
                     sender = currentUser,
@@ -4716,6 +4801,7 @@ private fun ChatRoomScreen(
                 )
             },
             onSendSinpeFromReceipt = { totalAmount, splitCount, reason ->
+                requestScrollToBottomAfterSend()
                 chatViewModel.sendBillSplit(
                     chat = chat,
                     sender = currentUser,
@@ -4777,6 +4863,7 @@ private fun ChatRoomScreen(
             defaultSplitCount = if (chat.chatType == "group") chat.participantUids.size.coerceAtLeast(2) else 2,
             onSendBillSplit = { splitTitle, subtotal, includeTax, peopleCount, items, receiptPreview ->
                 showBillSplitterSheet = false
+                requestScrollToBottomAfterSend()
                 chatViewModel.sendBillSplit(
                     chat = chat,
                     sender = currentUser,
@@ -6964,11 +7051,9 @@ private fun PollBubbleContent(
 private fun SpotlightQuickActionsCard(
     message: ChatMessage,
     canDeleteForEveryone: Boolean,
-    canTransformUnread: Boolean,
     canCopyText: Boolean,
     onReply: () -> Unit,
     onCopy: () -> Unit,
-    onTransformMessage: () -> Unit,
     onDeleteForMe: () -> Unit,
     onRequestDeleteForEveryone: () -> Unit
 ) {
@@ -6999,16 +7084,6 @@ private fun SpotlightQuickActionsCard(
                     tint = MaterialTheme.colorScheme.onSurface,
                     testTag = "menu_action_copy",
                     onClick = onCopy
-                )
-            }
-            if (canTransformUnread) {
-                FloatingMenuActionRow(
-                    icon = Icons.Filled.AutoFixHigh,
-                    title = "Transformar mensaje",
-                    subtitle = "Tinta invisible o mensaje con llave",
-                    tint = MaterialTheme.colorScheme.secondary,
-                    testTag = "menu_action_transform",
-                    onClick = onTransformMessage
                 )
             }
             HorizontalDivider(

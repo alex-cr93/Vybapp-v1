@@ -47,14 +47,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AlternateEmail
-import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
@@ -138,24 +138,21 @@ import com.example.data.model.PostComment
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SinpeVisibility
+import com.example.data.model.Story
 import com.example.data.model.UiState
 import com.example.data.model.VybConstants
 import com.example.ui.components.CostaRicaPhoneVisualTransformation
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.FeedShimmerSkeleton
-import com.example.ui.components.PostCommentsModalSheet
 import com.example.ui.components.ProfileBackgroundPreset
 import com.example.ui.components.ProfileFullScreenBackground
 import com.example.ui.components.ProfileGradientPreset
 import com.example.ui.components.ProfileMediaCoverBanner
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.resolveVisibleUserStatus
-import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.VybRoundedSquareAvatar
-import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatCostaRicaPhone
-import com.example.ui.components.sharePostExternally
+import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.statusRingColorFor
 import com.example.ui.components.statusTextColorFor
 import com.example.ui.theme.LocalVybColors
@@ -197,23 +194,32 @@ fun ProfileScreen(
     val isSaving by profileViewModel.isSaving.collectAsStateWithLifecycle()
     val coverUploadProgress by profileViewModel.coverUploadProgress.collectAsStateWithLifecycle()
 
-    val myPostsState by feedViewModel.myPostsState.collectAsStateWithLifecycle()
-    val savedPostsState by feedViewModel.savedPostsState.collectAsStateWithLifecycle()
-    val bookmarks by feedViewModel.bookmarkedPostIds.collectAsStateWithLifecycle()
-    val comments by feedViewModel.commentsState.collectAsStateWithLifecycle()
+    val storiesState by feedViewModel.storiesState.collectAsStateWithLifecycle()
     val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
+    val recentStoryMediaUris by feedViewModel.recentComposerMediaUris.collectAsStateWithLifecycle()
+    val storyUploadProgress by feedViewModel.uploadProgress.collectAsStateWithLifecycle()
+    val storyUploadStageLabel by feedViewModel.uploadStageLabel.collectAsStateWithLifecycle()
+    val storyPublishError by feedViewModel.publishError.collectAsStateWithLifecycle()
+
+    val myActiveStories = remember(storiesState, publicUser.userId) {
+        val nowMs = System.currentTimeMillis()
+        ((storiesState as? UiState.Success)?.data ?: emptyList())
+            .filter { story ->
+                story.active &&
+                    story.authorId == publicUser.userId &&
+                    (story.expiresAt == null || story.expiresAt.toDate().time > nowMs)
+            }
+            .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+    }
 
     var settingsPage by remember { mutableStateOf<ProfileSettingsPage?>(null) }
-    var selectedContentTab by remember { mutableIntStateOf(0) } // 0 = Publicaciones, 1 = Guardados
     var showEditModal by remember { mutableStateOf(false) }
     var pendingCoverUri by remember { mutableStateOf<Uri?>(null) }
     var wasUploadingCover by remember { mutableStateOf(false) }
     var showMoodSheet by remember { mutableStateOf(false) }
     var showPasswordModal by remember { mutableStateOf(false) }
-    var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
-    var lightboxMedia by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
-    var pendingDeletePost by remember { mutableStateOf<Post?>(null) }
-    var pendingDeleteComment by remember { mutableStateOf<Pair<String, PostComment>?>(null) }
+    var showCreateStoryModal by remember { mutableStateOf(false) }
+    var viewingOwnStoriesIndex by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(coverUploadProgress) {
         if (coverUploadProgress != null) {
@@ -262,16 +268,7 @@ fun ProfileScreen(
         }
     }
 
-    val openCommentsForPost: (Post) -> Unit = { post ->
-        activeCommentsPost = post
-        feedViewModel.openComments(post.id)
-    }
-
-    val sharePostAction: (Post) -> Unit = { post ->
-        sharePostExternally(context, post) {
-            feedViewModel.sharePost(post.id)
-        }
-    }
+    // Active stories are managed directly in Profile without public feed posts
 
     AnimatedContent(
         targetState = settingsPage != null,
@@ -630,51 +627,7 @@ fun ProfileScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight()
-                                                .testTag("profile_stat_posts")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .then(
-                                                        if (statsUsesGradient) {
-                                                            Modifier.background(gradientPreset.cardBrush(vybColors.isDark))
-                                                        } else Modifier
-                                                    )
-                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                val resolvedPostsCount = (myPostsState as? UiState.Success)?.data?.size
-                                                    ?: publicUser.postsCount.toInt()
-                                                Text(
-                                                    text = resolvedPostsCount.toString(),
-                                                    style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = statPrimaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                                Spacer(Modifier.height(3.dp))
-                                                Text(
-                                                    text = "Posts",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = statSecondaryInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = if (statsUsesGradient) Color.Transparent else vybColors.nestedSurface,
-                                            border = statTileBorder,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .testTag("profile_stat_saved")
+                                                .testTag("profile_stat_stories")
                                         ) {
                                             Column(
                                                 modifier = Modifier
@@ -689,7 +642,7 @@ fun ProfileScreen(
                                                 verticalArrangement = Arrangement.Center
                                             ) {
                                                 Text(
-                                                    text = bookmarks.size.toString(),
+                                                    text = myActiveStories.size.toString(),
                                                     style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
                                                     fontWeight = FontWeight.Bold,
                                                     color = statPrimaryInk,
@@ -699,7 +652,7 @@ fun ProfileScreen(
                                                 )
                                                 Spacer(Modifier.height(3.dp))
                                                 Text(
-                                                    text = "Guardados",
+                                                    text = "Historias",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = statSecondaryInk,
                                                     maxLines = 1,
@@ -974,240 +927,117 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Structured Activity Section Switcher: Publicaciones / Guardados with Gradient Border Continuity on Inactive Tab
-                    item {
-                        val tabsUseGradient = gradientPreset.isGradientStyled
-                        val activeTabBrush = if (tabsUseGradient) {
-                            gradientPreset.tabActiveBrush(vybColors.isDark)
-                        } else {
-                            vybColors.accentBrush
-                        }
-                        val inactiveTabFill = if (vybColors.isDark) {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
-                        }
+                    // Active Stories Section (replaces removed Publicaciones / Guardados tabs)
+                    item(key = "profile_active_stories_card") {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = if (hasCustomBg) {
                                 MaterialTheme.colorScheme.surface.copy(alpha = if (vybColors.isDark) 0.88f else 0.93f)
                             } else {
                                 MaterialTheme.colorScheme.surface
                             },
                             border = BorderStroke(
-                                1.dp,
-                                if (tabsUseGradient) gradientPreset.borderColor(vybColors.isDark) else vybColors.hairlineBorder
+                                width = if (gradientPreset.isGradientStyled) 1.25.dp else 1.dp,
+                                color = if (gradientPreset.isGradientStyled) {
+                                    gradientPreset.borderColor(vybColors.isDark)
+                                } else {
+                                    vybColors.hairlineBorder
+                                }
                             ),
+                            tonalElevation = if (vybColors.isDark) 0.dp else 1.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
+                                .testTag("profile_active_stories_section")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val postsSelected = selectedContentTab == 0
-                                val savedSelected = selectedContentTab == 1
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .then(
-                                            if (postsSelected) {
-                                                Modifier.background(activeTabBrush)
-                                            } else {
-                                                Modifier
-                                                    .background(inactiveTabFill)
-                                                    .border(
-                                                        width = 1.dp,
-                                                        brush = activeTabBrush,
-                                                        shape = RoundedCornerShape(14.dp)
-                                                    )
-                                            }
-                                        )
-                                        .clickable { selectedContentTab = 0 }
-                                        .testTag("profile_tab_posts"),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.DynamicFeed,
+                                            imageVector = Icons.Filled.AutoAwesomeMotion,
                                             contentDescription = null,
-                                            tint = if (postsSelected) Color.White else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Text(
-                                            text = "Publicaciones",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (postsSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .then(
-                                            if (savedSelected) {
-                                                Modifier.background(activeTabBrush)
-                                            } else {
-                                                Modifier
-                                                    .background(inactiveTabFill)
-                                                    .border(
-                                                        width = 1.dp,
-                                                        brush = activeTabBrush,
-                                                        shape = RoundedCornerShape(14.dp)
-                                                    )
-                                            }
-                                        )
-                                        .clickable { selectedContentTab = 1 }
-                                        .testTag("profile_tab_saved"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.BookmarkBorder,
-                                            contentDescription = null,
-                                            tint = if (savedSelected) Color.White else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        val savedCount = bookmarks.size
-                                        Text(
-                                            text = if (savedCount > 0) "Guardados ($savedCount)" else "Guardados",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (savedSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    val activePostsState = if (selectedContentTab == 0) myPostsState else savedPostsState
-                    when (val pState = activePostsState) {
-                        UiState.Loading -> {
-                            item {
-                                FeedShimmerSkeleton(itemCount = 2)
-                            }
-                        }
-                        is UiState.Error -> {
-                            item {
-                                EmptyStateView(
-                                    title = "No se pudo cargar esta sección",
-                                    subtitle = pState.message
-                                )
-                            }
-                        }
-                        is UiState.Success -> {
-                            if (pState.data.isEmpty()) {
-                                item {
-                                    if (selectedContentTab == 0) {
-                                        EmptyStateView(
-                                            title = "Aún no tienes publicaciones",
-                                            subtitle = "Comparte fotos, momentos o ideas desde Inicio para verlas aquí.",
-                                            modifier = Modifier.testTag("profile_empty_posts")
-                                        )
-                                    } else {
-                                        EmptyStateView(
-                                            title = "Aún no tienes publicaciones guardadas",
-                                            subtitle = "Toca el ícono de marcador en cualquier publicación para guardarla en tu cuenta privada.",
-                                            modifier = Modifier.testTag("profile_empty_saved")
-                                        )
-                                    }
-                                }
-                            } else if (isExpanded) {
-                                val rows = pState.data.chunked(2)
-                                items(
-                                    items = rows,
-                                    key = { pair -> pair.joinToString("_") { it.id } }
-                                ) { rowPosts ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        rowPosts.forEach { post ->
-                                            val liveAuthor = authorProfiles[post.authorId]
-                                                ?: if (post.authorId == publicUser.userId) publicUser else null
-                                            val authorStatus = resolveVisibleUserStatus(liveAuthor)
-                                            val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
-                                            VybPostCard(
-                                                post = post,
-                                                currentUserId = publicUser.userId,
-                                                authorAvatarUrlOverride = authorAvatarOverride,
-                                                authorStatus = authorStatus,
-                                                isBookmarked = post.id in bookmarks,
-                                                onReact = { reactionKey ->
-                                                    feedViewModel.togglePostReaction(post, reactionKey)
+                                        Column {
+                                            Text(
+                                                text = "Tus historias activas",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (myActiveStories.isEmpty()) {
+                                                    "Sin historias activas en las últimas 24 h"
+                                                } else {
+                                                    val latest = myActiveStories.last()
+                                                    "${myActiveStories.size} ${if (myActiveStories.size == 1) "historia activa" else "historias activas"} · ${formatRelativeTime(latest.createdAt)}"
                                                 },
-                                                onComment = { openCommentsForPost(post) },
-                                                onShare = { sharePostAction(post) },
-                                                onBookmark = { feedViewModel.toggleBookmark(post.id) },
-                                                onDeletePost = { pendingDeletePost = post },
-                                                onTagClick = { tag ->
-                                                    Toast.makeText(context, "#$tag", Toast.LENGTH_SHORT).show()
-                                                },
-                                                onMediaClick = {
-                                                    lightboxMedia = Triple(post.mediaType, post.mediaPreviewData, post.mediaId)
-                                                },
-                                                outerPadding = PaddingValues(0.dp),
-                                                modifier = Modifier.weight(1f)
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = vybColors.secondaryText
                                             )
                                         }
-                                        if (rowPosts.size == 1) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { showCreateStoryModal = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("profile_add_story_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AddAPhoto,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Añadir",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
-                            } else {
-                                items(
-                                    items = pState.data,
-                                    key = { it.id },
-                                    contentType = { "profile_post_card" }
-                                ) { post ->
-                                    val liveAuthor = authorProfiles[post.authorId]
-                                        ?: if (post.authorId == publicUser.userId) publicUser else null
-                                    val authorStatus = resolveVisibleUserStatus(liveAuthor)
-                                    val authorAvatarOverride = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() }
-                                    VybPostCard(
-                                        post = post,
-                                        currentUserId = publicUser.userId,
-                                        authorAvatarUrlOverride = authorAvatarOverride,
-                                        authorStatus = authorStatus,
-                                        isBookmarked = post.id in bookmarks,
-                                        onReact = { reactionKey ->
-                                            feedViewModel.togglePostReaction(post, reactionKey)
-                                        },
-                                        onComment = { openCommentsForPost(post) },
-                                        onShare = { sharePostAction(post) },
-                                        onBookmark = { feedViewModel.toggleBookmark(post.id) },
-                                        onDeletePost = { pendingDeletePost = post },
-                                        onTagClick = { tag ->
-                                            Toast.makeText(context, "#$tag", Toast.LENGTH_SHORT).show()
-                                        },
-                                        onMediaClick = {
-                                            lightboxMedia = Triple(post.mediaType, post.mediaPreviewData, post.mediaId)
-                                        },
-                                        outerPadding = PaddingValues(0.dp)
-                                    )
+
+                                if (myActiveStories.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { viewingOwnStoriesIndex = 0 },
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("profile_view_active_stories_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Visibility,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Ver mi historia activa",
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1292,80 +1122,53 @@ fun ProfileScreen(
         )
     }
 
-    activeCommentsPost?.let { post ->
-        PostCommentsModalSheet(
-            post = post,
-            comments = comments,
-            currentUserId = publicUser.userId,
+    if (showCreateStoryModal) {
+        CreateStoryBottomSheet(
+            defaultLocation = publicUser.locationLabel.orEmpty(),
+            recentMediaUris = recentStoryMediaUris,
+            uploadProgress = storyUploadProgress,
+            uploadStageLabel = storyUploadStageLabel,
+            publishError = storyPublishError,
+            onClearError = feedViewModel::clearPublishError,
+            onRememberMediaUri = feedViewModel::rememberComposerMediaUri,
             onDismiss = {
-                activeCommentsPost = null
-                feedViewModel.openComments(null)
+                feedViewModel.clearPublishError()
+                showCreateStoryModal = false
             },
-            onSendComment = { text, onSent ->
-                feedViewModel.addComment(post.id, publicUser, text, onSent)
-            },
-            onRequestDeleteComment = { comment ->
-                pendingDeleteComment = post.id to comment
+            onPublish = { uri, caption, loc ->
+                feedViewModel.publishStory(context, publicUser, uri, caption, loc) {
+                    showCreateStoryModal = false
+                }
             }
         )
     }
 
-    lightboxMedia?.let { (type, preview, mediaId) ->
-        ZoomableMediaLightbox(
-            mediaType = type,
-            previewDataUri = preview,
-            mediaId = mediaId,
-            loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-            onDismiss = { lightboxMedia = null }
-        )
-    }
-
-    pendingDeletePost?.let { postToDelete ->
-        AlertDialog(
-            onDismissRequest = { pendingDeletePost = null },
-            title = { Text("Eliminar publicación") },
-            text = { Text("¿Deseas eliminar esta publicación por completo? Sus comentarios también se borrarán.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeletePost = null
-                        if (activeCommentsPost?.id == postToDelete.id) {
-                            activeCommentsPost = null
-                            feedViewModel.openComments(null)
+    viewingOwnStoriesIndex?.let { startIndex ->
+        if (myActiveStories.isNotEmpty()) {
+            StoryViewerDialog(
+                stories = myActiveStories,
+                startIndex = startIndex.coerceIn(0, myActiveStories.lastIndex),
+                currentUserId = publicUser.userId,
+                authorProfiles = authorProfiles,
+                onViewed = { feedViewModel.markStoryViewed(it) },
+                loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
+                onEditCaption = { story, updatedCaption, done ->
+                    feedViewModel.updateStoryCaption(story, updatedCaption, done)
+                },
+                onDeleteStory = { story ->
+                    feedViewModel.deleteStory(story) {
+                        if (myActiveStories.size <= 1) {
+                            viewingOwnStoriesIndex = null
+                        } else {
+                            viewingOwnStoriesIndex = startIndex.coerceAtMost(myActiveStories.size - 2)
                         }
-                        feedViewModel.deletePost(postToDelete)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletePost = null }) { Text("Cancelar") }
-            }
-        )
-    }
-
-    pendingDeleteComment?.let { (postId, commentToDelete) ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteComment = null },
-            title = { Text("Eliminar comentario") },
-            text = { Text("¿Deseas eliminar este comentario?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeleteComment = null
-                        feedViewModel.deleteComment(postId, commentToDelete)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteComment = null }) { Text("Cancelar") }
-            }
-        )
+                    }
+                },
+                onReply = { _, _ -> viewingOwnStoriesIndex = null },
+                onDismiss = { viewingOwnStoriesIndex = null }
+            )
+        }
     }
 }
 
@@ -1473,7 +1276,7 @@ private fun EditProfileDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Visible en chats, historias y publicaciones",
+                                text = "Visible en chats e historias",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

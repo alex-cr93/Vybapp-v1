@@ -257,6 +257,7 @@ class IncomingCallActivity : ComponentActivity() {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(NotificationHelper.EXTRA_OPEN_CALLS, true)
             putExtra(NotificationHelper.EXTRA_ACCEPT_CALL_ID, callId)
+            putExtra(NotificationHelper.EXTRA_CALL_TYPE, callType)
         }
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager

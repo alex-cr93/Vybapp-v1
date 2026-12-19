@@ -30,7 +30,8 @@ data class IceCandidatePayload(
     val targetUid: String? = null,
     val sdpMid: String,
     val sdpMLineIndex: Int,
-    val sdpCandidate: String
+    val sdpCandidate: String,
+    val createdAtMillis: Long = 0L
 )
 
 data class CallSignalPayload(
@@ -105,10 +106,35 @@ class CallRepository(
         }
     }
 
+    suspend fun fetchCallById(callId: String): Result<CallSession?> {
+        if (callId.isBlank()) return Result.success(null)
+        return try {
+            val snap = db.collection("calls").document(callId).get().await()
+            val session = snap.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "calls/$callId")
+            Result.failure(e)
+        }
+    }
+
     fun observeCallDocument(callId: String): Flow<CallSession?> =
         db.collection("calls").document(callId)
             .snapshots()
             .map { snap -> snap.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                val exceptionToLog = fsError ?: (error as? Exception)
+                if (exceptionToLog != null) {
+                    handleFirestoreError(exceptionToLog, OperationType.GET, "calls/$callId")
+                }
+                throw error
+            }
 
     fun observePeerSignals(callId: String, uid: String): Flow<List<CallSignalPayload>> =
         db.collection("calls").document(callId).collection("signals")
@@ -131,25 +157,50 @@ class CallRepository(
                     )
                 }
             }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                val exceptionToLog = fsError ?: (error as? Exception)
+                if (exceptionToLog != null) {
+                    handleFirestoreError(exceptionToLog, OperationType.LIST, "calls/$callId/signals")
+                }
+                throw error
+            }
 
     fun observeIceCandidates(callId: String, uid: String): Flow<List<IceCandidatePayload>> =
         db.collection("calls").document(callId).collection("iceCandidates")
             .whereArrayContains("participantUids", uid)
-            .orderBy("createdAt", Query.Direction.ASCENDING)
             .limit(MAX_ICE_CANDIDATES_LIMIT)
             .snapshots()
             .map { snap ->
-                snap.documents.mapNotNull { doc ->
+                val parsed = snap.documents.mapNotNull { doc ->
                     val data = doc.data ?: return@mapNotNull null
+                    val ts = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val millis = ts?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
                     IceCandidatePayload(
                         id = doc.id,
                         senderId = data["senderId"] as? String ?: return@mapNotNull null,
                         targetUid = data["targetUid"] as? String,
                         sdpMid = data["sdpMid"] as? String ?: "",
                         sdpMLineIndex = (data["sdpMLineIndex"] as? Number)?.toInt() ?: 0,
-                        sdpCandidate = data["sdpCandidate"] as? String ?: return@mapNotNull null
+                        sdpCandidate = data["sdpCandidate"] as? String ?: return@mapNotNull null,
+                        createdAtMillis = millis
                     )
                 }
+                sortIceCandidatesChronologically(parsed)
+            }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                val exceptionToLog = fsError ?: (error as? Exception)
+                if (exceptionToLog != null) {
+                    handleFirestoreError(exceptionToLog, OperationType.LIST, "calls/$callId/iceCandidates")
+                }
+                throw error
             }
 
     suspend fun createOutgoingCall(
@@ -459,5 +510,13 @@ class CallRepository(
         const val MAX_CALLS_LIMIT = 50L
         const val MAX_SIGNALS_LIMIT = 50L
         const val MAX_ICE_CANDIDATES_LIMIT = 200L
+
+        fun sortIceCandidatesChronologically(
+            candidates: List<IceCandidatePayload>
+        ): List<IceCandidatePayload> =
+            candidates.sortedWith(
+                compareBy<IceCandidatePayload> { if (it.createdAtMillis > 0L) it.createdAtMillis else Long.MAX_VALUE }
+                    .thenBy { it.id }
+            )
     }
 }

@@ -44,11 +44,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -167,7 +166,7 @@ data class OnboardingGuideCard(
     val body: String,
     val badge: String,
     val icon: ImageVector,
-    val routeKey: String = "inicio",
+    val routeKey: String = "chats",
     val targetId: String = "",
     val actionHint: String = "",
     val spotlightCornerDp: Float = 20f
@@ -175,34 +174,24 @@ data class OnboardingGuideCard(
 
 val VybOnboardingCards: List<OnboardingGuideCard> = listOf(
     OnboardingGuideCard(
-        title = "Sube historias al instante",
-        body = "Toca el acceso directo de cámara arriba o tu círculo en Historias para compartir fotos de 24 horas y mostrar tu estado por color.",
-        badge = "Inicio",
-        icon = Icons.Filled.PhotoCamera,
-        routeKey = "inicio",
-        targetId = "home_camera_story",
-        actionHint = "Acceso directo de cámara e historias",
-        spotlightCornerDp = 24f
-    ),
-    OnboardingGuideCard(
-        title = "Publica y comparte en tu feed",
-        body = "Usa este compositor para publicar fotos, videos o momentos, y reacciona o comenta en las publicaciones de tus amigos.",
-        badge = "Inicio",
-        icon = Icons.Filled.Create,
-        routeKey = "inicio",
-        targetId = "home_post_composer",
-        actionHint = "Compositor rápido y acciones del feed",
-        spotlightCornerDp = 20f
-    ),
-    OnboardingGuideCard(
         title = "Chats, Bips y herramientas",
-        body = "Inicia conversaciones aquí, abre el menú dentro de cada chat para enviar hasta 3 Bips diarios con vibración y comparte música o pagos SINPE.",
+        body = "Empieza conversaciones aquí, envía hasta 3 Bips diarios con vibración, usa Mensajes Bomba, Tinta invisible, Candado, ubicación en vivo, música, SINPE e IA.",
         badge = "Chats",
         icon = Icons.Filled.Bolt,
         routeKey = "chats",
         targetId = "chats_contacts_button",
-        actionHint = "Nuevo chat, 3 Bips diarios y herramientas IA",
+        actionHint = "Nuevo chat, Bips diarios y herramientas IA",
         spotlightCornerDp = 22f
+    ),
+    OnboardingGuideCard(
+        title = "Muro de Historias",
+        body = "Explora las historias activas de tus contactos en mosaico y toca la cámara o «Tu historia» para compartir fotos y videos de 24 horas.",
+        badge = "Historias",
+        icon = Icons.Filled.AutoAwesomeMotion,
+        routeKey = "historias",
+        targetId = "stories_camera_button",
+        actionHint = "Mosaico de historias y subida rápida",
+        spotlightCornerDp = 24f
     ),
     OnboardingGuideCard(
         title = "Llamadas de voz y video",
@@ -216,12 +205,12 @@ val VybOnboardingCards: List<OnboardingGuideCard> = listOf(
     ),
     OnboardingGuideCard(
         title = "Tu perfil y temas VYB",
-        body = "Abre Configuración para cambiar entre modo Claro y AMOLED, elegir la paleta VYB Vibe y personalizar tu portada con foto o video.",
+        body = "Actualiza tu estado libre, personaliza tus temas Claro y AMOLED y elige tu portada con foto o video desde Configuración.",
         badge = "Perfil",
         icon = Icons.Filled.Palette,
         routeKey = "perfil",
         targetId = "profile_settings_button",
-        actionHint = "Ajustes, apariencia y portada con video",
+        actionHint = "Estado libre, temas VYB y ajustes",
         spotlightCornerDp = 24f
     )
 )

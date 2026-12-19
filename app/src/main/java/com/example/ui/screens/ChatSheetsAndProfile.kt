@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -105,16 +106,14 @@ import com.example.core.PermissionDenialBottomSheet
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
 import com.example.data.model.Chat
-import com.example.data.model.Post
-import com.example.data.model.PostComment
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
 import com.example.data.model.SinpeVisibility
+import com.example.data.model.Story
 import com.example.data.model.UiState
 import com.example.data.repository.UserRepository
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.PostCommentsModalSheet
 import com.example.ui.components.ProfileBackgroundPreset
 import com.example.ui.components.ProfileFullScreenBackground
 import com.example.ui.components.ProfileGradientPreset
@@ -122,12 +121,10 @@ import com.example.ui.components.ProfileMediaCoverBanner
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.VybAvatar
-import com.example.ui.components.VybPostCard
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.VybRoundedSquareAvatar
-import com.example.ui.components.ZoomableMediaLightbox
 import com.example.ui.components.formatCostaRicaPhone
-import com.example.ui.components.sharePostExternally
+import com.example.ui.components.formatRelativeTime
 import com.example.data.model.ThemeMode
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VYBTheme
@@ -167,13 +164,21 @@ fun ContactProfileSheet(
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
-    val bookmarks by feedViewModel.bookmarkedPostIds.collectAsStateWithLifecycle()
-    val comments by feedViewModel.commentsState.collectAsStateWithLifecycle()
     val allowedAuthorIds by feedViewModel.allowedAuthorIds.collectAsStateWithLifecycle()
-    val canViewContactPosts = contactUid in allowedAuthorIds
+    val storiesState by feedViewModel.storiesState.collectAsStateWithLifecycle()
+    val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
+    val isSavedContact = contactUid in allowedAuthorIds
 
-    val postsFlow = remember(contactUid) { feedViewModel.observePostsForAuthor(contactUid) }
-    val contactPosts by postsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val contactActiveStories = remember(storiesState, contactUid) {
+        val nowMs = System.currentTimeMillis()
+        ((storiesState as? UiState.Success)?.data ?: emptyList())
+            .filter { story ->
+                story.active &&
+                    story.authorId == contactUid &&
+                    (story.expiresAt == null || story.expiresAt.toDate().time > nowMs)
+            }
+            .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+    }
 
     LaunchedEffect(contactUid) {
         chatViewModel.ensureObservingPublicProfile(contactUid)
@@ -186,16 +191,13 @@ fun ContactProfileSheet(
     val avatarUrl = liveProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatar
     val quickStatus = resolveVisibleUserStatus(
         user = liveProfile,
-        isSavedContact = canViewContactPosts,
+        isSavedContact = isSavedContact,
         isSelf = contactUid == currentUser.userId
     )
     val bio = liveProfile?.bio?.takeIf { it.isNotBlank() }
     val locationLabel = liveProfile?.locationLabel?.takeIf { it.isNotBlank() }
 
-    var activeCommentsPost by remember { mutableStateOf<Post?>(null) }
-    var pendingDeletePost by remember { mutableStateOf<Post?>(null) }
-    var pendingDeleteComment by remember { mutableStateOf<Pair<String, PostComment>?>(null) }
-    var lightboxMedia by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
+    var showContactStoriesViewer by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -361,13 +363,8 @@ fun ContactProfileSheet(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
-                                            val postsDisplay = if (canViewContactPosts && contactPosts.isNotEmpty()) {
-                                                contactPosts.size
-                                            } else {
-                                                (liveProfile?.postsCount ?: 0L).toInt()
-                                            }
                                             Text(
-                                                text = postsDisplay.toString(),
+                                                text = contactActiveStories.size.toString(),
                                                 style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
                                                 fontWeight = FontWeight.Bold,
                                                 color = primaryInk,
@@ -376,7 +373,7 @@ fun ContactProfileSheet(
                                             )
                                             Spacer(Modifier.height(2.dp))
                                             Text(
-                                                text = "Posts",
+                                                text = "Historias",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = secondaryInk,
                                                 maxLines = 1,
@@ -532,56 +529,56 @@ fun ContactProfileSheet(
                     }
                 }
 
-                item {
-                    HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Publicaciones (${contactPosts.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                if (contactPosts.isEmpty()) {
-                    item {
-                        EmptyStateView(
-                            title = if (canViewContactPosts) "Sin publicaciones recientes" else "Publicaciones solo para contactos",
-                            subtitle = if (canViewContactPosts) {
-                                "$displayName aún no ha compartido publicaciones visibles."
-                            } else {
-                                "Agrega a $displayName como contacto en VYB para ver sus publicaciones e historias."
-                            },
-                            illustration = EmptyIllustrationKind.MEDIA
-                        )
-                    }
-                } else {
-                    items(contactPosts, key = { it.id }) { post ->
-                        VybPostCard(
-                            post = post,
-                            currentUserId = currentUser.userId,
-                            authorAvatarUrlOverride = avatarUrl,
-                            authorStatus = quickStatus,
-                            isBookmarked = post.id in bookmarks,
-                            onReact = { reactionKey ->
-                                feedViewModel.togglePostReaction(post, reactionKey)
-                            },
-                            onComment = {
-                                activeCommentsPost = post
-                                feedViewModel.openComments(post.id)
-                            },
-                            onShare = {
-                                sharePostExternally(context, post) {
-                                    feedViewModel.sharePost(post.id)
+                if (contactActiveStories.isNotEmpty()) {
+                    item(key = "contact_active_stories_card") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, visitedColors.hairlineBorder),
+                            onClick = { showContactStoriesViewer = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .testTag("contact_profile_active_stories_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                VybAvatar(
+                                    avatarUrl = avatarUrl,
+                                    displayName = displayName,
+                                    size = 44.dp,
+                                    showStoryRing = true
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (contactActiveStories.size == 1) {
+                                            "1 historia activa"
+                                        } else {
+                                            "${contactActiveStories.size} historias activas"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Última actualización ${formatRelativeTime(contactActiveStories.last().createdAt)} · Toca para ver",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = visitedColors.secondaryText
+                                    )
                                 }
-                            },
-                            onBookmark = { feedViewModel.toggleBookmark(post.id) },
-                            onDeletePost = { pendingDeletePost = post },
-                            onTagClick = { },
-                            onMediaClick = {
-                                lightboxMedia = Triple(post.mediaType, post.mediaPreviewData, post.mediaId)
-                            },
-                            outerPadding = PaddingValues(0.dp)
-                        )
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesomeMotion,
+                                    contentDescription = "Ver historias activas",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -613,75 +610,36 @@ fun ContactProfileSheet(
         )
     }
 
-    activeCommentsPost?.let { post ->
-        PostCommentsModalSheet(
-            post = post,
-            comments = comments,
+    if (showContactStoriesViewer && contactActiveStories.isNotEmpty()) {
+        StoryViewerDialog(
+            stories = contactActiveStories,
+            startIndex = 0,
             currentUserId = currentUser.userId,
-            onDismiss = {
-                activeCommentsPost = null
-                feedViewModel.openComments(null)
-            },
-            onSendComment = { text, onSent ->
-                feedViewModel.addComment(post.id, currentUser, text, onSent)
-            },
-            onRequestDeleteComment = { comment ->
-                pendingDeleteComment = post.id to comment
-            }
-        )
-    }
-
-    lightboxMedia?.let { (type, preview, mediaId) ->
-        ZoomableMediaLightbox(
-            mediaType = type,
-            previewDataUri = preview,
-            mediaId = mediaId,
+            authorProfiles = authorProfiles,
+            onViewed = { feedViewModel.markStoryViewed(it) },
             loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-            onDismiss = { lightboxMedia = null }
-        )
-    }
-
-    pendingDeletePost?.let { postToDelete ->
-        AlertDialog(
-            onDismissRequest = { pendingDeletePost = null },
-            title = { Text("Eliminar publicación") },
-            text = { Text("¿Deseas eliminar esta publicación por completo?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeletePost = null
-                        feedViewModel.deletePost(postToDelete)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar", color = Color.White)
+            loadViewers = { story -> feedViewModel.loadStoryViewers(story.viewerUids, story.authorId) },
+            onEditCaption = { story, updatedCaption, done ->
+                feedViewModel.updateStoryCaption(story, updatedCaption, done)
+            },
+            onDeleteStory = { story ->
+                feedViewModel.deleteStory(story) {
+                    if (contactActiveStories.size <= 1) showContactStoriesViewer = false
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletePost = null }) { Text("Cancelar") }
-            }
-        )
-    }
-
-    pendingDeleteComment?.let { (postId, comment) ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteComment = null },
-            title = { Text("Eliminar comentario") },
-            text = { Text("¿Deseas eliminar este comentario?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeleteComment = null
-                        feedViewModel.deleteComment(postId, comment)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Eliminar", color = Color.White)
-                }
+            onReply = { story, text ->
+                showContactStoriesViewer = false
+                onDismiss()
+                chatViewModel.startDirectChat(
+                    currentUser = currentUser,
+                    peerUid = story.authorId,
+                    peerName = displayName,
+                    peerAvatar = avatarUrl,
+                    initialMessage = text,
+                    onOpened = { onOpenDirectChat(story.authorId, displayName, avatarUrl) }
+                )
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteComment = null }) { Text("Cancelar") }
-            }
+            onDismiss = { showContactStoriesViewer = false }
         )
     }
 }

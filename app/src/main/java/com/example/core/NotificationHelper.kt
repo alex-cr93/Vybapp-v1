@@ -29,7 +29,8 @@ data class NotificationNavTarget(
     val targetChatId: String? = null,
     val openRequestsTab: Boolean = false,
     val openCallsTab: Boolean = false,
-    val acceptCallId: String? = null
+    val acceptCallId: String? = null,
+    val acceptCallIsVideo: Boolean = false
 )
 
 object ActiveChatTracker {
@@ -731,6 +732,7 @@ object NotificationHelper {
             extraFlagTrue("openRequests") ||
             fcmType == "request"
         val acceptCallId = intent.getStringExtra(EXTRA_ACCEPT_CALL_ID)?.takeIf { it.isNotBlank() }
+        val acceptCallIsVideo = intent.getStringExtra(EXTRA_CALL_TYPE).equals("video", ignoreCase = true)
         val openCalls = extraFlagTrue(EXTRA_OPEN_CALLS) ||
             extraFlagTrue("openCalls") ||
             fcmType == "call" ||
@@ -741,7 +743,8 @@ object NotificationHelper {
             targetChatId = chatId,
             openRequestsTab = openRequests,
             openCallsTab = openCalls,
-            acceptCallId = acceptCallId
+            acceptCallId = acceptCallId,
+            acceptCallIsVideo = acceptCallIsVideo
         )
     }
 }

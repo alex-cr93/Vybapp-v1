@@ -59,17 +59,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.AutoAwesomeMotion
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -109,9 +109,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -181,9 +184,9 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallModal
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatsScreen
-import com.example.ui.screens.HomeFeedScreen
 import com.example.ui.screens.OnboardingProfileScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.StoriesWallScreen
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VYBTheme
 import com.example.ui.theme.VybElectricBlue
@@ -209,10 +212,10 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable
-object RouteInicio
+object RouteChats
 
 @Serializable
-object RouteChats
+object RouteHistorias
 
 @Serializable
 object RouteLlamadas
@@ -257,7 +260,8 @@ private sealed interface PendingAnyCallRequest {
     ) : PendingAnyCallRequest
 
     data class AcceptIncoming(
-        override val isVideo: Boolean
+        override val isVideo: Boolean,
+        val callId: String? = null
     ) : PendingAnyCallRequest
 }
 
@@ -971,9 +975,9 @@ private fun VybMainScaffold(
         }
     }
 
-    // Prompt POST_NOTIFICATIONS cleanly once on the Home screen (Android 13+)
+    // Prompt POST_NOTIFICATIONS cleanly once on the Chats launch screen (Android 13+)
     LaunchedEffect(publicUser.userId, currentDest?.route) {
-        val onHomeScreen = currentDest == null || currentDest.hasRoute<RouteInicio>()
+        val onHomeScreen = currentDest == null || currentDest.hasRoute<RouteChats>()
         if (onHomeScreen &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !notificationPermissionAsked &&
@@ -1071,7 +1075,11 @@ private fun VybMainScaffold(
                         )
                     }
                     is PendingAnyCallRequest.AcceptIncoming -> {
-                        callViewModel.acceptIncomingCall(context)
+                        if (!req.callId.isNullOrBlank()) {
+                            callViewModel.acceptIncomingCallById(context, req.callId)
+                        } else {
+                            callViewModel.acceptIncomingCall(context)
+                        }
                     }
                 }
             } else {
@@ -1159,7 +1167,17 @@ private fun VybMainScaffold(
         if (needed.isEmpty()) {
             callViewModel.acceptIncomingCall(context)
         } else {
-            pendingCall = PendingAnyCallRequest.AcceptIncoming(isVideo)
+            pendingCall = PendingAnyCallRequest.AcceptIncoming(isVideo = isVideo, callId = session.id)
+            callPermissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    fun acceptIncomingCallByIdWithPermissionCheck(callId: String, isVideo: Boolean) {
+        val needed = missingCallPermissions(isVideo)
+        if (needed.isEmpty()) {
+            callViewModel.acceptIncomingCallById(context, callId)
+        } else {
+            pendingCall = PendingAnyCallRequest.AcceptIncoming(isVideo = isVideo, callId = callId)
             callPermissionsLauncher.launch(needed.toTypedArray())
         }
     }
@@ -1202,12 +1220,19 @@ private fun VybMainScaffold(
         activeCall.session?.status,
         activeCall.isIncoming,
         activeCall.isConnected,
+        activeCall.connectionPhase,
         privateUser?.soundEnabled,
         privateUser?.callAlertsEnabled
     ) {
         val sess = activeCall.session
         val soundOk = privateUser?.soundEnabled != false
         val callAlertsOk = privateUser?.callAlertsEnabled != false
+        val isNegotiatingOrLive = activeCall.isConnected ||
+            activeCall.connectionPhase == com.example.ui.viewmodel.CallConnectionPhase.CONNECTING ||
+            activeCall.connectionPhase == com.example.ui.viewmodel.CallConnectionPhase.CONNECTED ||
+            activeCall.connectionPhase == com.example.ui.viewmodel.CallConnectionPhase.RECONNECTING ||
+            activeCall.connectionPhase == com.example.ui.viewmodel.CallConnectionPhase.FAILED ||
+            sess?.status == "active"
         when {
             sess == null -> {
                 if (hadActiveCall) {
@@ -1217,7 +1242,7 @@ private fun VybMainScaffold(
                 }
                 hadActiveCall = false
             }
-            activeCall.isConnected || sess.status == "active" -> {
+            isNegotiatingOrLive -> {
                 hadActiveCall = true
                 callSoundManager.stopAll()
             }
@@ -1397,8 +1422,14 @@ private fun VybMainScaffold(
 
     val navItems = remember {
         listOf(
-            VybNavItem(RouteInicio, "Inicio", Icons.Filled.Home, Icons.Outlined.Home, "nav_inicio"),
             VybNavItem(RouteChats, "Chats", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
+            VybNavItem(
+                RouteHistorias,
+                "Historias",
+                com.example.ui.components.VybStoriesIcons.Filled,
+                com.example.ui.components.VybStoriesIcons.Outlined,
+                "nav_historias"
+            ),
             VybNavItem(RouteLlamadas, "Llamadas", Icons.Filled.Call, Icons.Outlined.Call, "nav_llamadas"),
             VybNavItem(RoutePerfil, "Perfil", Icons.Filled.Person, Icons.Outlined.Person, "nav_perfil")
         )
@@ -1415,11 +1446,13 @@ private fun VybMainScaffold(
     }
 
     var pendingAutoAcceptCallId by remember { mutableStateOf<String?>(null) }
+    var pendingAutoAcceptIsVideo by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingNavTarget) {
         val target = pendingNavTarget ?: return@LaunchedEffect
         if (!target.acceptCallId.isNullOrBlank()) {
             pendingAutoAcceptCallId = target.acceptCallId
+            pendingAutoAcceptIsVideo = target.acceptCallIsVideo
             NotificationHelper.cancelNotification(context, target.acceptCallId.hashCode())
         }
         when {
@@ -1447,6 +1480,12 @@ private fun VybMainScaffold(
         if (sess != null && sess.id == wantedId && activeCall.isIncoming) {
             pendingAutoAcceptCallId = null
             acceptIncomingCallWithPermissionCheck(sess)
+        } else if (sess == null) {
+            pendingAutoAcceptCallId = null
+            acceptIncomingCallByIdWithPermissionCheck(
+                callId = wantedId,
+                isVideo = pendingAutoAcceptIsVideo
+            )
         }
     }
 
@@ -1543,8 +1582,8 @@ private fun VybMainScaffold(
                             ) {
                                 navItems.forEach { item ->
                                     val selected = when (item.route) {
-                                        RouteInicio -> currentDest?.hasRoute<RouteInicio>() == true
                                         RouteChats -> currentDest?.hasRoute<RouteChats>() == true
+                                        RouteHistorias -> currentDest?.hasRoute<RouteHistorias>() == true
                                         RouteLlamadas -> currentDest?.hasRoute<RouteLlamadas>() == true
                                         RoutePerfil -> currentDest?.hasRoute<RoutePerfil>() == true
                                         else -> false
@@ -1626,12 +1665,30 @@ private fun VybMainScaffold(
                                                         modifier = Modifier.size(22.dp)
                                                     )
                                                 }
+                                            } else if (item.route == RouteHistorias && selected) {
+                                                Icon(
+                                                    imageVector = iconVec,
+                                                    contentDescription = item.label,
+                                                    tint = Color.White,
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                                        .drawWithCache {
+                                                            onDrawWithContent {
+                                                                drawContent()
+                                                                drawRect(
+                                                                    brush = vybColors.horizontalAccentBrush,
+                                                                    blendMode = BlendMode.SrcIn
+                                                                )
+                                                            }
+                                                        }
+                                                )
                                             } else {
                                                 Icon(
                                                     imageVector = iconVec,
                                                     contentDescription = item.label,
                                                     tint = contentTint,
-                                                    modifier = Modifier.size(22.dp)
+                                                    modifier = Modifier.size(if (item.route == RouteHistorias) 24.dp else 22.dp)
                                                 )
                                             }
                                             Spacer(Modifier.height(3.dp))
@@ -1671,8 +1728,8 @@ private fun VybMainScaffold(
                         Spacer(Modifier.height(20.dp))
                         navItems.forEach { item ->
                             val selected = when (item.route) {
-                                RouteInicio -> currentDest?.hasRoute<RouteInicio>() == true
                                 RouteChats -> currentDest?.hasRoute<RouteChats>() == true
+                                RouteHistorias -> currentDest?.hasRoute<RouteHistorias>() == true
                                 RouteLlamadas -> currentDest?.hasRoute<RouteLlamadas>() == true
                                 RoutePerfil -> currentDest?.hasRoute<RoutePerfil>() == true
                                 else -> false
@@ -1720,8 +1777,19 @@ private fun VybMainScaffold(
                                                 contentDescription = "${item.label} — actualización disponible"
                                             )
                                         }
+                                    } else if (item.route == RouteHistorias && selected) {
+                                        Icon(
+                                            imageVector = iconVec,
+                                            contentDescription = item.label,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
                                     } else {
-                                        Icon(iconVec, contentDescription = item.label)
+                                        Icon(
+                                            imageVector = iconVec,
+                                            contentDescription = item.label,
+                                            modifier = Modifier.size(if (item.route == RouteHistorias) 24.dp else 22.dp)
+                                        )
                                     }
                                 },
                                 label = {
@@ -1752,7 +1820,7 @@ private fun VybMainScaffold(
 
                     NavHost(
                         navController = navController,
-                        startDestination = RouteInicio,
+                        startDestination = RouteChats,
                         enterTransition = {
                             fadeIn(tween(170, easing = FastOutSlowInEasing)) +
                                 scaleIn(initialScale = 0.985f, animationSpec = tween(170, easing = FastOutSlowInEasing))
@@ -1769,15 +1837,12 @@ private fun VybMainScaffold(
                         },
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        composable<RouteInicio> {
-                            HomeFeedScreen(
+                        composable<RouteHistorias> {
+                            StoriesWallScreen(
                                 feedViewModel = feedViewModel,
                                 currentUser = publicUser,
                                 privateAreaLabel = privateAreaLabel,
                                 widthSizeClass = widthSizeClass,
-                                onUpdateQuickStatus = { newStatus ->
-                                    profileViewModel.updateQuickStatus(newStatus)
-                                },
                                 onReplyToStoryAuthor = { authorId, authorName, authorAvatar, replyText ->
                                     chatViewModel.startDirectChat(
                                         currentUser = publicUser,
@@ -2144,11 +2209,11 @@ private fun VybMainScaffold(
             registry = coachmarkRegistry,
             onNavigateToRouteKey = { routeKey ->
                 when (routeKey) {
-                    "inicio" -> navigateToRoute(RouteInicio)
                     "chats" -> {
                         chatViewModel.openChat(null)
                         navigateToRoute(RouteChats)
                     }
+                    "historias", "inicio" -> navigateToRoute(RouteHistorias)
                     "llamadas" -> navigateToRoute(RouteLlamadas)
                     "perfil" -> navigateToRoute(RoutePerfil)
                 }
@@ -2156,7 +2221,7 @@ private fun VybMainScaffold(
             onFinish = {
                 com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
                 showOnboardingTour = false
-                navigateToRoute(RouteInicio)
+                navigateToRoute(RouteChats)
             },
             onSkip = {
                 com.example.ui.components.VybOnboardingPrefs.markCompleted(context)

@@ -18,11 +18,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import com.example.data.model.Post
 import com.example.data.model.ThemeMode
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybGoogleCircleButton
-import com.example.ui.components.VybPostCard
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
@@ -188,37 +189,22 @@ class ResponsiveAndThemeRobolectricTest: BaseRobolectricTest() {
     }
 
     @Test
-    fun `post card displays color status dot without text status capsule`() {
-        val samplePost = Post(
-            id = "p_status_1",
-            authorId = "u_1",
-            authorName = "Camila Vega",
-            authorUsername = "camilav",
-            text = "Probando el nuevo tema global de VYB",
-            createdAt = com.google.firebase.Timestamp.now()
-        )
+    fun `avatar renders active theme story ring cleanly without green status dot`() {
         composeRule.setContent {
             VYBTheme(themeMode = ThemeMode.AMOLED, gradientPresetKey = "golden_hour") {
-                VybPostCard(
-                    post = samplePost,
-                    currentUserId = "u_other",
-                    authorStatus = "En foco",
-                    isBookmarked = false,
-                    onReact = {},
-                    onComment = {},
-                    onShare = {},
-                    onBookmark = {},
-                    onDeletePost = {},
-                    onTagClick = {},
-                    onMediaClick = {}
+                VybAvatar(
+                    avatarUrl = null,
+                    displayName = "Camila Vega",
+                    size = 48.dp,
+                    showStoryRing = true,
+                    modifier = Modifier.testTag("story_avatar_sample")
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("post_author_avatar_p_status_1").assertIsDisplayed()
-        composeRule.onNodeWithTag("avatar_status_dot", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("En foco").assertDoesNotExist()
+        composeRule.onNodeWithTag("story_avatar_sample").assertIsDisplayed()
+        composeRule.onNodeWithTag("avatar_status_dot", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

@@ -100,6 +100,7 @@ import com.example.ui.theme.VybGradientBrush
 import com.example.ui.theme.VybMonoTabularStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.viewmodel.ActiveCallUiState
+import com.example.ui.viewmodel.CallConnectionPhase
 import com.example.ui.viewmodel.CallHistoryFilter
 import com.example.ui.viewmodel.CallViewModel
 import androidx.compose.animation.core.Animatable
@@ -726,6 +727,24 @@ fun CallModal(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
+            val formattedDuration = remember(activeCall.durationSeconds) {
+                String.format(
+                    Locale.getDefault(),
+                    "%02d:%02d",
+                    activeCall.durationSeconds / 60L,
+                    activeCall.durationSeconds % 60L
+                )
+            }
+            val reconnectBadgeLabel = remember(activeCall.reconnectAttempt, activeCall.maxReconnectAttempts) {
+                if (activeCall.reconnectAttempt > 0) {
+                    "Reconectando (${activeCall.reconnectAttempt}/${activeCall.maxReconnectAttempts})..."
+                } else {
+                    "Reconectando..."
+                }
+            }
+            val isTransitioningConnection = activeCall.connectionPhase == CallConnectionPhase.CONNECTING ||
+                activeCall.connectionPhase == CallConnectionPhase.RECONNECTING
+
             if (isGroup && !activeCall.isIncoming) {
                 val eglContext = callViewModel.getEglContext()
                 val otherPeers = remember(session.participantUids, session.activeParticipantUids, currentUserId) {
@@ -737,6 +756,14 @@ fun CallModal(
                 val activeCount = remember(session.activeParticipantUids, currentUserId) {
                     (session.activeParticipantUids + currentUserId).distinct().size
                 }
+                val groupPhaseLabel = when (activeCall.connectionPhase) {
+                    CallConnectionPhase.RINGING -> "Llamando..."
+                    CallConnectionPhase.CONNECTING -> "Conectando..."
+                    CallConnectionPhase.RECONNECTING -> reconnectBadgeLabel
+                    CallConnectionPhase.FAILED -> "Sin conexión"
+                    CallConnectionPhase.CONNECTED -> formattedDuration
+                    CallConnectionPhase.IDLE -> formattedDuration
+                }
 
                 Column(
                     modifier = Modifier
@@ -746,7 +773,19 @@ fun CallModal(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.12f),
+                        color = when (activeCall.connectionPhase) {
+                            CallConnectionPhase.RECONNECTING -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+                            CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.24f)
+                            else -> Color.White.copy(alpha = 0.12f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            when (activeCall.connectionPhase) {
+                                CallConnectionPhase.RECONNECTING -> Color(0xFFFBBF24).copy(alpha = 0.6f)
+                                CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.6f)
+                                else -> Color.White.copy(alpha = 0.16f)
+                            }
+                        ),
                         modifier = Modifier.testTag("group_call_status_pill")
                     ) {
                         Row(
@@ -754,19 +793,60 @@ fun CallModal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            if (isTransitioningConnection) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                        Color(0xFFFBBF24)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            } else {
+                                Icon(Icons.Filled.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
                             Text(
-                                text = "$peerName · $activeCount en sala · " + String.format(
-                                    Locale.getDefault(),
-                                    "%02d:%02d",
-                                    activeCall.durationSeconds / 60L,
-                                    activeCall.durationSeconds % 60L
-                                ),
+                                text = "$peerName · $activeCount en sala · $groupPhaseLabel",
                                 style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    if (activeCall.connectionPhase == CallConnectionPhase.FAILED) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = vybColors.missedAccent.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, vybColors.missedAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = activeCall.errorMessage ?: "Conexión grupal interrumpida.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Button(
+                                    onClick = { callViewModel.retryCallConnection() },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("call_retry_connection_button")
+                                ) {
+                                    Text("Reintentar")
+                                }
+                            }
                         }
                     }
 
@@ -785,7 +865,7 @@ fun CallModal(
                             val memberAvatar = memberProfile?.avatarUrl
                             val isMemberActive = memberUid in session.activeParticipantUids
                             val isMemberDeclined = memberUid in session.declinedUids
-                            val hasVideoTrack = isVideoCall && activeCall.isVideoEnabled &&
+                            val hasVideoTrack = isVideoCall &&
                                 remoteVideoTracks[memberUid] != null && eglContext != null
 
                             Surface(
@@ -808,6 +888,7 @@ fun CallModal(
                                                     init(eglContext, null)
                                                     setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                                                     setEnableHardwareScaler(true)
+                                                    setMirror(false)
                                                     peerRenderer = this
                                                     callViewModel.attachRemoteRendererForPeer(memberUid, this)
                                                 }
@@ -888,81 +969,93 @@ fun CallModal(
                                 setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                                 setEnableHardwareScaler(true)
                                 setZOrderMediaOverlay(true)
+                                setMirror(activeCall.isFrontCamera)
                                 localView = this
                                 callViewModel.attachLocalRenderer(this)
                             }
+                        },
+                        update = { renderer ->
+                            renderer.setMirror(activeCall.isFrontCamera)
                         },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(16.dp)
                             .size(width = 96.dp, height = 136.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .graphicsLayer {
-                                scaleX = if (activeCall.isFrontCamera) -1f else 1f
-                            }
                     )
                     DisposableEffect(Unit) {
                         onDispose {
+                            callViewModel.detachLocalRenderer(localView)
                             runCatching { localView?.release() }
                         }
                     }
                 }
             } else {
-                // 1:1 Video renderers when call is active video
-                if (isVideoCall && activeCall.isVideoEnabled && !activeCall.isIncoming) {
-                    val eglContext = callViewModel.getEglContext()
-                    if (eglContext != null) {
-                        var localView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
-                        var remoteView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                val eglContext = callViewModel.getEglContext()
+                val hasDirectRemoteVideo = isVideoCall && !activeCall.isIncoming &&
+                    remoteVideoTracks.isNotEmpty() && eglContext != null
 
-                        AndroidView(
-                            factory = { ctx ->
-                                SurfaceViewRenderer(ctx).apply {
-                                    init(eglContext, null)
-                                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-                                    setEnableHardwareScaler(true)
-                                    remoteView = this
-                                    callViewModel.attachRenderers(localView, this)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        AndroidView(
-                            factory = { ctx ->
-                                SurfaceViewRenderer(ctx).apply {
-                                    init(eglContext, null)
-                                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-                                    setEnableHardwareScaler(true)
-                                    setZOrderMediaOverlay(true)
-                                    localView = this
-                                    callViewModel.attachRenderers(this, remoteView)
-                                }
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(16.dp)
-                                .size(width = 112.dp, height = 160.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .graphicsLayer {
-                                    scaleX = if (activeCall.isFrontCamera) -1f else 1f
-                                }
-                        )
-
-                        DisposableEffect(Unit) {
-                            onDispose {
-                                try {
-                                    localView?.release()
-                                    remoteView?.release()
-                                } catch (_: Exception) {
-                                }
+                // Remote 1:1 Video renderer stays active even when local camera is toggled off
+                if (isVideoCall && !activeCall.isIncoming && eglContext != null) {
+                    var remoteView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceViewRenderer(ctx).apply {
+                                init(eglContext, null)
+                                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                                setEnableHardwareScaler(true)
+                                setMirror(false)
+                                remoteView = this
+                                callViewModel.attachRemoteRenderer(this)
                             }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            callViewModel.detachRemoteRenderer(remoteView)
+                            runCatching { remoteView?.release() }
                         }
                     }
                 }
 
-                // Center peer card when audio or ringing
-                if (!isVideoCall || activeCall.isIncoming || !activeCall.isConnected) {
+                // Local PiP Video renderer with native WebRTC mirroring
+                if (isVideoCall && activeCall.isVideoEnabled && !activeCall.isIncoming && eglContext != null) {
+                    var localView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceViewRenderer(ctx).apply {
+                                init(eglContext, null)
+                                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                                setEnableHardwareScaler(true)
+                                setZOrderMediaOverlay(true)
+                                setMirror(activeCall.isFrontCamera)
+                                localView = this
+                                callViewModel.attachLocalRenderer(this)
+                            }
+                        },
+                        update = { renderer ->
+                            renderer.setMirror(activeCall.isFrontCamera)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                            .size(width = 112.dp, height = 160.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            callViewModel.detachLocalRenderer(localView)
+                            runCatching { localView?.release() }
+                        }
+                    }
+                }
+
+                val showCenterPeerCard = !hasDirectRemoteVideo ||
+                    activeCall.isIncoming ||
+                    activeCall.connectionPhase == CallConnectionPhase.FAILED
+
+                if (showCenterPeerCard) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -970,9 +1063,11 @@ fun CallModal(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val pulseTransition = rememberInfiniteTransition(label = "call_ring_pulse")
+                        val shouldPulse = activeCall.connectionPhase != CallConnectionPhase.CONNECTED &&
+                            activeCall.connectionPhase != CallConnectionPhase.FAILED
                         val ringScale by pulseTransition.animateFloat(
                             initialValue = 1f,
-                            targetValue = if (!activeCall.isConnected) 1.16f else 1f,
+                            targetValue = if (shouldPulse) 1.16f else 1f,
                             animationSpec = infiniteRepeatable(
                                 animation = tween(900),
                                 repeatMode = RepeatMode.Reverse
@@ -989,7 +1084,7 @@ fun CallModal(
                             label = "ring_alpha"
                         )
                         Box(contentAlignment = Alignment.Center) {
-                            if (!activeCall.isConnected) {
+                            if (shouldPulse) {
                                 Box(
                                     modifier = Modifier
                                         .size(126.dp)
@@ -1016,50 +1111,148 @@ fun CallModal(
                             color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         val statusLabel = when {
                             activeCall.isIncoming && isGroup ->
                                 "Llamada grupal ${if (isVideoCall) "de video" else "de voz"} · ${session.callerName}"
                             activeCall.isIncoming ->
                                 "Llamada ${if (isVideoCall) "de video" else "de voz"} entrante..."
-                            activeCall.isConnected -> String.format(
-                                Locale.getDefault(),
-                                "%02d:%02d",
-                                activeCall.durationSeconds / 60L,
-                                activeCall.durationSeconds % 60L
-                            )
+                            activeCall.connectionPhase == CallConnectionPhase.CONNECTING ->
+                                "Conectando..."
+                            activeCall.connectionPhase == CallConnectionPhase.RECONNECTING ->
+                                reconnectBadgeLabel
+                            activeCall.connectionPhase == CallConnectionPhase.FAILED ->
+                                "Sin conexión"
+                            activeCall.connectionPhase == CallConnectionPhase.CONNECTED || activeCall.isConnected ->
+                                formattedDuration
                             else -> "Llamando..."
                         }
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.titleMedium.merge(VybMonoTabularStyle),
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = when (activeCall.connectionPhase) {
+                                CallConnectionPhase.RECONNECTING -> Color(0xFFF59E0B).copy(alpha = 0.2f)
+                                CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.22f)
+                                CallConnectionPhase.CONNECTED -> vybColors.sageGreen.copy(alpha = 0.18f)
+                                else -> Color.White.copy(alpha = 0.10f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when (activeCall.connectionPhase) {
+                                    CallConnectionPhase.RECONNECTING -> Color(0xFFFBBF24).copy(alpha = 0.55f)
+                                    CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.55f)
+                                    CallConnectionPhase.CONNECTED -> vybColors.sageGreen.copy(alpha = 0.5f)
+                                    else -> Color.White.copy(alpha = 0.16f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("call_connection_status_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!activeCall.isIncoming && isTransitioningConnection) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                            Color(0xFFFBBF24)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                } else if (!activeCall.isIncoming && activeCall.connectionPhase == CallConnectionPhase.CONNECTED) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(vybColors.sageGreen)
+                                    )
+                                }
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.titleSmall.merge(VybMonoTabularStyle),
+                                    color = when (activeCall.connectionPhase) {
+                                        CallConnectionPhase.RECONNECTING -> Color(0xFFFDE68A)
+                                        CallConnectionPhase.FAILED -> Color(0xFFFCA5A5)
+                                        else -> Color.White
+                                    }
+                                )
+                            }
+                        }
                         activeCall.errorMessage?.let { err ->
                             Spacer(Modifier.height(10.dp))
-                            Text(err, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFCA5A5))
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFCA5A5)
+                            )
+                        }
+                        if (!activeCall.isIncoming && activeCall.connectionPhase == CallConnectionPhase.FAILED) {
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = { callViewModel.retryCallConnection() },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("call_retry_connection_button")
+                            ) {
+                                Text("Reintentar conexión")
+                            }
                         }
                     }
                 } else {
-                    // Connected video timer pill
+                    // Connected / reconnecting video overlay pill
+                    val topPillLabel = when (activeCall.connectionPhase) {
+                        CallConnectionPhase.RECONNECTING -> "$peerName · $reconnectBadgeLabel"
+                        CallConnectionPhase.CONNECTING -> "$peerName · Conectando..."
+                        else -> "$peerName · $formattedDuration"
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color.Black.copy(alpha = 0.55f),
+                        color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                            Color(0xCC92400E)
+                        } else {
+                            Color.Black.copy(alpha = 0.58f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                Color(0xFFFBBF24).copy(alpha = 0.65f)
+                            } else {
+                                Color.White.copy(alpha = 0.14f)
+                            }
+                        ),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(16.dp)
+                            .testTag("call_connection_status_pill")
                     ) {
-                        Text(
-                            text = "$peerName · " + String.format(
-                                Locale.getDefault(),
-                                "%02d:%02d",
-                                activeCall.durationSeconds / 60L,
-                                activeCall.durationSeconds % 60L
-                            ),
-                            style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isTransitioningConnection) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFFFBBF24)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(vybColors.sageGreen)
+                                )
+                            }
+                            Text(
+                                text = topPillLabel,
+                                style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }

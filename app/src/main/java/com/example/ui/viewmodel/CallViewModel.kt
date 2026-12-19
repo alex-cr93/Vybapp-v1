@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.webrtc.IceCandidate
+import org.webrtc.PeerConnection
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
 
@@ -39,10 +41,28 @@ enum class CallHistoryFilter(val label: String) {
     MISSED("Perdidas")
 }
 
+enum class CallConnectionPhase {
+    IDLE,
+    RINGING,
+    CONNECTING,
+    CONNECTED,
+    RECONNECTING,
+    FAILED
+}
+
+data class IceTransitionDecision(
+    val nextPhase: CallConnectionPhase,
+    val shouldTriggerIceRestart: Boolean = false,
+    val nextReconnectAttempt: Int = 0
+)
+
 data class ActiveCallUiState(
     val session: CallSession? = null,
     val isIncoming: Boolean = false,
     val isConnected: Boolean = false,
+    val connectionPhase: CallConnectionPhase = CallConnectionPhase.IDLE,
+    val reconnectAttempt: Int = 0,
+    val maxReconnectAttempts: Int = CallViewModel.MAX_RECONNECT_ATTEMPTS,
     val isMuted: Boolean = false,
     val isVideoEnabled: Boolean = true,
     val isSpeakerOn: Boolean = false,
@@ -75,11 +95,22 @@ class CallViewModel(
     private var remoteTracksJob: Job? = null
     private var timerJob: Job? = null
     private var ringingTimeoutJob: Job? = null
+    private var connectionWatchdogJob: Job? = null
+    private var disconnectGraceJob: Job? = null
+
     private val processedCandidateIds = mutableSetOf<String>()
     private val processedSignalKeys = mutableSetOf<String>()
     private val connectedMeshPeers = mutableSetOf<String>()
+    private val liveConnectedPeers = mutableSetOf<String>()
+    private val peerReconnectAttempts = mutableMapOf<String, Int>()
     private val dismissedIncomingGroupCallIds = mutableSetOf<String>()
+    private val localIceLock = Any()
+
     private var answerApplied = false
+    private var directOfferAnswered = false
+    private var pendingDirectOfferAnswer = false
+    private var directReconnectAttempt = 0
+    private var directRestartInFlight = false
 
     private val _historyRetryTrigger = MutableStateFlow(0)
     private val _olderCalls = MutableStateFlow<List<CallSession>>(emptyList())
@@ -233,18 +264,47 @@ class CallViewModel(
                             _activeCall.value = ActiveCallUiState(
                                 session = incoming,
                                 isIncoming = true,
+                                connectionPhase = CallConnectionPhase.RINGING,
                                 isVideoEnabled = incoming.callType == "video",
                                 isSpeakerOn = incoming.callType == "video"
                             )
-                            if (incoming.groupCall) {
-                                observeGroupCallSignaling(incoming.id, incoming.participantUids)
-                            } else {
-                                observeDirectCallSignaling(incoming.id)
-                            }
+                            observeIncomingRingingState(incoming.id)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun observeIncomingRingingState(callId: String) {
+        callDocJob?.cancel()
+        signalJob?.cancel()
+        iceJob?.cancel()
+
+        callDocJob = viewModelScope.launch {
+            callRepository.observeCallDocument(callId)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Error observing incoming ringing call $callId", error)
+                }
+                .collect { doc ->
+                    if (doc == null) {
+                        if (_activeCall.value.isIncoming && _activeCall.value.session?.id == callId) {
+                            cleanupWebRtc()
+                            _activeCall.value = ActiveCallUiState()
+                        }
+                        return@collect
+                    }
+                    if (!_activeCall.value.isIncoming) return@collect
+                    _activeCall.update { it.copy(session = doc) }
+                    val endedOrTaken = doc.status in listOf("ended", "rejected", "missed") ||
+                        (!doc.groupCall && doc.status == "active") ||
+                        (doc.groupCall && currentUserId in doc.declinedUids)
+                    if (endedOrTaken) {
+                        cleanupWebRtc()
+                        _activeCall.value = ActiveCallUiState()
+                    }
+                }
         }
     }
 
@@ -257,38 +317,43 @@ class CallViewModel(
         isVideo: Boolean
     ) {
         if (_activeCall.value.session != null) return
-        answerApplied = false
-        processedCandidateIds.clear()
-        processedSignalKeys.clear()
-        connectedMeshPeers.clear()
+        resetSignalingState()
 
         val tempParticipants = listOf(currentUserId, calleeUid)
         var createdCallId: String? = null
-        val pendingLocalIce = mutableListOf<org.webrtc.IceCandidate>()
+        val pendingLocalIce = mutableListOf<IceCandidate>()
 
         val manager = WebRtcCallManager(
             context = context,
             onLocalIceCandidate = { _, candidate ->
-                val cid = createdCallId
+                val cid = synchronized(localIceLock) {
+                    val currentId = createdCallId
+                    if (currentId == null) {
+                        pendingLocalIce.add(candidate)
+                    }
+                    currentId
+                }
                 if (cid != null) {
                     viewModelScope.launch {
                         callRepository.pushIceCandidate(
-                            cid,
-                            tempParticipants,
-                            candidate.sdpMid ?: "",
-                            candidate.sdpMLineIndex,
-                            candidate.sdp
+                            callId = cid,
+                            participantUids = tempParticipants,
+                            sdpMid = candidate.sdpMid ?: "",
+                            sdpMLineIndex = candidate.sdpMLineIndex,
+                            sdpCandidate = candidate.sdp,
+                            targetUid = calleeUid
                         )
                     }
-                } else {
-                    pendingLocalIce.add(candidate)
                 }
             },
             onConnectionStateChanged = { _, state ->
-                if (state == org.webrtc.PeerConnection.PeerConnectionState.CONNECTED) {
-                    _activeCall.update { it.copy(isConnected = true) }
-                    startTimerIfNeeded()
-                }
+                handleDirectPeerConnectionState(state)
+            },
+            onIceConnectionStateChanged = { _, iceState ->
+                handleDirectIceState(iceState)
+            },
+            onError = { msg ->
+                _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
         manager.initialize(enableVideo = isVideo)
@@ -308,6 +373,7 @@ class CallViewModel(
                 status = "ringing"
             ),
             isIncoming = false,
+            connectionPhase = CallConnectionPhase.RINGING,
             isVideoEnabled = isVideo,
             isSpeakerOn = isVideo
         )
@@ -324,25 +390,33 @@ class CallViewModel(
                 )
                 if (res.isSuccess) {
                     val callId = res.getOrThrow()
-                    createdCallId = callId
-                    _activeCall.update { current ->
-                        current.copy(session = current.session?.copy(id = callId))
+                    val buffered = synchronized(localIceLock) {
+                        createdCallId = callId
+                        val copy = pendingLocalIce.toList()
+                        pendingLocalIce.clear()
+                        copy
                     }
-                    pendingLocalIce.forEach { candidate ->
+                    _activeCall.update { current ->
+                        current.copy(session = current.session?.copy(id = callId, offerSdp = offerSdp))
+                    }
+                    buffered.forEach { candidate ->
                         callRepository.pushIceCandidate(
-                            callId,
-                            tempParticipants,
-                            candidate.sdpMid ?: "",
-                            candidate.sdpMLineIndex,
-                            candidate.sdp
+                            callId = callId,
+                            participantUids = tempParticipants,
+                            sdpMid = candidate.sdpMid ?: "",
+                            sdpMLineIndex = candidate.sdpMLineIndex,
+                            sdpCandidate = candidate.sdp,
+                            targetUid = calleeUid
                         )
                     }
-                    pendingLocalIce.clear()
                     observeDirectCallSignaling(callId)
                     startRingingTimeout(callId, isGroup = false)
                 } else {
                     _activeCall.update {
-                        it.copy(errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Error al llamar.")
+                        it.copy(
+                            connectionPhase = CallConnectionPhase.FAILED,
+                            errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Error al llamar."
+                        )
                     }
                     cleanupWebRtc()
                 }
@@ -367,18 +441,21 @@ class CallViewModel(
         if (participants.size < 2) return
         val title = chat.title?.takeIf { it.isNotBlank() } ?: "Grupo VYB"
 
-        answerApplied = false
-        processedCandidateIds.clear()
-        processedSignalKeys.clear()
-        connectedMeshPeers.clear()
+        resetSignalingState()
 
         var createdCallId: String? = null
-        val pendingLocalIce = mutableListOf<Pair<String, org.webrtc.IceCandidate>>()
+        val pendingLocalIce = mutableListOf<Pair<String, IceCandidate>>()
 
         val manager = WebRtcCallManager(
             context = context,
             onLocalIceCandidate = { peerUid, candidate ->
-                val cid = createdCallId
+                val cid = synchronized(localIceLock) {
+                    val currentId = createdCallId
+                    if (currentId == null) {
+                        pendingLocalIce.add(peerUid to candidate)
+                    }
+                    currentId
+                }
                 if (cid != null) {
                     viewModelScope.launch {
                         callRepository.pushIceCandidate(
@@ -390,15 +467,16 @@ class CallViewModel(
                             targetUid = peerUid
                         )
                     }
-                } else {
-                    pendingLocalIce.add(peerUid to candidate)
                 }
             },
-            onConnectionStateChanged = { _, state ->
-                if (state == org.webrtc.PeerConnection.PeerConnectionState.CONNECTED) {
-                    _activeCall.update { it.copy(isConnected = true) }
-                    startTimerIfNeeded()
-                }
+            onConnectionStateChanged = { peerUid, state ->
+                handleGroupPeerConnectionState(peerUid, state)
+            },
+            onIceConnectionStateChanged = { peerUid, iceState ->
+                handleGroupPeerIceState(peerUid, iceState)
+            },
+            onError = { msg ->
+                _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
         manager.initialize(enableVideo = isVideo)
@@ -421,6 +499,7 @@ class CallViewModel(
                 activeParticipantUids = listOf(currentUserId)
             ),
             isIncoming = false,
+            connectionPhase = CallConnectionPhase.RINGING,
             isVideoEnabled = isVideo,
             isSpeakerOn = isVideo
         )
@@ -435,11 +514,16 @@ class CallViewModel(
             )
             if (res.isSuccess) {
                 val callId = res.getOrThrow()
-                createdCallId = callId
+                val buffered = synchronized(localIceLock) {
+                    createdCallId = callId
+                    val copy = pendingLocalIce.toList()
+                    pendingLocalIce.clear()
+                    copy
+                }
                 _activeCall.update { current ->
                     current.copy(session = current.session?.copy(id = callId))
                 }
-                pendingLocalIce.forEach { (peerUid, cand) ->
+                buffered.forEach { (peerUid, cand) ->
                     callRepository.pushIceCandidate(
                         callId = callId,
                         participantUids = participants,
@@ -449,12 +533,14 @@ class CallViewModel(
                         targetUid = peerUid
                     )
                 }
-                pendingLocalIce.clear()
                 observeGroupCallSignaling(callId, participants)
                 startRingingTimeout(callId, isGroup = true)
             } else {
                 _activeCall.update {
-                    it.copy(errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Error al iniciar llamada grupal.")
+                    it.copy(
+                        connectionPhase = CallConnectionPhase.FAILED,
+                        errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Error al iniciar llamada grupal."
+                    )
                 }
                 cleanupWebRtc()
             }
@@ -465,10 +551,7 @@ class CallViewModel(
         val callId = session.id
         if (callId.isBlank()) return
         val isVideo = session.callType == "video"
-        answerApplied = false
-        processedCandidateIds.clear()
-        processedSignalKeys.clear()
-        connectedMeshPeers.clear()
+        resetSignalingState()
         dismissedIncomingGroupCallIds.remove(callId)
 
         val manager = WebRtcCallManager(
@@ -485,34 +568,65 @@ class CallViewModel(
                     )
                 }
             },
-            onConnectionStateChanged = { _, state ->
-                if (state == org.webrtc.PeerConnection.PeerConnectionState.CONNECTED) {
-                    _activeCall.update { it.copy(isConnected = true) }
-                    startTimerIfNeeded()
-                }
+            onConnectionStateChanged = { peerUid, state ->
+                handleGroupPeerConnectionState(peerUid, state)
+            },
+            onIceConnectionStateChanged = { peerUid, iceState ->
+                handleGroupPeerIceState(peerUid, iceState)
+            },
+            onError = { msg ->
+                _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
         manager.initialize(enableVideo = isVideo)
         webRtcManager = manager
         observeManagerRemoteTracks(manager)
 
+        val hasOtherActive = session.activeParticipantUids.any { it != currentUserId }
         _activeCall.value = ActiveCallUiState(
             session = session.copy(
                 activeParticipantUids = (session.activeParticipantUids + currentUserId).distinct()
             ),
             isIncoming = false,
-            isConnected = session.activeParticipantUids.any { it != currentUserId },
+            isConnected = false,
+            connectionPhase = if (hasOtherActive) CallConnectionPhase.CONNECTING else CallConnectionPhase.RINGING,
             isVideoEnabled = isVideo,
             isSpeakerOn = isVideo
         )
-        if (session.activeParticipantUids.any { it != currentUserId }) {
-            startTimerIfNeeded()
-        }
 
         viewModelScope.launch {
             callRepository.joinGroupCall(callId)
         }
         observeGroupCallSignaling(callId, session.participantUids)
+    }
+
+    fun acceptIncomingCallById(context: Context, callId: String) {
+        if (callId.isBlank()) return
+        val current = _activeCall.value
+        if (current.session?.id == callId) {
+            if (current.isIncoming) {
+                acceptIncomingCall(context)
+            }
+            return
+        }
+        viewModelScope.launch {
+            val fetched = callRepository.fetchCallById(callId).getOrNull() ?: return@launch
+            val isStillJoinable = fetched.status == "ringing" ||
+                (fetched.groupCall && fetched.status == "active")
+            if (!isStillJoinable) return@launch
+            if (fetched.groupCall) {
+                joinGroupCall(context, fetched)
+            } else {
+                _activeCall.value = ActiveCallUiState(
+                    session = fetched,
+                    isIncoming = true,
+                    connectionPhase = CallConnectionPhase.RINGING,
+                    isVideoEnabled = fetched.callType == "video",
+                    isSpeakerOn = fetched.callType == "video"
+                )
+                acceptIncomingCall(context)
+            }
+        }
     }
 
     fun acceptIncomingCall(context: Context) {
@@ -522,29 +636,31 @@ class CallViewModel(
             return
         }
         val isVideo = session.callType == "video"
-        answerApplied = false
-        processedCandidateIds.clear()
-        processedSignalKeys.clear()
-        connectedMeshPeers.clear()
+        resetSignalingState()
 
+        val peerUid = if (session.callerId == currentUserId) session.calleeId else session.callerId
         val manager = WebRtcCallManager(
             context = context,
             onLocalIceCandidate = { _, candidate ->
                 viewModelScope.launch {
                     callRepository.pushIceCandidate(
-                        session.id,
-                        session.participantUids,
-                        candidate.sdpMid ?: "",
-                        candidate.sdpMLineIndex,
-                        candidate.sdp
+                        callId = session.id,
+                        participantUids = session.participantUids,
+                        sdpMid = candidate.sdpMid ?: "",
+                        sdpMLineIndex = candidate.sdpMLineIndex,
+                        sdpCandidate = candidate.sdp,
+                        targetUid = peerUid
                     )
                 }
             },
             onConnectionStateChanged = { _, state ->
-                if (state == org.webrtc.PeerConnection.PeerConnectionState.CONNECTED) {
-                    _activeCall.update { it.copy(isConnected = true) }
-                    startTimerIfNeeded()
-                }
+                handleDirectPeerConnectionState(state)
+            },
+            onIceConnectionStateChanged = { _, iceState ->
+                handleDirectIceState(iceState)
+            },
+            onError = { msg ->
+                _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
         manager.initialize(enableVideo = isVideo)
@@ -552,18 +668,78 @@ class CallViewModel(
         observeManagerRemoteTracks(manager)
 
         _activeCall.update {
-            it.copy(isIncoming = false, isVideoEnabled = isVideo, isSpeakerOn = isVideo)
+            it.copy(
+                isIncoming = false,
+                isConnected = false,
+                connectionPhase = CallConnectionPhase.CONNECTING,
+                reconnectAttempt = 0,
+                isVideoEnabled = isVideo,
+                isSpeakerOn = isVideo,
+                errorMessage = null
+            )
         }
 
         val offerSdp = session.offerSdp
         if (!offerSdp.isNullOrBlank()) {
-            manager.handleRemoteOfferAndCreateAnswer(offerSdp) { answerSdp ->
-                viewModelScope.launch {
-                    callRepository.answerCall(session.id, answerSdp)
+            answerDirectOffer(session.id, offerSdp)
+        } else {
+            pendingDirectOfferAnswer = true
+            viewModelScope.launch {
+                val freshOffer = callRepository.fetchCallById(session.id).getOrNull()?.offerSdp
+                if (!freshOffer.isNullOrBlank() && pendingDirectOfferAnswer && !directOfferAnswered) {
+                    answerDirectOffer(session.id, freshOffer)
                 }
             }
         }
         observeDirectCallSignaling(session.id)
+        startConnectionWatchdog(session.id)
+    }
+
+    private fun answerDirectOffer(callId: String, offerSdp: String) {
+        if (directOfferAnswered) return
+        val manager = webRtcManager ?: return
+        directOfferAnswered = true
+        pendingDirectOfferAnswer = false
+        manager.handleRemoteOfferAndCreateAnswer(offerSdp) { answerSdp ->
+            viewModelScope.launch {
+                val res = callRepository.answerCall(callId, answerSdp)
+                if (res.isFailure) {
+                    Log.w(TAG, "Failed to publish answerCall for $callId", res.exceptionOrNull())
+                    _activeCall.update {
+                        it.copy(
+                            connectionPhase = CallConnectionPhase.FAILED,
+                            errorMessage = "No se pudo confirmar la llamada. Toca Reintentar."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryCallConnection() {
+        val state = _activeCall.value
+        val session = state.session ?: return
+        if (session.id.isBlank() || state.isIncoming) return
+        directReconnectAttempt = 0
+        directRestartInFlight = false
+        peerReconnectAttempts.clear()
+        _activeCall.update {
+            it.copy(
+                connectionPhase = CallConnectionPhase.RECONNECTING,
+                reconnectAttempt = 1,
+                errorMessage = null
+            )
+        }
+        if (session.groupCall) {
+            val activeRemotePeers = session.activeParticipantUids.filter { it != currentUserId }
+            activeRemotePeers.forEach { peerUid ->
+                if (currentUserId < peerUid) {
+                    triggerGroupPeerIceRestart(session.id, session.participantUids, peerUid)
+                }
+            }
+        } else {
+            triggerDirectIceRestart(session.id, forceAsCurrentUser = true)
+        }
     }
 
     fun rejectOrEndCall() {
@@ -665,6 +841,18 @@ class CallViewModel(
         local?.let { webRtcManager?.attachLocalRenderer(it) }
     }
 
+    fun detachLocalRenderer(local: SurfaceViewRenderer?) {
+        local?.let { webRtcManager?.detachLocalRenderer(it) }
+    }
+
+    fun attachRemoteRenderer(remote: SurfaceViewRenderer?) {
+        remote?.let { webRtcManager?.attachRemoteRenderer(it) }
+    }
+
+    fun detachRemoteRenderer(remote: SurfaceViewRenderer?) {
+        remote?.let { webRtcManager?.detachRemoteRenderer(it) }
+    }
+
     fun attachRemoteRendererForPeer(peerUid: String, renderer: SurfaceViewRenderer) {
         webRtcManager?.attachRemoteRenderer(renderer, peerUid)
     }
@@ -684,6 +872,309 @@ class CallViewModel(
         }
     }
 
+    private fun handleDirectPeerConnectionState(state: PeerConnection.PeerConnectionState) {
+        when (state) {
+            PeerConnection.PeerConnectionState.CONNECTING -> {
+                _activeCall.update { current ->
+                    if (current.connectionPhase == CallConnectionPhase.CONNECTED ||
+                        current.connectionPhase == CallConnectionPhase.RECONNECTING
+                    ) {
+                        current
+                    } else {
+                        current.copy(connectionPhase = CallConnectionPhase.CONNECTING)
+                    }
+                }
+            }
+            PeerConnection.PeerConnectionState.CONNECTED -> {
+                markDirectCallConnected()
+            }
+            PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                scheduleDirectDisconnectRecovery()
+            }
+            PeerConnection.PeerConnectionState.FAILED -> {
+                val callId = _activeCall.value.session?.id.orEmpty()
+                if (callId.isNotBlank()) {
+                    handleDirectFailureWithAutoRetry(callId)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun handleDirectIceState(iceState: PeerConnection.IceConnectionState) {
+        val current = _activeCall.value
+        val decision = resolvePeerIceTransition(
+            currentPhase = current.connectionPhase,
+            iceState = iceState,
+            reconnectAttempt = directReconnectAttempt,
+            maxReconnectAttempts = MAX_RECONNECT_ATTEMPTS
+        )
+        when (iceState) {
+            PeerConnection.IceConnectionState.CONNECTED,
+            PeerConnection.IceConnectionState.COMPLETED -> {
+                markDirectCallConnected()
+            }
+            PeerConnection.IceConnectionState.CHECKING -> {
+                _activeCall.update { state ->
+                    if (state.connectionPhase == CallConnectionPhase.CONNECTED ||
+                        state.connectionPhase == CallConnectionPhase.RECONNECTING
+                    ) {
+                        state
+                    } else {
+                        state.copy(connectionPhase = decision.nextPhase)
+                    }
+                }
+            }
+            PeerConnection.IceConnectionState.DISCONNECTED -> {
+                scheduleDirectDisconnectRecovery()
+            }
+            PeerConnection.IceConnectionState.FAILED -> {
+                val callId = current.session?.id.orEmpty()
+                if (callId.isNotBlank()) {
+                    handleDirectFailureWithAutoRetry(callId)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun markDirectCallConnected() {
+        ringingTimeoutJob?.cancel()
+        ringingTimeoutJob = null
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        disconnectGraceJob?.cancel()
+        disconnectGraceJob = null
+        directReconnectAttempt = 0
+        directRestartInFlight = false
+        _activeCall.update {
+            it.copy(
+                isConnected = true,
+                connectionPhase = CallConnectionPhase.CONNECTED,
+                reconnectAttempt = 0,
+                errorMessage = null
+            )
+        }
+        startTimerIfNeeded()
+    }
+
+    private fun scheduleDirectDisconnectRecovery() {
+        val callId = _activeCall.value.session?.id.orEmpty()
+        if (callId.isBlank()) return
+        _activeCall.update { state ->
+            if (state.connectionPhase == CallConnectionPhase.IDLE ||
+                state.connectionPhase == CallConnectionPhase.RINGING
+            ) {
+                state
+            } else {
+                state.copy(
+                    connectionPhase = CallConnectionPhase.RECONNECTING,
+                    reconnectAttempt = directReconnectAttempt.coerceAtLeast(1)
+                )
+            }
+        }
+        if (disconnectGraceJob?.isActive == true) return
+        disconnectGraceJob = viewModelScope.launch {
+            delay(DISCONNECT_GRACE_MS)
+            val latest = _activeCall.value
+            if (latest.session?.id == callId && latest.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                handleDirectFailureWithAutoRetry(callId)
+            }
+        }
+    }
+
+    private fun handleDirectFailureWithAutoRetry(callId: String) {
+        if (directRestartInFlight) return
+        if (directReconnectAttempt < MAX_RECONNECT_ATTEMPTS) {
+            directReconnectAttempt += 1
+            _activeCall.update {
+                it.copy(
+                    connectionPhase = CallConnectionPhase.RECONNECTING,
+                    reconnectAttempt = directReconnectAttempt,
+                    errorMessage = null
+                )
+            }
+            triggerDirectIceRestart(callId, forceAsCurrentUser = false)
+        } else {
+            connectionWatchdogJob?.cancel()
+            connectionWatchdogJob = null
+            disconnectGraceJob?.cancel()
+            disconnectGraceJob = null
+            _activeCall.update {
+                it.copy(
+                    connectionPhase = CallConnectionPhase.FAILED,
+                    errorMessage = "No se pudo conectar la llamada. Revisa tu conexión o toca Reintentar."
+                )
+            }
+        }
+    }
+
+    private fun triggerDirectIceRestart(callId: String, forceAsCurrentUser: Boolean) {
+        val session = _activeCall.value.session ?: return
+        val isCaller = session.callerId == currentUserId
+        if (!isCaller && !forceAsCurrentUser) {
+            // Callee waits briefly for caller's ICE restart offer; if none arrives, callee initiates fallback restart.
+            startConnectionWatchdog(callId, allowCalleeFallbackRestart = true)
+            return
+        }
+        val peerUid = if (isCaller) session.calleeId else session.callerId
+        val participants = session.participantUids.ifEmpty { listOf(session.callerId, session.calleeId) }
+        val manager = webRtcManager ?: return
+        directRestartInFlight = true
+        Log.d(TAG, "Triggering direct ICE restart attempt=$directReconnectAttempt for call=$callId")
+        manager.createOffer(iceRestart = true) { restartOfferSdp ->
+            viewModelScope.launch {
+                val res = callRepository.upsertPeerSignal(
+                    callId = callId,
+                    participantUids = participants,
+                    toUid = peerUid,
+                    type = "offer",
+                    sdp = restartOfferSdp
+                )
+                directRestartInFlight = false
+                if (res.isFailure) {
+                    Log.w(TAG, "Failed to send ICE restart offer for $callId", res.exceptionOrNull())
+                }
+                startConnectionWatchdog(callId)
+            }
+        }
+    }
+
+    private fun startConnectionWatchdog(
+        callId: String,
+        allowCalleeFallbackRestart: Boolean = false
+    ) {
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = viewModelScope.launch {
+            delay(CONNECTING_WATCHDOG_MS)
+            val current = _activeCall.value
+            val sess = current.session ?: return@launch
+            if (sess.id != callId || current.connectionPhase == CallConnectionPhase.CONNECTED) {
+                return@launch
+            }
+            if (sess.status == "active" || current.connectionPhase == CallConnectionPhase.CONNECTING ||
+                current.connectionPhase == CallConnectionPhase.RECONNECTING
+            ) {
+                if (allowCalleeFallbackRestart && directReconnectAttempt < MAX_RECONNECT_ATTEMPTS) {
+                    directReconnectAttempt += 1
+                    _activeCall.update {
+                        it.copy(
+                            connectionPhase = CallConnectionPhase.RECONNECTING,
+                            reconnectAttempt = directReconnectAttempt
+                        )
+                    }
+                    triggerDirectIceRestart(callId, forceAsCurrentUser = true)
+                } else {
+                    handleDirectFailureWithAutoRetry(callId)
+                }
+            }
+        }
+    }
+
+    private fun handleGroupPeerConnectionState(peerUid: String, state: PeerConnection.PeerConnectionState) {
+        when (state) {
+            PeerConnection.PeerConnectionState.CONNECTED -> markGroupPeerConnected(peerUid)
+            PeerConnection.PeerConnectionState.DISCONNECTED -> markGroupPeerReconnecting(peerUid)
+            PeerConnection.PeerConnectionState.FAILED -> handleGroupPeerFailed(peerUid)
+            else -> Unit
+        }
+    }
+
+    private fun handleGroupPeerIceState(peerUid: String, iceState: PeerConnection.IceConnectionState) {
+        when (iceState) {
+            PeerConnection.IceConnectionState.CONNECTED,
+            PeerConnection.IceConnectionState.COMPLETED -> markGroupPeerConnected(peerUid)
+            PeerConnection.IceConnectionState.CHECKING -> {
+                _activeCall.update { current ->
+                    if (current.isConnected || current.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                        current
+                    } else {
+                        current.copy(connectionPhase = CallConnectionPhase.CONNECTING)
+                    }
+                }
+            }
+            PeerConnection.IceConnectionState.DISCONNECTED -> markGroupPeerReconnecting(peerUid)
+            PeerConnection.IceConnectionState.FAILED -> handleGroupPeerFailed(peerUid)
+            else -> Unit
+        }
+    }
+
+    private fun markGroupPeerConnected(peerUid: String) {
+        liveConnectedPeers.add(peerUid)
+        peerReconnectAttempts.remove(peerUid)
+        ringingTimeoutJob?.cancel()
+        ringingTimeoutJob = null
+        _activeCall.update {
+            it.copy(
+                isConnected = true,
+                connectionPhase = CallConnectionPhase.CONNECTED,
+                reconnectAttempt = 0,
+                errorMessage = null
+            )
+        }
+        startTimerIfNeeded()
+    }
+
+    private fun markGroupPeerReconnecting(peerUid: String) {
+        liveConnectedPeers.remove(peerUid)
+        val hasOtherLive = liveConnectedPeers.isNotEmpty()
+        if (!hasOtherLive) {
+            _activeCall.update {
+                if (it.connectionPhase == CallConnectionPhase.IDLE) it
+                else it.copy(
+                    connectionPhase = CallConnectionPhase.RECONNECTING,
+                    reconnectAttempt = (peerReconnectAttempts[peerUid] ?: 0).coerceAtLeast(1)
+                )
+            }
+        }
+    }
+
+    private fun handleGroupPeerFailed(peerUid: String) {
+        liveConnectedPeers.remove(peerUid)
+        val session = _activeCall.value.session ?: return
+        val attempts = peerReconnectAttempts[peerUid] ?: 0
+        if (attempts < MAX_RECONNECT_ATTEMPTS) {
+            val nextAttempt = attempts + 1
+            peerReconnectAttempts[peerUid] = nextAttempt
+            if (liveConnectedPeers.isEmpty()) {
+                _activeCall.update {
+                    it.copy(
+                        connectionPhase = CallConnectionPhase.RECONNECTING,
+                        reconnectAttempt = nextAttempt
+                    )
+                }
+            }
+            if (currentUserId < peerUid) {
+                triggerGroupPeerIceRestart(session.id, session.participantUids, peerUid)
+            }
+        } else if (liveConnectedPeers.isEmpty()) {
+            _activeCall.update {
+                it.copy(
+                    connectionPhase = CallConnectionPhase.FAILED,
+                    errorMessage = "Conexión grupal interrumpida. Toca Reintentar."
+                )
+            }
+        }
+    }
+
+    private fun triggerGroupPeerIceRestart(
+        callId: String,
+        participantUids: List<String>,
+        peerUid: String
+    ) {
+        webRtcManager?.createOffer(peerKey = peerUid, iceRestart = true) { restartOfferSdp ->
+            viewModelScope.launch {
+                callRepository.upsertPeerSignal(
+                    callId = callId,
+                    participantUids = participantUids,
+                    toUid = peerUid,
+                    type = "offer",
+                    sdp = restartOfferSdp
+                )
+            }
+        }
+    }
+
     private fun observeDirectCallSignaling(callId: String) {
         callDocJob?.cancel()
         signalJob?.cancel()
@@ -693,14 +1184,33 @@ class CallViewModel(
             callRepository.observeCallDocument(callId)
                 .catch { error ->
                     if (error is CancellationException) throw error
+                    Log.w(TAG, "Error observing call document $callId", error)
+                    _activeCall.update {
+                        it.copy(errorMessage = "Problema al sincronizar estado de llamada.")
+                    }
                 }
                 .collect { doc ->
                     if (doc == null) return@collect
                     _activeCall.update { it.copy(session = doc) }
 
+                    // Deferred offer answer if callee accepted before offerSdp was hydrated
+                    if (pendingDirectOfferAnswer && !directOfferAnswered && !doc.offerSdp.isNullOrBlank()) {
+                        answerDirectOffer(callId, doc.offerSdp)
+                    }
+
                     if (doc.status == "active") {
                         ringingTimeoutJob?.cancel()
                         ringingTimeoutJob = null
+                        _activeCall.update { state ->
+                            if (state.connectionPhase == CallConnectionPhase.RINGING) {
+                                state.copy(connectionPhase = CallConnectionPhase.CONNECTING)
+                            } else {
+                                state
+                            }
+                        }
+                        if (connectionWatchdogJob == null && _activeCall.value.connectionPhase != CallConnectionPhase.CONNECTED) {
+                            startConnectionWatchdog(callId)
+                        }
                         val ans = doc.answerSdp
                         if (!answerApplied && doc.callerId == currentUserId && !ans.isNullOrBlank()) {
                             answerApplied = true
@@ -713,12 +1223,58 @@ class CallViewModel(
                 }
         }
 
+        // Observe /signals subcollection for 1:1 ICE restart / renegotiation offers & answers
+        signalJob = viewModelScope.launch {
+            callRepository.observePeerSignals(callId, currentUserId)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Error observing direct peer signals for $callId", error)
+                }
+                .collect { signals ->
+                    val currentState = _activeCall.value
+                    if (currentState.isIncoming) return@collect
+                    val participants = currentState.session?.participantUids.orEmpty()
+
+                    signals.forEach { sig ->
+                        if (sig.toUid != currentUserId || sig.fromUid == currentUserId) return@forEach
+                        val signalVersionKey = "${sig.id}_${sig.type}_${sig.sdp.hashCode()}"
+                        if (!processedSignalKeys.add(signalVersionKey)) return@forEach
+
+                        when (sig.type) {
+                            "offer" -> {
+                                Log.d(TAG, "Applying direct ICE restart offer from ${sig.fromUid}")
+                                webRtcManager?.handleRemoteOfferAndCreateAnswer(sig.sdp) { answerSdp ->
+                                    viewModelScope.launch {
+                                        callRepository.upsertPeerSignal(
+                                            callId = callId,
+                                            participantUids = participants,
+                                            toUid = sig.fromUid,
+                                            type = "answer",
+                                            sdp = answerSdp
+                                        )
+                                    }
+                                }
+                            }
+                            "answer" -> {
+                                Log.d(TAG, "Applying direct ICE restart answer from ${sig.fromUid}")
+                                webRtcManager?.setRemoteAnswer(sig.sdp)
+                            }
+                        }
+                    }
+                }
+        }
+
         iceJob = viewModelScope.launch {
             callRepository.observeIceCandidates(callId, currentUserId)
                 .catch { error ->
                     if (error is CancellationException) throw error
+                    Log.e(TAG, "Error observing ICE candidates for direct call $callId", error)
+                    _activeCall.update {
+                        it.copy(errorMessage = "No se pudieron recibir datos de red de la llamada.")
+                    }
                 }
                 .collect { candidates ->
+                    if (_activeCall.value.isIncoming || webRtcManager == null) return@collect
                     candidates.forEach { cand ->
                         if (cand.senderId != currentUserId && processedCandidateIds.add(cand.id)) {
                             webRtcManager?.addRemoteIceCandidate(
@@ -741,6 +1297,7 @@ class CallViewModel(
             callRepository.observeCallDocument(callId)
                 .catch { error ->
                     if (error is CancellationException) throw error
+                    Log.w(TAG, "Error observing group call document $callId", error)
                 }
                 .collect { doc ->
                     if (doc == null) return@collect
@@ -764,15 +1321,18 @@ class CallViewModel(
                             .filter { it != currentUserId }
                             .toSet()
 
-                        if (activeRemotePeers.isNotEmpty() && !currentState.isConnected) {
-                            _activeCall.update { it.copy(isConnected = true) }
-                            startTimerIfNeeded()
+                        if (activeRemotePeers.isNotEmpty() &&
+                            currentState.connectionPhase == CallConnectionPhase.RINGING
+                        ) {
+                            _activeCall.update { it.copy(connectionPhase = CallConnectionPhase.CONNECTING) }
                         }
 
                         // Remove disconnected peers
                         val departed = connectedMeshPeers.filter { it !in activeRemotePeers }
                         departed.forEach { goneUid ->
                             connectedMeshPeers.remove(goneUid)
+                            liveConnectedPeers.remove(goneUid)
+                            peerReconnectAttempts.remove(goneUid)
                             webRtcManager?.removePeer(goneUid)
                         }
 
@@ -801,6 +1361,7 @@ class CallViewModel(
             callRepository.observePeerSignals(callId, currentUserId)
                 .catch { error ->
                     if (error is CancellationException) throw error
+                    Log.w(TAG, "Error observing group peer signals for $callId", error)
                 }
                 .collect { signals ->
                     val currentState = _activeCall.value
@@ -843,8 +1404,13 @@ class CallViewModel(
             callRepository.observeIceCandidates(callId, currentUserId)
                 .catch { error ->
                     if (error is CancellationException) throw error
+                    Log.e(TAG, "Error observing ICE candidates for group call $callId", error)
+                    _activeCall.update {
+                        it.copy(errorMessage = "No se pudieron recibir datos de red de la llamada grupal.")
+                    }
                 }
                 .collect { candidates ->
+                    if (_activeCall.value.isIncoming || webRtcManager == null) return@collect
                     candidates.forEach { cand ->
                         val forUs = cand.senderId != currentUserId &&
                             (cand.targetUid == null || cand.targetUid == currentUserId)
@@ -922,9 +1488,30 @@ class CallViewModel(
         }
     }
 
+    private fun resetSignalingState() {
+        answerApplied = false
+        directOfferAnswered = false
+        pendingDirectOfferAnswer = false
+        directReconnectAttempt = 0
+        directRestartInFlight = false
+        processedCandidateIds.clear()
+        processedSignalKeys.clear()
+        connectedMeshPeers.clear()
+        liveConnectedPeers.clear()
+        peerReconnectAttempts.clear()
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        disconnectGraceJob?.cancel()
+        disconnectGraceJob = null
+    }
+
     private fun cleanupWebRtc() {
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = null
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        disconnectGraceJob?.cancel()
+        disconnectGraceJob = null
         callDocJob?.cancel()
         callDocJob = null
         signalJob?.cancel()
@@ -935,8 +1522,7 @@ class CallViewModel(
         remoteTracksJob = null
         timerJob?.cancel()
         timerJob = null
-        connectedMeshPeers.clear()
-        processedSignalKeys.clear()
+        resetSignalingState()
         _remoteVideoTracks.value = emptyMap()
         webRtcManager?.release()
         webRtcManager = null
@@ -950,6 +1536,59 @@ class CallViewModel(
     }
 
     companion object {
+        const val MAX_RECONNECT_ATTEMPTS = 2
+        private const val CONNECTING_WATCHDOG_MS = 14_000L
+        private const val DISCONNECT_GRACE_MS = 3_500L
+
+        fun resolvePeerIceTransition(
+            currentPhase: CallConnectionPhase,
+            iceState: PeerConnection.IceConnectionState,
+            reconnectAttempt: Int,
+            maxReconnectAttempts: Int = MAX_RECONNECT_ATTEMPTS
+        ): IceTransitionDecision = when (iceState) {
+            PeerConnection.IceConnectionState.NEW,
+            PeerConnection.IceConnectionState.CHECKING -> IceTransitionDecision(
+                nextPhase = if (currentPhase == CallConnectionPhase.RECONNECTING) {
+                    CallConnectionPhase.RECONNECTING
+                } else {
+                    CallConnectionPhase.CONNECTING
+                },
+                shouldTriggerIceRestart = false,
+                nextReconnectAttempt = reconnectAttempt
+            )
+            PeerConnection.IceConnectionState.CONNECTED,
+            PeerConnection.IceConnectionState.COMPLETED -> IceTransitionDecision(
+                nextPhase = CallConnectionPhase.CONNECTED,
+                shouldTriggerIceRestart = false,
+                nextReconnectAttempt = 0
+            )
+            PeerConnection.IceConnectionState.DISCONNECTED -> IceTransitionDecision(
+                nextPhase = CallConnectionPhase.RECONNECTING,
+                shouldTriggerIceRestart = false,
+                nextReconnectAttempt = reconnectAttempt.coerceAtLeast(1)
+            )
+            PeerConnection.IceConnectionState.FAILED -> {
+                if (reconnectAttempt < maxReconnectAttempts) {
+                    IceTransitionDecision(
+                        nextPhase = CallConnectionPhase.RECONNECTING,
+                        shouldTriggerIceRestart = true,
+                        nextReconnectAttempt = reconnectAttempt + 1
+                    )
+                } else {
+                    IceTransitionDecision(
+                        nextPhase = CallConnectionPhase.FAILED,
+                        shouldTriggerIceRestart = false,
+                        nextReconnectAttempt = reconnectAttempt
+                    )
+                }
+            }
+            PeerConnection.IceConnectionState.CLOSED -> IceTransitionDecision(
+                nextPhase = CallConnectionPhase.IDLE,
+                shouldTriggerIceRestart = false,
+                nextReconnectAttempt = 0
+            )
+        }
+
         fun filterCalls(calls: List<CallSession>, filter: CallHistoryFilter): List<CallSession> =
             when (filter) {
                 CallHistoryFilter.ALL -> calls
