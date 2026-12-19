@@ -134,6 +134,16 @@ class VybAnimationsAndFixesTest {
         )
         assertTrue(authErr.isError)
         assertTrue(authErr.message.contains("tester", ignoreCase = true))
+
+        val distInfo = FirebaseAppDistributionUpdater.toAppReleaseInfo(
+            versionCode = 42L,
+            displayVersion = "1.2.47",
+            releaseNotes = "Mejoras de llamadas"
+        )
+        assertTrue(FirebaseAppDistributionUpdater.isAppDistributionRelease(distInfo))
+        assertEquals(42L, distInfo.versionCode)
+        assertEquals("1.2.47", distInfo.versionName)
+        assertEquals("Mejoras de llamadas", distInfo.releaseNotes)
     }
 
     @Test

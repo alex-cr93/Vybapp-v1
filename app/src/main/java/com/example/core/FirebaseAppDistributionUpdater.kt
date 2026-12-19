@@ -19,16 +19,59 @@ sealed interface AppDistributionCheckState {
 
 /**
  * Coordinates in-app release checks and installation via Firebase App Distribution
- * (`FirebaseAppDistribution.getInstance().updateIfNewReleaseAvailable()`).
+ * (`FirebaseAppDistribution.getInstance().checkForNewRelease()` and
+ * `updateIfNewReleaseAvailable()`).
  */
 class FirebaseAppDistributionUpdater {
 
     private val _state = MutableStateFlow<AppDistributionCheckState>(AppDistributionCheckState.Idle)
     val state: StateFlow<AppDistributionCheckState> = _state.asStateFlow()
 
+    private val _availableRelease = MutableStateFlow<AppReleaseInfo?>(null)
+    val availableRelease: StateFlow<AppReleaseInfo?> = _availableRelease.asStateFlow()
+
     fun consumeFeedback() {
         if (_state.value is AppDistributionCheckState.Feedback) {
             _state.value = AppDistributionCheckState.Idle
+        }
+    }
+
+    /**
+     * Silently checks Firebase App Distribution for a newer release when the current device
+     * already has an active tester session, populating [availableRelease] for in-app badges
+     * and banners without interrupting non-tester users with a sign-in prompt.
+     */
+    fun checkForAvailableReleaseSilently() {
+        val appDistribution = try {
+            FirebaseAppDistribution.getInstance()
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.d(TAG, "FirebaseAppDistribution unavailable for silent check (${t.javaClass.simpleName})")
+            return
+        }
+
+        val isSignedInTester = runCatching { appDistribution.isTesterSignedIn }.getOrDefault(false)
+        if (!isSignedInTester) return
+
+        try {
+            appDistribution.checkForNewRelease()
+                .addOnSuccessListener { release ->
+                    _availableRelease.value = if (release != null) {
+                        toAppReleaseInfo(
+                            versionCode = release.versionCode,
+                            displayVersion = release.displayVersion,
+                            releaseNotes = release.releaseNotes
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .addOnFailureListener { err ->
+                    Log.d(TAG, "Silent App Distribution check skipped (${err.javaClass.simpleName})")
+                }
+        } catch (t: Throwable) {
+            if (t is VirtualMachineError) throw t
+            Log.d(TAG, "Silent App Distribution invocation error (${t.javaClass.simpleName})")
         }
     }
 
@@ -77,10 +120,12 @@ class FirebaseAppDistributionUpdater {
                             }
                             UpdateStatus.DOWNLOADED -> {
                                 sawDownload = true
+                                _availableRelease.value = null
                                 _state.value = AppDistributionCheckState.Downloading(100)
                             }
                             UpdateStatus.NEW_RELEASE_NOT_AVAILABLE -> {
                                 sawNotAvailable = true
+                                _availableRelease.value = null
                             }
                             UpdateStatus.REDIRECTED_TO_PLAY -> {
                                 sawRedirected = true
@@ -96,6 +141,9 @@ class FirebaseAppDistributionUpdater {
                 }
                 .addOnSuccessListener {
                     runCatching {
+                        if (sawNotAvailable || sawDownload) {
+                            _availableRelease.value = null
+                        }
                         val feedback = resolveSuccessFeedback(
                             sawDownload = sawDownload,
                             sawNotAvailable = sawNotAvailable,
@@ -114,6 +162,9 @@ class FirebaseAppDistributionUpdater {
                 .addOnFailureListener { error ->
                     runCatching {
                         val status = (error as? FirebaseAppDistributionException)?.errorCode
+                        if (status == FirebaseAppDistributionException.Status.UPDATE_NOT_AVAILABLE) {
+                            _availableRelease.value = null
+                        }
                         Log.w(TAG, "App Distribution check failed: status=$status (${error.javaClass.simpleName})")
                         _state.value = mapFailureToFeedback(status)
                     }.onFailure { err ->
@@ -135,6 +186,23 @@ class FirebaseAppDistributionUpdater {
     }
 
     companion object {
+        const val APP_DISTRIBUTION_SCHEME = "firebase-app-distribution://"
+        private const val APP_DISTRIBUTION_SENTINEL_URL = "${APP_DISTRIBUTION_SCHEME}latest"
+
+        fun isAppDistributionRelease(release: AppReleaseInfo): Boolean =
+            release.downloadUrl.startsWith(APP_DISTRIBUTION_SCHEME)
+
+        fun toAppReleaseInfo(
+            versionCode: Long,
+            displayVersion: String?,
+            releaseNotes: String?
+        ): AppReleaseInfo = AppReleaseInfo(
+            versionCode = versionCode,
+            versionName = displayVersion?.trim().orEmpty(),
+            releaseNotes = releaseNotes?.trim().orEmpty(),
+            downloadUrl = APP_DISTRIBUTION_SENTINEL_URL
+        )
+
         fun resolveSuccessFeedback(
             sawDownload: Boolean,
             sawNotAvailable: Boolean,

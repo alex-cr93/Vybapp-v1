@@ -850,10 +850,12 @@ private fun VybMainScaffold(
         AppUpdateManager(context, preferencesStore)
     }
     val updateUiState by appUpdateManager.state.collectAsStateWithLifecycle()
-    val availableUpdateRelease by appUpdateManager.availableRelease.collectAsStateWithLifecycle()
+    val availableOtaRelease by appUpdateManager.availableRelease.collectAsStateWithLifecycle()
     val appDistributionUpdater = remember { FirebaseAppDistributionUpdater() }
     val appDistributionState by appDistributionUpdater.state.collectAsStateWithLifecycle()
-    var manualUpdateCheckRequested by remember { mutableStateOf(false) }
+    val availableDistRelease by appDistributionUpdater.availableRelease.collectAsStateWithLifecycle()
+    val availableUpdateRelease = availableDistRelease ?: availableOtaRelease
+    var manualUpdateCheckInProgress by remember { mutableStateOf(false) }
 
     var chatsHydrated by remember(publicUser.userId) { mutableStateOf(false) }
     var seenChatMsgTimestamps by remember(publicUser.userId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -992,10 +994,11 @@ private fun VybMainScaffold(
         }
     }
 
-    // Silent OTA update check (every 24h) + push sync
+    // Silent OTA + App Distribution update check + push sync
     LaunchedEffect(publicUser.userId) {
         PushNotificationRegistrar.scheduleBackgroundSync(context)
         PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+        appDistributionUpdater.checkForAvailableReleaseSilently()
         appUpdateManager.checkForUpdatesSilentlyIfDue()
     }
 
@@ -1007,20 +1010,6 @@ private fun VybMainScaffold(
             if (feedback.isError) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
         ).show()
         appDistributionUpdater.consumeFeedback()
-    }
-
-    LaunchedEffect(updateUiState, manualUpdateCheckRequested) {
-        if (manualUpdateCheckRequested && updateUiState is AppUpdateUiState.UpToDate) {
-            manualUpdateCheckRequested = false
-            Toast.makeText(
-                context,
-                "VYB ya está en su versión más reciente.",
-                Toast.LENGTH_SHORT
-            ).show()
-            appUpdateManager.dismissDialog()
-        } else if (manualUpdateCheckRequested && updateUiState !is AppUpdateUiState.Checking) {
-            manualUpdateCheckRequested = false
-        }
     }
 
     LaunchedEffect(privateUser?.userId, privateUser?.fcmToken, cachedFcmToken) {
@@ -1927,6 +1916,7 @@ private fun VybMainScaffold(
                         }
                         composable<RoutePerfil> {
                             LaunchedEffect(publicUser.userId) {
+                                appDistributionUpdater.checkForAvailableReleaseSilently()
                                 appUpdateManager.refreshAvailableReleaseInBackground()
                             }
                             ProfileScreen(
@@ -1939,25 +1929,42 @@ private fun VybMainScaffold(
                                 widthSizeClass = widthSizeClass,
                                 availableUpdate = availableUpdateRelease,
                                 onInstallAvailableUpdate = { release ->
-                                    scope.launch {
-                                        runCatching {
-                                            appUpdateManager.downloadAndInstall(context, release)
-                                        }.onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                "No se pudo completar la descarga de la actualización.",
-                                                Toast.LENGTH_LONG
-                                            ).show()
+                                    if (FirebaseAppDistributionUpdater.isAppDistributionRelease(release)) {
+                                        appDistributionUpdater.checkForUpdates()
+                                    } else {
+                                        scope.launch {
+                                            runCatching {
+                                                appUpdateManager.downloadAndInstall(context, release)
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    "No se pudo completar la descarga de la actualización.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
                                         }
                                     }
                                 },
                                 onCheckForUpdates = {
-                                    manualUpdateCheckRequested = true
-                                    scope.launch {
-                                        appUpdateManager.checkForUpdates(silent = false)
+                                    if (!manualUpdateCheckInProgress) {
+                                        scope.launch {
+                                            manualUpdateCheckInProgress = true
+                                            val otaState = try {
+                                                appUpdateManager.checkForUpdates(
+                                                    silent = true,
+                                                    showDialogIfAvailable = true
+                                                )
+                                            } finally {
+                                                manualUpdateCheckInProgress = false
+                                            }
+                                            if (otaState !is AppUpdateUiState.Available) {
+                                                appDistributionUpdater.checkForUpdates()
+                                            }
+                                        }
                                     }
                                 },
-                                isCheckingForUpdates = updateUiState is AppUpdateUiState.Checking ||
+                                isCheckingForUpdates = manualUpdateCheckInProgress ||
+                                    updateUiState is AppUpdateUiState.Checking ||
                                     updateUiState is AppUpdateUiState.Downloading ||
                                     appDistributionState is AppDistributionCheckState.Checking ||
                                     appDistributionState is AppDistributionCheckState.Downloading,
@@ -1969,7 +1976,7 @@ private fun VybMainScaffold(
                                         is AppDistributionCheckState.Downloading ->
                                             if (dist.progressPercent > 0) "Descargando ${dist.progressPercent}%..." else "Descargando actualización..."
                                         is AppDistributionCheckState.Checking -> "Buscando actualizaciones..."
-                                        else -> null
+                                        else -> if (manualUpdateCheckInProgress) "Buscando actualizaciones..." else null
                                     }
                                 },
                                 onSignOut = onSignOut
