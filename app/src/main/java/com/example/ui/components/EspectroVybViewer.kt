@@ -9,12 +9,16 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,9 +83,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -404,11 +411,17 @@ fun EspectroMemoryViewerDialog(
                 }
             }
 
-            // Reaction burst toast overlay (animated, ZERO numeric counts)
+            // Reaction burst toast overlay (spring-popped, ZERO numeric counts)
             AnimatedVisibility(
                 visible = burstReactionLabel != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn() + scaleIn(
+                    initialScale = 0.72f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ),
+                exit = fadeOut() + scaleOut(targetScale = 0.88f),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(bottom = 120.dp)
@@ -534,6 +547,8 @@ private fun OfficialVybReactionsBarNoCounts(
     onReact: (reactionKey: String, label: String) -> Unit
 ) {
     val allReactions = remember { ReactionCatalog.getAll() }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = Color.White.copy(alpha = 0.12f),
@@ -553,30 +568,71 @@ private fun OfficialVybReactionsBarNoCounts(
                     reactionsMap[reaction.key]?.contains(currentUid) == true
                 }
                 val isBursting = recentlyTappedKey == reaction.key
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+
                 val scale by animateFloatAsState(
                     targetValue = when {
-                        isBursting -> 1.28f
-                        isSelectedByMe -> 1.12f
+                        isPressed -> 0.84f
+                        isBursting -> 1.34f
+                        isSelectedByMe -> 1.14f
                         else -> 1f
+                    },
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = if (isPressed) Spring.StiffnessHigh else Spring.StiffnessMediumLow
+                    ),
+                    label = "vyb_reaction_scale_${reaction.key}"
+                )
+                val liftPx by animateFloatAsState(
+                    targetValue = with(density) {
+                        when {
+                            isBursting -> (-6).dp.toPx()
+                            isSelectedByMe -> (-2).dp.toPx()
+                            else -> 0f
+                        }
                     },
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioMediumBouncy,
                         stiffness = Spring.StiffnessMedium
                     ),
-                    label = "vyb_reaction_scale_${reaction.key}"
+                    label = "vyb_reaction_lift_${reaction.key}"
+                )
+                val tiltDeg by animateFloatAsState(
+                    targetValue = when {
+                        isPressed -> -7f
+                        isBursting -> 8f
+                        else -> 0f
+                    },
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "vyb_reaction_tilt_${reaction.key}"
                 )
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable { onReact(reaction.key, reaction.label) }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onReact(reaction.key, reaction.label)
+                        }
                         .testTag("espectro_reaction_${reaction.key}"),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .graphicsLayer(scaleX = scale, scaleY = scale)
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationY = liftPx,
+                                rotationZ = tiltDeg
+                            )
                             .clip(CircleShape)
                             .background(
                                 if (isSelectedByMe) accentColor.copy(alpha = 0.34f) else Color.Transparent

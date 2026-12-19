@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.example.core.MediaDateExtractor
 import com.example.core.VoicePlaybackManager
 import com.example.core.VoiceRecorderSession
 import com.example.core.formatVoiceDuration
@@ -167,9 +168,35 @@ fun EspectroUploadBottomSheet(
     var pickedMonth by remember { mutableIntStateOf(safeInitialMonth) }
     var pickedDay by remember { mutableIntStateOf(nowCal.get(Calendar.DAY_OF_MONTH).coerceIn(1, maxDayInInitialMonth)) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var autoDetectedDateSource by remember { mutableStateOf<MediaDateExtractor.Source?>(null) }
+    var isDetectingDate by remember { mutableStateOf(false) }
 
     var selectedVisibility by remember { mutableStateOf(SpectrumVisibility.PUBLIC) }
     var chapterTitle by remember { mutableStateOf("") }
+
+    LaunchedEffect(selectedMediaUri, selectedType) {
+        val uri = selectedMediaUri
+        if (uri == null || selectedType == SpectrumMemoryType.AUDIO) {
+            isDetectingDate = false
+            autoDetectedDateSource = null
+            return@LaunchedEffect
+        }
+        isDetectingDate = true
+        val extracted = MediaDateExtractor.extractCaptureDate(
+            context = context,
+            uri = uri,
+            isVideo = selectedType == SpectrumMemoryType.MOMENT
+        )
+        if (extracted != null) {
+            pickedYear = extracted.year
+            pickedMonth = extracted.month
+            pickedDay = extracted.day
+            autoDetectedDateSource = extracted.source
+        } else {
+            autoDetectedDateSource = null
+        }
+        isDetectingDate = false
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -540,27 +567,31 @@ fun EspectroUploadBottomSheet(
                 }
             }
 
-            // 3. Date selector (supports optional past dates)
+            // 3. Date selector (auto-detected from EXIF/video metadata when available, always editable)
             Surface(
                 onClick = { if (!isUploading) showDatePicker = true },
                 shape = RoundedCornerShape(14.dp),
                 color = vybColors.nestedSurface,
-                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                border = BorderStroke(
+                    1.dp,
+                    if (autoDetectedDateSource != null) accentColor.copy(alpha = 0.55f) else vybColors.hairlineBorder
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .heightIn(min = 56.dp)
                     .testTag("espectro_upload_date_button")
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CalendarMonth,
@@ -568,12 +599,30 @@ fun EspectroUploadBottomSheet(
                             tint = accentColor,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = "Fecha: $pickedDay de ${SpectrumTimelineLogic.spanishMonthFull(pickedMonth)} $pickedYear",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Fecha: $pickedDay de ${SpectrumTimelineLogic.spanishMonthFull(pickedMonth)} $pickedYear",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitleText = when {
+                                isDetectingDate -> "Detectando fecha del archivo…"
+                                autoDetectedDateSource != null -> "Fecha detectada automáticamente"
+                                else -> "Toca para ajustar la fecha"
+                            }
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (autoDetectedDateSource != null) accentColor else vybColors.secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("espectro_upload_date_source_label")
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Cambiar",
                         style = MaterialTheme.typography.labelMedium,
@@ -750,7 +799,14 @@ fun EspectroUploadBottomSheet(
         val datePickerState = rememberDatePickerState(
             initialSelectedDateMillis = remember(pickedYear, pickedMonth, pickedDay) {
                 Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                    set(pickedYear, (pickedMonth - 1).coerceIn(0, 11), pickedDay.coerceIn(1, 28), 12, 0, 0)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.YEAR, pickedYear)
+                    set(Calendar.MONTH, (pickedMonth - 1).coerceIn(0, 11))
+                    val maxDay = getActualMaximum(Calendar.DAY_OF_MONTH)
+                    set(Calendar.DAY_OF_MONTH, pickedDay.coerceIn(1, maxDay))
+                    set(Calendar.HOUR_OF_DAY, 12)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
                 }.timeInMillis
             },
             yearRange = SpectrumTimelineLogic.MIN_YEAR..SpectrumTimelineLogic.MAX_YEAR
@@ -770,6 +826,7 @@ fun EspectroUploadBottomSheet(
                             )
                             pickedMonth = cal.get(Calendar.MONTH) + 1
                             pickedDay = cal.get(Calendar.DAY_OF_MONTH)
+                            autoDetectedDateSource = null
                         }
                         showDatePicker = false
                     }

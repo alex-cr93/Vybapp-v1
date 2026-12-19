@@ -1,8 +1,11 @@
 package com.example.reactions;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
 import androidx.annotation.NonNull;
@@ -157,6 +160,7 @@ public final class ReactionBadgesView extends ViewGroup {
     }
 
     @NonNull
+    @SuppressLint("ClickableViewAccessibility")
     private View createPureFigureView(@NonNull VybReaction reaction) {
         ImageView figure = new ImageView(getContext());
         int figureSizePx = Math.round(31f * density);
@@ -169,8 +173,40 @@ public final class ReactionBadgesView extends ViewGroup {
         figure.setContentDescription(reaction.getLabel());
         figure.setClickable(true);
         figure.setFocusable(true);
+        figure.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                v.animate()
+                        .scaleX(0.82f)
+                        .scaleY(0.82f)
+                        .translationY(Math.round(1.5f * density))
+                        .setDuration(75L)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .translationY(0f)
+                        .setDuration(220L)
+                        .setInterpolator(new OvershootInterpolator(2.4f))
+                        .start();
+            }
+            return false;
+        });
         figure.setOnClickListener(v -> {
             ReactionFloatingBarController.performShortHaptic(getContext());
+            v.animate().cancel();
+            v.setScaleX(0.86f);
+            v.setScaleY(0.86f);
+            v.setTranslationY(-Math.round(4f * density));
+            v.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationY(0f)
+                    .setDuration(260L)
+                    .setInterpolator(new OvershootInterpolator(2.3f))
+                    .start();
             ReactionAnimatorHelper.playSignatureMicroAnimation(v, reaction.getKey());
             if (currentClickListener != null) {
                 currentClickListener.onBadgeClicked(reaction);

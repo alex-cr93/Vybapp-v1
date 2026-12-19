@@ -448,6 +448,7 @@ fun VybRoundedSquareAvatar(
     size: Dp = 96.dp,
     cornerRadius: Dp = 24.dp,
     showGradientRing: Boolean = true,
+    showBorder: Boolean = true,
     isVerified: Boolean = false,
     statusText: String? = null,
     modifier: Modifier = Modifier
@@ -491,6 +492,7 @@ fun VybRoundedSquareAvatar(
 
     Box(modifier = modifier.size(size)) {
         val accentBrush = vybColors.accentBrush
+        val hasRingOrBorder = targetStatusColor != null || showGradientRing || showBorder
         val ringBrush = remember(targetStatusColor, animatedStatusColor, ringAlpha, showGradientRing, accentBrush) {
             when {
                 targetStatusColor != null -> Brush.linearGradient(
@@ -513,8 +515,8 @@ fun VybRoundedSquareAvatar(
         val isNetworkOrUri = !avatarUrl.isNullOrBlank() &&
             (avatarUrl.startsWith("http") || avatarUrl.startsWith("content://") || avatarUrl.startsWith("file://"))
 
-        Box(
-            modifier = Modifier
+        val avatarContainerModifier = if (hasRingOrBorder) {
+            Modifier
                 .fillMaxSize()
                 .border(
                     width = if (targetStatusColor != null || showGradientRing) 2.5.dp else 1.dp,
@@ -523,7 +525,16 @@ fun VybRoundedSquareAvatar(
                 )
                 .padding(4.dp)
                 .clip(innerShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        } else {
+            Modifier
+                .fillMaxSize()
+                .clip(outerShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        }
+
+        Box(
+            modifier = avatarContainerModifier,
             contentAlignment = Alignment.Center
         ) {
             if (currentDecodedBitmap != null) {

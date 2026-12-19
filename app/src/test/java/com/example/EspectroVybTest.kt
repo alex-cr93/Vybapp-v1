@@ -178,4 +178,73 @@ class EspectroVybTest {
             assertEquals(years[i] - 1, years[i + 1])
         }
     }
+
+    @Test
+    fun mediaDateExtractor_parsesPhotoExifAndVideoMetadataDatesSafely() {
+        assertEquals(
+            Triple(2021, 8, 14),
+            com.example.core.MediaDateExtractor.parseExifDate("2021:08:14 19:32:05")
+        )
+        assertEquals(
+            Triple(1993, 3, 27),
+            com.example.core.MediaDateExtractor.parseExifDate("1993-03-27")
+        )
+        assertEquals(
+            null,
+            com.example.core.MediaDateExtractor.parseExifDate("0000:00:00 00:00:00")
+        )
+
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        assertEquals(
+            Triple(2023, 5, 19),
+            com.example.core.MediaDateExtractor.parseVideoMetadataDate("20230519T221530.000Z", utc)
+        )
+        assertEquals(
+            Triple(2024, 11, 2),
+            com.example.core.MediaDateExtractor.parseVideoMetadataDate("2024-11-02T10:15:00Z", utc)
+        )
+        assertEquals(
+            null,
+            com.example.core.MediaDateExtractor.parseVideoMetadataDate("19040101T000000.000Z", utc)
+        )
+    }
+
+    @Test
+    fun pickRandomMemoryStack_picksExistingMemoryAndAvoidsImmediateRepeat() {
+        val stacks = SpectrumTimelineLogic.groupMemoriesByDate(
+            listOf(
+                sampleMemory("m1", SpectrumMemoryType.PHOTO, year = 2026, month = 3, day = 4),
+                sampleMemory("m2", SpectrumMemoryType.MOMENT, year = 2026, month = 7, day = 12),
+                sampleMemory("m3", SpectrumMemoryType.AUDIO, year = 2026, month = 7, day = 12)
+            )
+        )
+
+        val firstPick = SpectrumTimelineLogic.pickRandomMemoryStack(
+            stacks = stacks,
+            lastMemoryId = "m1",
+            randomSeed = 42L
+        )
+        assertTrue(firstPick != null)
+        val firstId = firstPick!!.memories.first().id
+        assertTrue(firstId == "m2" || firstId == "m3")
+
+        val secondPick = SpectrumTimelineLogic.pickRandomMemoryStack(
+            stacks = stacks,
+            lastMemoryId = firstId,
+            randomSeed = 42L
+        )
+        assertTrue(secondPick != null)
+        assertTrue(secondPick!!.memories.first().id != firstId)
+
+        assertEquals(null, SpectrumTimelineLogic.pickRandomMemoryStack(emptyList()))
+    }
+
+    @Test
+    fun stepMonth_navigatesAcrossMonthsAndYearBoundariesSafely() {
+        assertEquals(2026 to 11, SpectrumTimelineLogic.stepMonth(2026, 12, -1))
+        assertEquals(2027 to 1, SpectrumTimelineLogic.stepMonth(2026, 12, 1))
+        assertEquals(2025 to 12, SpectrumTimelineLogic.stepMonth(2026, 1, -1))
+        assertEquals(SpectrumTimelineLogic.MIN_YEAR to 1, SpectrumTimelineLogic.stepMonth(SpectrumTimelineLogic.MIN_YEAR, 1, -1))
+        assertEquals(SpectrumTimelineLogic.MAX_YEAR to 12, SpectrumTimelineLogic.stepMonth(SpectrumTimelineLogic.MAX_YEAR, 12, 1))
+    }
 }

@@ -4,13 +4,16 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +26,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,13 +105,23 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -195,6 +211,14 @@ fun EspectroVybSection(
     var showMenu by remember { mutableStateOf(false) }
     var showYearDialog by remember { mutableStateOf(false) }
     var randomCounter by remember { mutableIntStateOf(1) }
+    var lastRandomMemoryId by remember { mutableStateOf<String?>(null) }
+    val randomCandidateStacks = remember(yearDayStacks, allMemoriesInYear) {
+        if (yearDayStacks.isNotEmpty()) {
+            yearDayStacks
+        } else {
+            SpectrumTimelineLogic.groupMemoriesByDate(allMemoriesInYear)
+        }
+    }
     var focusedDateKey by remember(selectedYear, activeMonth, selectedFilter) {
         mutableStateOf<String?>(null)
     }
@@ -202,7 +226,122 @@ fun EspectroVybSection(
     var scrollPhaseOffset by remember(selectedYear, activeMonth, selectedFilter) {
         mutableFloatStateOf(0f)
     }
+    var interactiveWavePhase by remember { mutableFloatStateOf(0f) }
     var wavePulseActive by remember { mutableStateOf(false) }
+    var isTouchingWave by remember { mutableStateOf(false) }
+    var hasActiveHorizontalPull by remember { mutableStateOf(false) }
+    var touchXFraction by remember { mutableFloatStateOf(0.5f) }
+    var touchYFraction by remember { mutableFloatStateOf(0.5f) }
+    val overscrollDragX = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val swipeMonthThresholdPx = with(density) { 68.dp.toPx() }
+    val maxElasticPullPx = with(density) { 128.dp.toPx() }
+
+    val navigateByMonthDelta: (Int) -> Unit = { deltaMonths ->
+        val (nextYear, nextMonth) = SpectrumTimelineLogic.stepMonth(selectedYear, activeMonth, deltaMonths)
+        if (nextYear != selectedYear || nextMonth != activeMonth) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            wavePulseActive = true
+            if (nextYear != selectedYear) {
+                onSelectYear(nextYear)
+            }
+            if (nextMonth != activeMonth) {
+                onSelectMonth(nextMonth)
+            }
+        }
+    }
+
+    val settleHorizontalPull: (Float) -> Unit = { velocityX ->
+        if (hasActiveHorizontalPull || overscrollDragX.value != 0f) {
+            val shouldCommit = hasActiveHorizontalPull
+            hasActiveHorizontalPull = false
+            val currentPull = overscrollDragX.value
+            if (shouldCommit) {
+                val shouldGoPrev = currentPull >= swipeMonthThresholdPx ||
+                    (currentPull > swipeMonthThresholdPx * 0.35f && velocityX > 650f)
+                val shouldGoNext = currentPull <= -swipeMonthThresholdPx ||
+                    (currentPull < -swipeMonthThresholdPx * 0.35f && velocityX < -650f)
+                when {
+                    shouldGoPrev -> navigateByMonthDelta(-1)
+                    shouldGoNext -> navigateByMonthDelta(1)
+                }
+            }
+            coroutineScope.launch {
+                overscrollDragX.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(isTouchingWave) {
+        if (!isTouchingWave) {
+            delay(90L)
+            if (!isTouchingWave && (hasActiveHorizontalPull || overscrollDragX.value != 0f)) {
+                settleHorizontalPull(0f)
+            }
+        }
+    }
+
+    val timelineNestedScrollConnection = remember(selectedYear, activeMonth, swipeMonthThresholdPx, maxElasticPullPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val currentPull = overscrollDragX.value
+                // If user is already pulling past the edge and reverses direction, smoothly release the pull first
+                if (currentPull != 0f && available.x != 0f && (currentPull * available.x) < 0f) {
+                    val nextPull = if (currentPull > 0f) {
+                        (currentPull + available.x).coerceAtLeast(0f)
+                    } else {
+                        (currentPull + available.x).coerceAtMost(0f)
+                    }
+                    val consumedX = nextPull - currentPull
+                    interactiveWavePhase -= consumedX / 90f
+                    coroutineScope.launch { overscrollDragX.snapTo(nextPull) }
+                    return Offset(x = consumedX, y = 0f)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (consumed.x != 0f) {
+                    interactiveWavePhase -= consumed.x / 115f
+                }
+                if (source == NestedScrollSource.UserInput && available.x != 0f) {
+                    hasActiveHorizontalPull = true
+                    val dampedDelta = available.x * 0.58f
+                    val nextPull = (overscrollDragX.value + dampedDelta).coerceIn(-maxElasticPullPx, maxElasticPullPx)
+                    interactiveWavePhase -= dampedDelta / 78f
+                    coroutineScope.launch { overscrollDragX.snapTo(nextPull) }
+                    return Offset(x = available.x, y = 0f)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (hasActiveHorizontalPull || overscrollDragX.value != 0f) {
+                    settleHorizontalPull(available.x)
+                    return Velocity(x = available.x, y = 0f)
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (hasActiveHorizontalPull || overscrollDragX.value != 0f) {
+                    settleHorizontalPull(available.x)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     LaunchedEffect(activeMonth) {
         monthBarListState.animateScrollToItem((activeMonth - 3).coerceIn(0, 11))
@@ -235,12 +374,27 @@ fun EspectroVybSection(
         animationSpec = tween(durationMillis = 420),
         label = "espectro_month_wave_shift"
     )
+    val touchIntensity by animateFloatAsState(
+        targetValue = if (isTouchingWave) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "espectro_wave_touch_intensity"
+    )
     val waveAmplitudeScale by animateFloatAsState(
-        targetValue = if (wavePulseActive) 1.38f else 1f,
-        animationSpec = tween(durationMillis = 220),
+        targetValue = when {
+            wavePulseActive -> 1.42f
+            isTouchingWave -> 1.24f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
         label = "espectro_wave_pulse"
     )
-    val effectiveWavePhase = scrollPhaseOffset + monthWaveShift
+    val effectiveWavePhase = scrollPhaseOffset + interactiveWavePhase + monthWaveShift
 
     val currentStageKey = Triple(selectedYear, activeMonth, selectedFilter)
 
@@ -396,23 +550,24 @@ fun EspectroVybSection(
                             leadingIcon = {
                                 Icon(Icons.Filled.Shuffle, contentDescription = null, tint = SpectrumAudioCyan)
                             },
-                            enabled = yearDayStacks.isNotEmpty(),
+                            enabled = randomCandidateStacks.isNotEmpty(),
                             onClick = {
                                 showMenu = false
-                                val currentGlobalIdx = yearDayStacks.indexOfFirst { it.dateKey == activeStack?.dateKey }
-                                val targetIdx = SpectrumTimelineLogic.pickRandomStackIndex(
-                                    stacks = yearDayStacks,
-                                    currentIndex = currentGlobalIdx,
-                                    randomSeed = (System.currentTimeMillis().toInt() + randomCounter++)
+                                val seed = System.nanoTime() xor (randomCounter++.toLong() * 31_337L)
+                                val picked = SpectrumTimelineLogic.pickRandomMemoryStack(
+                                    stacks = randomCandidateStacks,
+                                    lastMemoryId = lastRandomMemoryId,
+                                    randomSeed = seed
                                 )
-                                val picked = yearDayStacks.getOrNull(targetIdx)
                                 if (picked != null) {
+                                    lastRandomMemoryId = picked.memories.firstOrNull()?.id
                                     pendingScrollDateKey = picked.dateKey
                                     focusedDateKey = picked.dateKey
                                     wavePulseActive = true
                                     if (picked.month != activeMonth) {
                                         onSelectMonth(picked.month)
                                     }
+                                    onOpenDayStack(picked)
                                 }
                             },
                             modifier = Modifier.testTag("espectro_menu_random")
@@ -531,14 +686,43 @@ fun EspectroVybSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(stageHeight)
+                .nestedScroll(timelineNestedScrollConnection)
+                .pointerInput(selectedYear, activeMonth) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val activePointer = event.changes.firstOrNull { it.pressed }
+                            if (activePointer != null) {
+                                val w = size.width.coerceAtLeast(1).toFloat()
+                                val h = size.height.coerceAtLeast(1).toFloat()
+                                touchXFraction = (activePointer.position.x / w).coerceIn(0f, 1f)
+                                touchYFraction = (activePointer.position.y / h).coerceIn(0f, 1f)
+                                if (!isTouchingWave) {
+                                    isTouchingWave = true
+                                }
+                                val dx = activePointer.position.x - activePointer.previousPosition.x
+                                if (abs(dx) > 0.25f) {
+                                    interactiveWavePhase -= dx / 135f
+                                }
+                            } else {
+                                if (isTouchingWave) {
+                                    isTouchingWave = false
+                                }
+                            }
+                        }
+                    }
+                }
                 .testTag("espectro_timeline_stage")
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Background Reactive Neon Wave Canvas
+                // Background Reactive Neon Wave Canvas (responds live to finger touch & horizontal glide)
                 ReactiveNeonWaveBackground(
                     waveColor = animatedWaveColor,
                     phaseOffset = effectiveWavePhase,
                     amplitudeScale = waveAmplitudeScale,
+                    touchXFraction = touchXFraction,
+                    touchYFraction = touchYFraction,
+                    touchIntensity = touchIntensity,
                     isDark = isDark,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -557,7 +741,11 @@ fun EspectroVybSection(
                             } + fadeOut(animationSpec = tween(180)))
                     },
                     label = "espectro_month_stage_transition",
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = overscrollDragX.value * 0.42f
+                        }
                 ) { (targetYear, targetMonth, targetFilter) ->
                     val isCurrentTarget = targetYear == selectedYear &&
                         targetMonth == activeMonth &&
@@ -619,6 +807,14 @@ fun EspectroVybSection(
                         if (byKey >= 0) byKey else rowCenteredIndex
                     }
 
+                    val emptyMonthDragState = rememberDraggableState { delta ->
+                        hasActiveHorizontalPull = true
+                        val damped = delta * 0.65f
+                        val nextPull = (overscrollDragX.value + damped).coerceIn(-maxElasticPullPx, maxElasticPullPx)
+                        interactiveWavePhase -= damped / 72f
+                        coroutineScope.launch { overscrollDragX.snapTo(nextPull) }
+                    }
+
                     when {
                         isLoading -> {
                             Box(
@@ -635,7 +831,13 @@ fun EspectroVybSection(
 
                         targetMonthStacks.isEmpty() -> {
                             Box(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .draggable(
+                                        orientation = Orientation.Horizontal,
+                                        state = emptyMonthDragState,
+                                        onDragStopped = { velocity -> settleHorizontalPull(velocity) }
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 EspectroEmptyTimelineState(
@@ -652,7 +854,7 @@ fun EspectroVybSection(
                         else -> {
                             LazyRow(
                                 state = rowState,
-                                contentPadding = PaddingValues(horizontal = 24.dp),
+                                contentPadding = PaddingValues(horizontal = 28.dp),
                                 horizontalArrangement = Arrangement.spacedBy(if (isCompactView) 12.dp else 18.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -673,6 +875,7 @@ fun EspectroVybSection(
                                         inlineAudioState = inlineAudioState,
                                         loadMediaFile = loadMediaFile,
                                         onFocusOrOpenNode = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             wavePulseActive = true
                                             val alreadyFocused = isFocused &&
                                                 (focusedDateKey == stack.dateKey || targetMonthStacks.size == 1)
@@ -685,6 +888,7 @@ fun EspectroVybSection(
                                             }
                                         },
                                         onOpenStack = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             wavePulseActive = true
                                             focusedDateKey = stack.dateKey
                                             coroutineScope.launch {
@@ -693,6 +897,7 @@ fun EspectroVybSection(
                                             onOpenDayStack(stack)
                                         },
                                         onToggleInlineAudio = { memory ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             wavePulseActive = true
                                             focusedDateKey = stack.dateKey
                                             onToggleInlineAudio(memory)
@@ -700,6 +905,49 @@ fun EspectroVybSection(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Live visual pull indicator when dragging horizontally across month boundaries
+                val pullValue = overscrollDragX.value
+                val pullThresholdRatio = (abs(pullValue) / swipeMonthThresholdPx).coerceIn(0f, 1f)
+                if (pullThresholdRatio > 0.22f) {
+                    val pullingToPrev = pullValue > 0f
+                    val (previewYear, previewMonth) = SpectrumTimelineLogic.stepMonth(
+                        year = selectedYear,
+                        month = activeMonth,
+                        deltaMonths = if (pullingToPrev) -1 else 1
+                    )
+                    if (previewYear != selectedYear || previewMonth != activeMonth) {
+                        val previewLabel = if (pullingToPrev) {
+                            "← ${SpectrumTimelineLogic.spanishMonthShort(previewMonth)} $previewYear"
+                        } else {
+                            "${SpectrumTimelineLogic.spanishMonthShort(previewMonth)} $previewYear →"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = animatedWaveColor.copy(alpha = 0.16f + pullThresholdRatio * 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                animatedWaveColor.copy(alpha = 0.45f + pullThresholdRatio * 0.45f)
+                            ),
+                            modifier = Modifier
+                                .align(if (pullingToPrev) Alignment.CenterStart else Alignment.CenterEnd)
+                                .padding(horizontal = 12.dp)
+                                .graphicsLayer {
+                                    alpha = pullThresholdRatio
+                                    scaleX = 0.88f + (pullThresholdRatio * 0.14f)
+                                    scaleY = 0.88f + (pullThresholdRatio * 0.14f)
+                                }
+                        ) {
+                            Text(
+                                text = previewLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
@@ -911,6 +1159,9 @@ private fun ReactiveNeonWaveBackground(
     waveColor: Color,
     phaseOffset: Float,
     amplitudeScale: Float,
+    touchXFraction: Float = 0.5f,
+    touchYFraction: Float = 0.5f,
+    touchIntensity: Float = 0f,
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -919,15 +1170,16 @@ private fun ReactiveNeonWaveBackground(
         val width = size.width
         if (width <= 0f) return@Canvas
 
-        // Ambient radial wash behind centered wave
+        // Ambient radial wash behind centered wave (follows finger touch gently)
+        val glowCenterX = width * (0.5f + (touchXFraction - 0.5f) * 0.55f * touchIntensity)
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    waveColor.copy(alpha = if (isDark) 0.16f else 0.10f),
+                    waveColor.copy(alpha = (if (isDark) 0.16f else 0.10f) + (touchIntensity * 0.12f)),
                     Color.Transparent
                 ),
-                center = Offset(width * 0.5f, centerY),
-                radius = width * 0.65f
+                center = Offset(glowCenterX, centerY),
+                radius = width * (0.65f - touchIntensity * 0.12f)
             )
         )
 
@@ -936,14 +1188,24 @@ private fun ReactiveNeonWaveBackground(
         val steps = 72
         val amplitude = size.height * 0.045f * amplitudeScale
         val harmonicAmp = size.height * 0.028f * amplitudeScale
+        val touchVerticalPull = ((touchYFraction - 0.5f).coerceIn(-0.45f, 0.45f)) * size.height * 0.18f * touchIntensity
 
+        var touchWaveY = centerY
         for (i in 0..steps) {
             val t = i.toFloat() / steps.toFloat()
             val x = width * t
+            val distFromTouch = t - touchXFraction
+            val gaussian = kotlin.math.exp(-(distFromTouch * distFromTouch) / 0.018f).toFloat()
+            val fingerRipple = gaussian * touchIntensity * (
+                touchVerticalPull + sin((distFromTouch * 18f) - phaseOffset * 2f) * (size.height * 0.022f)
+            )
             val angle1 = (t * 2.4f * PI).toFloat() + phaseOffset
             val angle2 = (t * 3.6f * PI).toFloat() - phaseOffset * 0.65f
-            val y1 = centerY + sin(angle1) * amplitude
-            val y2 = centerY + sin(angle2) * harmonicAmp
+            val y1 = centerY + sin(angle1) * amplitude + fingerRipple
+            val y2 = centerY + sin(angle2) * harmonicAmp + (fingerRipple * 0.55f)
+            if (abs(t - touchXFraction) < (1f / steps)) {
+                touchWaveY = y1
+            }
             if (i == 0) {
                 primaryPath.moveTo(x, y1)
                 harmonicPath.moveTo(x, y2)
@@ -986,6 +1248,29 @@ private fun ReactiveNeonWaveBackground(
             ),
             style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
         )
+
+        // Interactive glowing spark following the user's finger directly on the wave
+        if (touchIntensity > 0.05f) {
+            val sparkX = width * touchXFraction
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.72f * touchIntensity),
+                        waveColor.copy(alpha = 0.48f * touchIntensity),
+                        Color.Transparent
+                    ),
+                    center = Offset(sparkX, touchWaveY),
+                    radius = 26.dp.toPx()
+                ),
+                radius = 26.dp.toPx(),
+                center = Offset(sparkX, touchWaveY)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f * touchIntensity),
+                radius = 4.dp.toPx(),
+                center = Offset(sparkX, touchWaveY)
+            )
+        }
     }
 }
 
@@ -1468,6 +1753,11 @@ private fun MomentMiniCard(
                             )
                             player = exoPlayer
                             useController = false
+                            controllerAutoShow = false
+                            isClickable = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            setOnTouchListener { _, _ -> false }
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                         }

@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -128,6 +129,7 @@ internal fun StoryViewerDialog(
     onEditCaption: (Story, String, () -> Unit) -> Unit,
     onDeleteStory: (Story) -> Unit,
     onReply: (Story, String) -> Unit,
+    onMessageViewer: (PublicUser) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (stories.isEmpty()) {
@@ -921,6 +923,43 @@ internal fun StoryViewerDialog(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                            }
+                                        }
+                                        val viewerUid = viewer.userId.ifBlank { viewer.id }
+                                        if (viewerUid.isNotBlank() && viewerUid != currentUserId) {
+                                            Surface(
+                                                onClick = {
+                                                    showViewersSheet = false
+                                                    onMessageViewer(viewer)
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                border = BorderStroke(
+                                                    0.75.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("story_viewer_dm_$viewerUid")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                                                        contentDescription = "Enviar mensaje a ${viewer.displayName.ifBlank { "Usuario VYB" }}",
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Mensaje",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
                                             }
                                         }
                                     }

@@ -14,10 +14,14 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,19 +41,129 @@ class CallSoundManager(private val context: Context) {
         END_TONE
     }
 
+    /**
+     * Thread-safe single-owner guard around an [AudioTrack].
+     *
+     * External threads (e.g. [stopAll] on Main) may call [requestStop] to immediately
+     * unblock any in-flight blocking [writeChunk] without destroying the native C++ pointer.
+     * Only the owning playback coroutine calls [releaseOnce] in its teardown after exiting
+     * the write loop, preventing Android 17+ native use-after-release IllegalStateExceptions.
+     */
+    internal class ManagedAudioTrack(private val track: AudioTrack) {
+        private val stateLock = Any()
+
+        @Volatile
+        private var stopRequested: Boolean = false
+        private var released: Boolean = false
+
+        private fun safeState(): Int = try {
+            track.state
+        } catch (_: Throwable) {
+            AudioTrack.STATE_UNINITIALIZED
+        }
+
+        private fun safePlayState(): Int = try {
+            track.playState
+        } catch (_: Throwable) {
+            AudioTrack.PLAYSTATE_STOPPED
+        }
+
+        fun isInitialized(): Boolean = synchronized(stateLock) {
+            !released && safeState() == AudioTrack.STATE_INITIALIZED
+        }
+
+        fun startPlayback(): Boolean = synchronized(stateLock) {
+            if (stopRequested || released) return false
+            if (safeState() != AudioTrack.STATE_INITIALIZED) return false
+            return try {
+                track.play()
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        fun writeChunk(data: ShortArray, offset: Int, count: Int): Int {
+            if (stopRequested || released) return -1
+            return try {
+                track.write(data, offset, count)
+            } catch (_: Throwable) {
+                -1
+            }
+        }
+
+        /**
+         * Safely stops/pauses playback from any thread to unblock [writeChunk] without
+         * calling native [AudioTrack.release].
+         */
+        fun requestStop() {
+            stopRequested = true
+            synchronized(stateLock) {
+                if (released) return
+                stopIfInitializedLocked()
+            }
+        }
+
+        /**
+         * Must be invoked exclusively by the owning coroutine after all [writeChunk] calls
+         * have returned. Idempotent and guaranteed to call native [AudioTrack.release] at most once.
+         */
+        fun releaseOnce() {
+            stopRequested = true
+            synchronized(stateLock) {
+                if (released) return
+                released = true
+                stopIfInitializedLocked()
+                try {
+                    track.release()
+                } catch (_: Throwable) {
+                    // Ignore native teardown races
+                }
+            }
+        }
+
+        private fun stopIfInitializedLocked() {
+            if (safeState() != AudioTrack.STATE_INITIALIZED) return
+            val playState = safePlayState()
+            if (playState == AudioTrack.PLAYSTATE_PLAYING) {
+                try {
+                    track.pause()
+                } catch (_: Throwable) {
+                    // Track may already be stopping/stopped on OEM audio HALs
+                }
+                try {
+                    track.flush()
+                } catch (_: Throwable) {
+                }
+            }
+            if (playState != AudioTrack.PLAYSTATE_STOPPED) {
+                try {
+                    track.stop()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val soundExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed call sound coroutine error: ${throwable.message}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + soundExceptionHandler)
 
     @Volatile
     private var activeMode: ActiveSoundMode = ActiveSoundMode.NONE
+    private val sessionSeq = AtomicLong(0L)
 
     private var ringtone: Ringtone? = null
     private var mediaPlayer: MediaPlayer? = null
     private var incomingLoopJob: Job? = null
     private var ringbackJob: Job? = null
     private var endToneJob: Job? = null
-    private var activeAudioTrack: AudioTrack? = null
-    private var fallbackToneGenerator: ToneGenerator? = null
+
+    private val activeRingbackTrack = AtomicReference<ManagedAudioTrack?>(null)
+    private val activeEndToneTrack = AtomicReference<ManagedAudioTrack?>(null)
+    private val fallbackToneStopRequested = AtomicBoolean(false)
 
     private fun audioManager(): AudioManager? =
         runCatching { appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
@@ -71,6 +185,7 @@ class CallSoundManager(private val context: Context) {
     fun startIncomingRingtone(allowSound: Boolean, allowVibrate: Boolean) {
         if (activeMode == ActiveSoundMode.INCOMING_RINGTONE) return
         stopAll()
+        val mySession = sessionSeq.incrementAndGet()
         activeMode = ActiveSoundMode.INCOMING_RINGTONE
 
         val ringerMode = audioManager()?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
@@ -83,7 +198,7 @@ class CallSoundManager(private val context: Context) {
                 }.getOrNull()
 
                 var startedWithMediaPlayer = false
-                if (uri != null) {
+                if (uri != null && sessionSeq.get() == mySession) {
                     runCatching {
                         val mp = MediaPlayer().apply {
                             setAudioAttributes(
@@ -95,7 +210,7 @@ class CallSoundManager(private val context: Context) {
                             setDataSource(appContext, uri)
                             isLooping = true
                             setOnCompletionListener { player ->
-                                if (activeMode == ActiveSoundMode.INCOMING_RINGTONE) {
+                                if (activeMode == ActiveSoundMode.INCOMING_RINGTONE && sessionSeq.get() == mySession) {
                                     runCatching {
                                         player.seekTo(0)
                                         player.start()
@@ -105,14 +220,21 @@ class CallSoundManager(private val context: Context) {
                             prepare()
                             start()
                         }
-                        mediaPlayer = mp
-                        startedWithMediaPlayer = true
+                        if (sessionSeq.get() == mySession) {
+                            mediaPlayer = mp
+                            startedWithMediaPlayer = true
+                        } else {
+                            runCatching {
+                                if (mp.isPlaying) mp.stop()
+                                mp.release()
+                            }
+                        }
                     }.onFailure { e ->
                         Log.w(TAG, "MediaPlayer ringtone fallback to Ringtone: ${e.message}")
                     }
                 }
 
-                if (!startedWithMediaPlayer && uri != null) {
+                if (!startedWithMediaPlayer && uri != null && sessionSeq.get() == mySession) {
                     runCatching {
                         val r = RingtoneManager.getRingtone(appContext, uri)
                         if (r != null) {
@@ -132,8 +254,9 @@ class CallSoundManager(private val context: Context) {
                 }
 
                 // Watchdog ensures short OEM ringtones never stop early while the call is still ringing
-                while (isActive && activeMode == ActiveSoundMode.INCOMING_RINGTONE) {
+                while (isActive && activeMode == ActiveSoundMode.INCOMING_RINGTONE && sessionSeq.get() == mySession) {
                     delay(850L)
+                    if (sessionSeq.get() != mySession) break
                     val mp = mediaPlayer
                     if (mp != null) {
                         runCatching {
@@ -177,7 +300,8 @@ class CallSoundManager(private val context: Context) {
     /**
      * Continuously plays a standard dual-tone outgoing ringback (440 Hz + 480 Hz, 1.5s on / 2.5s off)
      * on the voice communication audio track until answered, rejected, or hung up.
-     * Uses AudioTrack so WebRTC's MODE_IN_COMMUNICATION never preempts or silences the tone.
+     * Uses a single-owner [ManagedAudioTrack] so WebRTC mode transitions and rapid [stopAll] calls
+     * never race with native teardown.
      */
     fun startOutgoingRingback(allowSound: Boolean) {
         if (!allowSound) {
@@ -186,17 +310,27 @@ class CallSoundManager(private val context: Context) {
         }
         if (activeMode == ActiveSoundMode.OUTGOING_RINGBACK) return
         stopAll()
+        val mySession = sessionSeq.incrementAndGet()
         activeMode = ActiveSoundMode.OUTGOING_RINGBACK
+        fallbackToneStopRequested.set(false)
 
         ringbackJob = scope.launch(Dispatchers.IO) {
-            val playedWithTrack = playContinuousRingbackWithAudioTrack()
-            if (!playedWithTrack && isActive && activeMode == ActiveSoundMode.OUTGOING_RINGBACK) {
-                playContinuousRingbackWithToneGenerator()
+            val playedWithTrack = playContinuousRingbackWithAudioTrack(mySession)
+            if (!playedWithTrack && isStillOutgoingRingback(mySession)) {
+                playContinuousRingbackWithToneGenerator(mySession)
             }
         }
     }
 
-    private suspend fun playContinuousRingbackWithAudioTrack(): Boolean {
+    private suspend fun isStillOutgoingRingback(mySession: Long): Boolean {
+        return coroutineContext[Job]?.isActive == true &&
+            activeMode == ActiveSoundMode.OUTGOING_RINGBACK &&
+            sessionSeq.get() == mySession
+    }
+
+    private suspend fun playContinuousRingbackWithAudioTrack(mySession: Long): Boolean {
+        if (!isStillOutgoingRingback(mySession)) return true
+
         val sampleRate = 16_000
         val toneSamples = buildDualTonePcm(
             sampleRate = sampleRate,
@@ -206,13 +340,19 @@ class CallSoundManager(private val context: Context) {
             amplitude = 0.24
         )
         val silenceChunk = ShortArray(sampleRate / 10) // 100ms chunks for responsive cancellation
-        val minBufBytes = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(silenceChunk.size * 2)
+        val minBufBytes = try {
+            AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+        } catch (_: Throwable) {
+            -1
+        }
+        if (minBufBytes <= 0) return false
+        val bufferBytes = minBufBytes.coerceAtLeast(silenceChunk.size * 2) * 2
 
-        val track = runCatching {
+        val rawTrack = try {
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -227,154 +367,218 @@ class CallSoundManager(private val context: Context) {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minBufBytes * 2)
+                .setBufferSizeInBytes(bufferBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        }.getOrNull() ?: return false
-
-        if (track.state != AudioTrack.STATE_INITIALIZED) {
-            runCatching { track.release() }
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioTrack ringback build failed: ${t.message}")
             return false
         }
 
-        activeAudioTrack = track
-        return try {
-            track.play()
-            val writeChunkSize = 1600 // 100ms
-            while (coroutineContext[Job]?.isActive == true && activeMode == ActiveSoundMode.OUTGOING_RINGBACK) {
-                var offset = 0
-                while (offset < toneSamples.size &&
-                    coroutineContext[Job]?.isActive == true &&
-                    activeMode == ActiveSoundMode.OUTGOING_RINGBACK
-                ) {
-                    val count = (toneSamples.size - offset).coerceAtMost(writeChunkSize)
-                    val written = track.write(toneSamples, offset, count)
-                    if (written < 0) return false
-                    offset += count
-                }
-                // 2.5 seconds silence cadence between rings (25 x 100ms chunks)
-                repeat(25) {
-                    if (coroutineContext[Job]?.isActive != true || activeMode != ActiveSoundMode.OUTGOING_RINGBACK) {
-                        return true
-                    }
-                    val written = track.write(silenceChunk, 0, silenceChunk.size)
-                    if (written < 0) return false
-                }
-            }
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "AudioTrack ringback interrupted: ${e.message}")
-            false
-        } finally {
-            runCatching {
-                track.pause()
-                track.flush()
-                track.stop()
-                track.release()
-            }
-            if (activeAudioTrack === track) {
-                activeAudioTrack = null
-            }
+        val managedTrack = ManagedAudioTrack(rawTrack)
+        if (!managedTrack.isInitialized()) {
+            managedTrack.releaseOnce()
+            return false
         }
+
+        // Publish handle before starting so stopAll() can unblock writeChunk() safely
+        activeRingbackTrack.set(managedTrack)
+
+        var succeeded = true
+        try {
+            if (!isStillOutgoingRingback(mySession) || !managedTrack.startPlayback()) {
+                succeeded = !isStillOutgoingRingback(mySession)
+            } else {
+                val writeChunkSize = 1600 // 100ms
+                var failedWrite = false
+                while (isStillOutgoingRingback(mySession) && !failedWrite) {
+                    var offset = 0
+                    while (offset < toneSamples.size && isStillOutgoingRingback(mySession)) {
+                        val count = (toneSamples.size - offset).coerceAtMost(writeChunkSize)
+                        val written = managedTrack.writeChunk(toneSamples, offset, count)
+                        if (written < 0) {
+                            failedWrite = true
+                            break
+                        }
+                        offset += count
+                    }
+                    if (failedWrite || !isStillOutgoingRingback(mySession)) break
+
+                    // 2.5 seconds silence cadence between rings (25 x 100ms chunks)
+                    for (step in 0 until 25) {
+                        if (!isStillOutgoingRingback(mySession)) break
+                        val written = managedTrack.writeChunk(silenceChunk, 0, silenceChunk.size)
+                        if (written < 0) {
+                            failedWrite = true
+                            break
+                        }
+                    }
+                }
+                if (failedWrite && isStillOutgoingRingback(mySession)) {
+                    succeeded = false
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioTrack ringback interrupted: ${t.message}")
+            succeeded = !isStillOutgoingRingback(mySession)
+        } finally {
+            activeRingbackTrack.compareAndSet(managedTrack, null)
+            managedTrack.releaseOnce()
+        }
+        return succeeded
     }
 
-    private suspend fun playContinuousRingbackWithToneGenerator() {
-        while (coroutineContext[Job]?.isActive == true && activeMode == ActiveSoundMode.OUTGOING_RINGBACK) {
-            val tg = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 65) }.getOrNull()
-                ?: break
-            fallbackToneGenerator = tg
+    private suspend fun playContinuousRingbackWithToneGenerator(mySession: Long) {
+        while (isStillOutgoingRingback(mySession) && !fallbackToneStopRequested.get()) {
+            val tg = try {
+                ToneGenerator(AudioManager.STREAM_VOICE_CALL, 65)
+            } catch (_: Throwable) {
+                break
+            }
             try {
-                runCatching { tg.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1500) }
-                delay(1600L)
-            } finally {
-                runCatching {
-                    tg.stopTone()
-                    tg.release()
+                try {
+                    tg.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1500)
+                } catch (_: Throwable) {
+                    break
                 }
-                if (fallbackToneGenerator === tg) {
-                    fallbackToneGenerator = null
+                var elapsed = 0L
+                while (elapsed < 1600L && isStillOutgoingRingback(mySession) && !fallbackToneStopRequested.get()) {
+                    delay(100L)
+                    elapsed += 100L
+                }
+            } finally {
+                try {
+                    tg.stopTone()
+                } catch (_: Throwable) {
+                }
+                try {
+                    tg.release()
+                } catch (_: Throwable) {
                 }
             }
-            delay(2300L)
+            var silenceElapsed = 0L
+            while (silenceElapsed < 2300L && isStillOutgoingRingback(mySession) && !fallbackToneStopRequested.get()) {
+                delay(100L)
+                silenceElapsed += 100L
+            }
         }
     }
 
     fun playEndTone(allowSound: Boolean) {
         stopAll()
         if (!allowSound) return
+        val mySession = sessionSeq.incrementAndGet()
         activeMode = ActiveSoundMode.END_TONE
 
         endToneJob = scope.launch(Dispatchers.IO) {
-            val played = runCatching {
-                val sampleRate = 16_000
-                val beep = buildDualTonePcm(
-                    sampleRate = sampleRate,
-                    durationMs = 220,
-                    freq1Hz = 480.0,
-                    freq2Hz = 360.0,
-                    amplitude = 0.22
-                )
-                val minBuf = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(beep.size * 2)
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setSampleRate(sampleRate)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBuf)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                try {
-                    if (track.state == AudioTrack.STATE_INITIALIZED) {
-                        track.write(beep, 0, beep.size)
-                        track.play()
-                        delay(260L)
-                        true
-                    } else {
-                        false
-                    }
-                } finally {
-                    runCatching {
-                        track.stop()
-                        track.release()
-                    }
+            val played = playShortEndToneWithAudioTrack(mySession)
+            if (!played && sessionSeq.get() == mySession && activeMode == ActiveSoundMode.END_TONE) {
+                val tg = try {
+                    ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55)
+                } catch (_: Throwable) {
+                    null
                 }
-            }.getOrDefault(false)
-
-            if (!played) {
-                val tg = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55) }.getOrNull()
                 if (tg != null) {
                     try {
-                        runCatching { tg.startTone(ToneGenerator.TONE_PROP_BEEP, 220) }
+                        try {
+                            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 220)
+                        } catch (_: Throwable) {
+                        }
                         delay(260L)
                     } finally {
-                        runCatching {
+                        try {
                             tg.stopTone()
+                        } catch (_: Throwable) {
+                        }
+                        try {
                             tg.release()
+                        } catch (_: Throwable) {
                         }
                     }
                 }
             }
-            if (activeMode == ActiveSoundMode.END_TONE) {
+            if (activeMode == ActiveSoundMode.END_TONE && sessionSeq.get() == mySession) {
                 activeMode = ActiveSoundMode.NONE
             }
         }
     }
 
+    private suspend fun playShortEndToneWithAudioTrack(mySession: Long): Boolean {
+        if (sessionSeq.get() != mySession || activeMode != ActiveSoundMode.END_TONE) return true
+        val sampleRate = 16_000
+        val beep = buildDualTonePcm(
+            sampleRate = sampleRate,
+            durationMs = 220,
+            freq1Hz = 480.0,
+            freq2Hz = 360.0,
+            amplitude = 0.22
+        )
+        val minBuf = try {
+            AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+        } catch (_: Throwable) {
+            -1
+        }
+        if (minBuf <= 0) return false
+        val bufferBytes = minBuf.coerceAtLeast(beep.size * 2)
+
+        val rawTrack = try {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+        } catch (_: Throwable) {
+            return false
+        }
+
+        val managedTrack = ManagedAudioTrack(rawTrack)
+        if (!managedTrack.isInitialized()) {
+            managedTrack.releaseOnce()
+            return false
+        }
+        activeEndToneTrack.set(managedTrack)
+
+        return try {
+            val written = managedTrack.writeChunk(beep, 0, beep.size)
+            if (written > 0 && sessionSeq.get() == mySession && managedTrack.startPlayback()) {
+                delay(260L)
+                true
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            activeEndToneTrack.compareAndSet(managedTrack, null)
+            managedTrack.releaseOnce()
+        }
+    }
+
     fun stopAll() {
+        sessionSeq.incrementAndGet()
         activeMode = ActiveSoundMode.NONE
+        fallbackToneStopRequested.set(true)
+
+        // Signal tracks to stop/unblock write() safely WITHOUT calling native release() from this thread.
+        // The owning IO coroutines call releaseOnce() cleanly after exiting their write loops.
+        activeRingbackTrack.getAndSet(null)?.requestStop()
+        activeEndToneTrack.getAndSet(null)?.requestStop()
 
         incomingLoopJob?.cancel()
         incomingLoopJob = null
@@ -385,37 +589,31 @@ class CallSoundManager(private val context: Context) {
         endToneJob?.cancel()
         endToneJob = null
 
-        runCatching {
-            mediaPlayer?.let { mp ->
-                if (mp.isPlaying) mp.stop()
-                mp.release()
-            }
-        }
+        val mp = mediaPlayer
         mediaPlayer = null
-
-        runCatching {
-            ringtone?.stop()
-        }
-        ringtone = null
-
-        runCatching {
-            activeAudioTrack?.let { track ->
-                track.pause()
-                track.flush()
-                track.stop()
-                track.release()
+        if (mp != null) {
+            try {
+                if (mp.isPlaying) mp.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                mp.release()
+            } catch (_: Throwable) {
             }
         }
-        activeAudioTrack = null
 
-        runCatching {
-            fallbackToneGenerator?.stopTone()
-            fallbackToneGenerator?.release()
+        val r = ringtone
+        ringtone = null
+        if (r != null) {
+            try {
+                r.stop()
+            } catch (_: Throwable) {
+            }
         }
-        fallbackToneGenerator = null
 
-        runCatching {
+        try {
             vibrator()?.cancel()
+        } catch (_: Throwable) {
         }
     }
 

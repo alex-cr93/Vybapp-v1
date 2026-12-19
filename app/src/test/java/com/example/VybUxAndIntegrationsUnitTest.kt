@@ -73,7 +73,7 @@ class VybUxAndIntegrationsUnitTest {
         assertFalse(isPeerOnlineVisible(onlineHiddenLastSeenVisible, isSavedContact = true))
         val fallbackLastSeen = formatPeerPresenceLabel(onlineHiddenLastSeenVisible, isSavedContact = true)
         assertNotNull(fallbackLastSeen)
-        assertTrue(fallbackLastSeen!!.startsWith("Última vez"))
+        assertTrue(fallbackLastSeen!!.startsWith("Últ. vez "))
 
         val offlinePeer = PublicUser(
             userId = "p2",
@@ -85,7 +85,7 @@ class VybUxAndIntegrationsUnitTest {
         )
         val offlineLabel = formatPeerPresenceLabel(offlinePeer)
         assertNotNull(offlineLabel)
-        assertTrue(offlineLabel!!.startsWith("Última vez"))
+        assertTrue(offlineLabel!!.startsWith("Últ. vez "))
 
         val nobodyPeer = onlinePeer.copy(
             onlineStatusVisibility = PrivacyVisibility.NOBODY.key,

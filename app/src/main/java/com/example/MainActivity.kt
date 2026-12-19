@@ -2032,6 +2032,15 @@ private fun VybMainScaffold(
                                         initialMessage = replyText,
                                         onOpened = { navigateToRoute(RouteChats) }
                                     )
+                                },
+                                onMessageStoryViewer = { viewerUid, viewerName, viewerAvatar ->
+                                    chatViewModel.startDirectChat(
+                                        currentUser = publicUser,
+                                        peerUid = viewerUid,
+                                        peerName = viewerName,
+                                        peerAvatar = viewerAvatar,
+                                        onOpened = { navigateToRoute(RouteChats) }
+                                    )
                                 }
                             )
                         }

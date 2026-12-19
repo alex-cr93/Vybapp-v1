@@ -193,7 +193,8 @@ fun StoriesWallScreen(
     currentUser: PublicUser,
     privateAreaLabel: String?,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
-    onReplyToStoryAuthor: (authorId: String, authorName: String, authorAvatar: String?, replyText: String) -> Unit
+    onReplyToStoryAuthor: (authorId: String, authorName: String, authorAvatar: String?, replyText: String) -> Unit,
+    onMessageStoryViewer: (viewerUid: String, viewerName: String, viewerAvatar: String?) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -627,6 +628,17 @@ fun StoriesWallScreen(
                 val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName
                 val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: story.authorAvatarUrl
                 onReplyToStoryAuthor(story.authorId, resolvedName, resolvedAvatar, text)
+            },
+            onMessageViewer = { viewer ->
+                viewerPayload = null
+                val targetUid = viewer.userId.ifBlank { viewer.id }
+                if (targetUid.isNotBlank()) {
+                    onMessageStoryViewer(
+                        targetUid,
+                        viewer.displayName.ifBlank { "Usuario VYB" },
+                        viewer.avatarUrl
+                    )
+                }
             },
             onDismiss = { viewerPayload = null }
         )

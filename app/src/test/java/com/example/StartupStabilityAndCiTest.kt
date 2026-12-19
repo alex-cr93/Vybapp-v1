@@ -286,7 +286,7 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
             isSavedContact = true,
             nowMillis = jan1Millis
         )
-        assertEquals("Última vez ayer", label)
+        assertEquals("Últ. vez ayer", label)
     }
 
     @Test

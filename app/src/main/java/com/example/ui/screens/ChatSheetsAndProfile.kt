@@ -264,7 +264,7 @@ fun ContactProfileSheet(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Clean Visitor Identity Card: Portada Live + Neon Avatar + Name + @username + Bio (NEVER phone, NO status/location/stories)
+                    // Clean Visitor Identity Card: Unobstructed Portada Live + Horizontal Clean Avatar beside Name & @username (NEVER phone)
                     item(key = "contact_identity_card") {
                         Card(
                             shape = RoundedCornerShape(24.dp),
@@ -273,72 +273,75 @@ fun ContactProfileSheet(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    ProfileMediaCoverBanner(
-                                        coverPhotoUrl = liveProfile?.coverPhotoUrl,
-                                        coverVideoMediaId = liveProfile?.coverVideoMediaId,
-                                        loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-                                        blendTargetColor = contactCardBg,
-                                        isDark = vybColors.isDark,
-                                        height = 156.dp,
-                                        topCornerRadius = 24.dp,
-                                        editable = false,
-                                        onSettingsClick = null
+                                ProfileMediaCoverBanner(
+                                    coverPhotoUrl = liveProfile?.coverPhotoUrl,
+                                    coverVideoMediaId = liveProfile?.coverVideoMediaId,
+                                    loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                    blendTargetColor = contactCardBg,
+                                    isDark = vybColors.isDark,
+                                    height = 196.dp,
+                                    topCornerRadius = 24.dp,
+                                    editable = false,
+                                    onSettingsClick = null
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 18.dp,
+                                            end = 18.dp,
+                                            top = 14.dp,
+                                            bottom = if (bio.isNullOrBlank()) 16.dp else 10.dp
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    VybRoundedSquareAvatar(
+                                        avatarUrl = avatarUrl,
+                                        displayName = displayName,
+                                        size = 96.dp,
+                                        cornerRadius = 24.dp,
+                                        showGradientRing = false,
+                                        showBorder = false,
+                                        statusText = null
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 104.dp),
-                                        contentAlignment = Alignment.Center
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalAlignment = Alignment.Start,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(24.dp),
-                                            color = contactCardBg,
-                                            modifier = Modifier.padding(2.dp)
-                                        ) {
-                                            VybRoundedSquareAvatar(
-                                                avatarUrl = avatarUrl,
-                                                displayName = displayName,
-                                                size = 86.dp,
-                                                cornerRadius = 22.dp,
-                                                showGradientRing = true,
-                                                statusText = null,
-                                                modifier = Modifier.padding(3.dp)
+                                        Text(
+                                            text = displayName,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (username.isNotBlank()) {
+                                            Text(
+                                                text = "@$username",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        // Phone number is strictly hidden for visitors by privacy policy
                                     }
                                 }
 
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 16.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
+                                if (!bio.isNullOrBlank()) {
                                     Text(
-                                        text = displayName,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = bio,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 16.dp)
                                     )
-                                    if (username.isNotBlank()) {
-                                        Text(
-                                            text = "@$username",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
-                                        )
-                                    }
-                                    // Phone number is strictly hidden for visitors by privacy policy
-                                    if (bio != null) {
-                                        Text(
-                                            text = bio,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
-                                        )
-                                    }
                                 }
                             }
                         }

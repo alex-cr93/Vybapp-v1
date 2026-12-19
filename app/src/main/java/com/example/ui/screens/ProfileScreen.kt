@@ -461,7 +461,7 @@ fun ProfileScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Essential Profile Identity Card: Portada Live + Neon Avatar + Name + @user + Edit + Owner Phone
+                    // Clean Profile Identity Card: Unobstructed Portada Live + Horizontal Clean Avatar beside Name & @user
                     item(key = "profile_identity_card") {
                         Card(
                             shape = RoundedCornerShape(26.dp),
@@ -474,95 +474,100 @@ fun ProfileScreen(
                             modifier = Modifier.testTag("profile_identity_card")
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Portada Live looping banner with organic fade + discreet Play/Pause (no duplicate settings icon)
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    ProfileMediaCoverBanner(
-                                        coverPhotoUrl = publicUser.coverPhotoUrl,
-                                        coverVideoMediaId = publicUser.coverVideoMediaId,
-                                        loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-                                        blendTargetColor = identityCardBg,
-                                        isDark = vybColors.isDark,
-                                        height = 204.dp,
-                                        topCornerRadius = 26.dp,
-                                        uploadProgress = coverUploadProgress,
-                                        editable = true,
-                                        onEditClick = {
-                                            coverPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                            )
-                                        },
-                                        onSettingsClick = null,
-                                        showSettingsUpdateBadge = false
+                                // Unobstructed Portada Live looping banner with organic fade
+                                ProfileMediaCoverBanner(
+                                    coverPhotoUrl = publicUser.coverPhotoUrl,
+                                    coverVideoMediaId = publicUser.coverVideoMediaId,
+                                    loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                    blendTargetColor = identityCardBg,
+                                    isDark = vybColors.isDark,
+                                    height = 224.dp,
+                                    topCornerRadius = 26.dp,
+                                    uploadProgress = coverUploadProgress,
+                                    editable = true,
+                                    onEditClick = {
+                                        coverPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                        )
+                                    },
+                                    onSettingsClick = null,
+                                    showSettingsUpdateBadge = false
+                                )
+
+                                // Horizontal identity row: enlarged clean borderless avatar beside Name, @username & Edit button
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 18.dp,
+                                            end = 18.dp,
+                                            top = 16.dp,
+                                            bottom = if (publicUser.bio.isNullOrBlank()) 18.dp else 10.dp
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    VybRoundedSquareAvatar(
+                                        avatarUrl = publicUser.avatarUrl,
+                                        displayName = publicUser.displayName,
+                                        size = 104.dp,
+                                        cornerRadius = 26.dp,
+                                        showGradientRing = false,
+                                        showBorder = false,
+                                        statusText = null,
+                                        modifier = Modifier.testTag("profile_rounded_square_avatar")
                                     )
 
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 20.dp, end = 16.dp, top = 148.dp),
-                                        verticalAlignment = Alignment.Bottom,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalAlignment = Alignment.Start,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Box(contentAlignment = Alignment.BottomEnd) {
-                                            Surface(
-                                                shape = RoundedCornerShape(26.dp),
-                                                color = identityCardBg,
-                                                modifier = Modifier.padding(2.dp)
-                                            ) {
-                                                VybRoundedSquareAvatar(
-                                                    avatarUrl = publicUser.avatarUrl,
-                                                    displayName = publicUser.displayName,
-                                                    size = 90.dp,
-                                                    cornerRadius = 24.dp,
-                                                    showGradientRing = true,
-                                                    statusText = null,
-                                                    modifier = Modifier
-                                                        .padding(3.dp)
-                                                        .testTag("profile_rounded_square_avatar")
-                                                )
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = Color.Transparent,
-                                                border = BorderStroke(2.dp, identityCardBg),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(vybColors.accentBrush)
-                                            ) {
-                                                IconButton(
-                                                    onClick = {
-                                                        avatarPicker.launch(
-                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                        )
-                                                    },
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .size(34.dp)
-                                                        .testTag("profile_change_avatar_button")
-                                                ) {
-                                                    Icon(
-                                                        Icons.Filled.CameraAlt,
-                                                        contentDescription = "Cambiar foto de perfil",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
+                                        Text(
+                                            text = publicUser.displayName,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Start,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = "@${publicUser.username}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
+                                            textAlign = TextAlign.Start,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("profile_username_text")
+                                        )
+                                        if (showOwnerPhone && !formattedPhone.isNullOrBlank()) {
+                                            Text(
+                                                text = formattedPhone,
+                                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                                fontWeight = FontWeight.Normal,
+                                                color = vybColors.secondaryText.copy(alpha = 0.80f),
+                                                textAlign = TextAlign.Start,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("profile_phone_text")
+                                            )
                                         }
-
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Box(
                                             modifier = Modifier
-                                                .padding(bottom = 6.dp)
                                                 .minimumInteractiveComponentSize()
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(vybColors.accentBrush)
                                                 .clickable { showEditModal = true }
-                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                                .padding(horizontal = 14.dp, vertical = 9.dp)
                                                 .testTag("profile_edit_button"),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.Edit,
@@ -582,53 +587,16 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                if (!publicUser.bio.isNullOrBlank()) {
                                     Text(
-                                        text = publicUser.displayName,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Text(
-                                        text = "@${publicUser.username}",
+                                        text = publicUser.bio,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("profile_username_text")
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 18.dp)
                                     )
-                                    if (showOwnerPhone && !formattedPhone.isNullOrBlank()) {
-                                        Text(
-                                            text = formattedPhone,
-                                            style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                            fontWeight = FontWeight.Normal,
-                                            color = vybColors.secondaryText.copy(alpha = 0.80f),
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.testTag("profile_phone_text")
-                                        )
-                                    }
-                                    if (!publicUser.bio.isNullOrBlank()) {
-                                        Text(
-                                            text = publicUser.bio,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(top = 2.dp)
-                                        )
-                                    }
                                 }
                             }
                         }

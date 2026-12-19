@@ -179,6 +179,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -427,7 +429,8 @@ fun ChatsScreen(
                     onOpenContactProfile = openContactProfile,
                     activeStoryAuthorIds = activeStoryAuthorIds,
                     onOpenAuthorStory = openAuthorStory,
-                    isMediumScreen = false
+                    isMediumScreen = false,
+                    isExpandedScreen = true
                 )
             }
             Box(
@@ -655,6 +658,7 @@ private fun ChatListView(
     activeStoryAuthorIds: Set<String> = emptySet(),
     onOpenAuthorStory: (String) -> Unit = {},
     isMediumScreen: Boolean = false,
+    isExpandedScreen: Boolean = false,
     listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
@@ -687,6 +691,7 @@ private fun ChatListView(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Header dynamically synchronized with Light / AMOLED mode and active global theme
         val headerBgBrush = if (vybColors.hasCustomBackground) {
@@ -847,7 +852,7 @@ private fun ChatListView(
                 start = 16.dp,
                 end = 16.dp,
                 top = 14.dp,
-                bottom = 112.dp
+                bottom = 156.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1332,6 +1337,41 @@ private fun ChatListView(
                 }
             }
         }
+        }
+    }
+
+        FloatingActionButton(
+            onClick = { showContactsSheet = true },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = Color.White,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = if (vybColors.isDark) 6.dp else 4.dp,
+                pressedElevation = 10.dp
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(
+                    end = 18.dp,
+                    bottom = if (isExpandedScreen) 24.dp else 94.dp
+                )
+                .size(56.dp)
+                .testTag("chats_new_chat_fab")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(vybColors.accentBrush),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AddComment,
+                    contentDescription = "Nuevo chat",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 
@@ -5371,12 +5411,12 @@ internal fun formatPeerPresenceLabel(
     val dayDiff = ((nowStart.timeInMillis - seenStart.timeInMillis) / 86_400_000L).toInt()
     val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault()).apply { timeZone = tz }
     return when {
-        dayDiff <= 0 -> "Última vez ${timeFmt.format(lastSeenDate)}"
-        dayDiff == 1 -> "Última vez ayer"
+        dayDiff <= 0 -> "Últ. vez ${timeFmt.format(lastSeenDate)}"
+        dayDiff == 1 -> "Últ. vez ayer"
         else -> {
             val dateFmt = SimpleDateFormat("d MMM", Locale.Builder().setLanguage("es").setRegion("CR").build())
                 .apply { timeZone = tz }
-            "Última vez ${dateFmt.format(lastSeenDate)}"
+            "Últ. vez ${dateFmt.format(lastSeenDate)}"
         }
     }
 }

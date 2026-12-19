@@ -162,6 +162,20 @@ object SpectrumTimelineLogic {
     fun formatShortDayLabel(month: Int, day: Int): String =
         "$day ${spanishMonthShort(month)}"
 
+    /**
+     * Steps forward or backward by [deltaMonths] from ([year], [month]), wrapping across year
+     * boundaries while staying within [MIN_YEAR]..[MAX_YEAR].
+     */
+    fun stepMonth(year: Int, month: Int, deltaMonths: Int): Pair<Int, Int> {
+        val safeYear = year.coerceIn(MIN_YEAR, MAX_YEAR)
+        val safeMonth = month.coerceIn(1, 12)
+        val totalIndex = (safeYear * 12) + (safeMonth - 1) + deltaMonths
+        val minIndex = MIN_YEAR * 12
+        val maxIndex = MAX_YEAR * 12 + 11
+        val clamped = totalIndex.coerceIn(minIndex, maxIndex)
+        return (clamped / 12) to ((clamped % 12) + 1)
+    }
+
     fun shouldShowPhoneNumber(profileOwnerUid: String, viewerUid: String?): Boolean =
         !viewerUid.isNullOrBlank() && profileOwnerUid.isNotBlank() && profileOwnerUid == viewerUid
 
@@ -265,6 +279,35 @@ object SpectrumTimelineLogic {
         if (stacks.size == 1) return 0
         val candidate = ((randomSeed % stacks.size) + stacks.size) % stacks.size
         return if (candidate == currentIndex) (candidate + 1) % stacks.size else candidate
+    }
+
+    /**
+     * Picks a random memory across [stacks] (avoiding [lastMemoryId] when more than one exists)
+     * and returns its [SpectrumDayStack] with the selected memory placed first so the viewer opens it immediately.
+     */
+    fun pickRandomMemoryStack(
+        stacks: List<SpectrumDayStack>,
+        lastMemoryId: String? = null,
+        randomSeed: Long = System.nanoTime()
+    ): SpectrumDayStack? {
+        val entries = stacks.flatMap { stack ->
+            stack.memories.map { memory -> stack to memory }
+        }
+        if (entries.isEmpty()) return null
+        if (entries.size == 1) return entries.first().first
+
+        val pool = if (!lastMemoryId.isNullOrBlank()) {
+            entries.filter { it.second.id != lastMemoryId }.ifEmpty { entries }
+        } else {
+            entries
+        }
+        val idx = kotlin.random.Random(randomSeed).nextInt(pool.size)
+        val (stack, chosenMemory) = pool[idx]
+        if (stack.memories.size <= 1 || stack.memories.firstOrNull()?.id == chosenMemory.id) {
+            return stack
+        }
+        val reordered = listOf(chosenMemory) + stack.memories.filter { it.id != chosenMemory.id }
+        return stack.copy(memories = reordered)
     }
 
     fun extractDominantColorArgb(bitmap: Bitmap?, fallbackArgb: Long): Long {
