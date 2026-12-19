@@ -188,6 +188,7 @@ import com.example.ui.screens.AssistantToolTab
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ActiveCallFloatingBar
 import com.example.ui.screens.CallModal
+import com.example.ui.screens.CallPictureInPictureView
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.OnboardingProfileScreen
@@ -289,6 +290,38 @@ class MainActivity : ComponentActivity() {
     private var isInPipMode by mutableStateOf(false)
     @Volatile
     private var hasActiveCallForPip: Boolean = false
+    private var pendingPipDismissRunnable: Runnable? = null
+
+    private fun updatePipParams(eligible: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(9, 16))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(eligible)
+            }
+            setPictureInPictureParams(builder.build())
+        }
+    }
+
+    private fun cancelPendingPipDismiss() {
+        pendingPipDismissRunnable?.let { window?.decorView?.removeCallbacks(it) }
+        pendingPipDismissRunnable = null
+    }
+
+    private fun schedulePipDismissIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        if (!isInPictureInPictureMode || hasActiveCallForPip) return
+        cancelPendingPipDismiss()
+        val runnable = Runnable {
+            pendingPipDismissRunnable = null
+            if (!hasActiveCallForPip && isInPictureInPictureMode && !isFinishing && !isDestroyed) {
+                runCatching { finish() }
+            }
+        }
+        pendingPipDismissRunnable = runnable
+        window?.decorView?.postDelayed(runnable, 260L)
+    }
 
     override fun onResume() {
         super.onResume()
@@ -298,14 +331,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        cancelPendingPipDismiss()
+        super.onDestroy()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (hasActiveCallForPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
             runCatching {
-                val params = PictureInPictureParams.Builder()
+                val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(9, 16))
-                    .build()
-                enterPictureInPictureMode(params)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    builder.setAutoEnterEnabled(true)
+                }
+                enterPictureInPictureMode(builder.build())
             }
         }
     }
@@ -316,6 +356,11 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode && !hasActiveCallForPip) {
+            schedulePipDismissIfNeeded()
+        } else if (!isInPictureInPictureMode) {
+            cancelPendingPipDismiss()
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -396,7 +441,16 @@ class MainActivity : ComponentActivity() {
                                 pendingNavTarget = pendingNavTarget,
                                 onConsumeNavTarget = { pendingNavTarget = null },
                                 isInPipMode = isInPipMode,
-                                onPipEligibleCallChanged = { eligible -> hasActiveCallForPip = eligible }
+                                onPipEligibleCallChanged = { eligible ->
+                                    val wasEligible = hasActiveCallForPip
+                                    hasActiveCallForPip = eligible
+                                    updatePipParams(eligible)
+                                    if (eligible) {
+                                        cancelPendingPipDismiss()
+                                    } else if (wasEligible || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)) {
+                                        schedulePipDismissIfNeeded()
+                                    }
+                                }
                             )
                         }
                     }
@@ -1506,9 +1560,21 @@ private fun VybMainScaffold(
     }
 
     // Notify on incoming P2P/group call (uses FullScreenIntent lockscreen call activity)
-    LaunchedEffect(activeCall.session?.id, activeCall.isIncoming) {
+    LaunchedEffect(activeCall.session?.id, activeCall.isIncoming, activeCall.isConnected, isAppInForeground) {
         val sess = activeCall.session
-        if (sess != null && activeCall.isIncoming && sess.id != lastNotifiedCallId) {
+        if (sess == null || !activeCall.isIncoming || activeCall.isConnected) {
+            lastNotifiedCallId?.let { prevId ->
+                NotificationHelper.cancelNotification(context, prevId.hashCode())
+                NotificationHelper.cancelNotification(context, ("call_$prevId").hashCode())
+            }
+            if (sess != null && sess.id.isNotBlank()) {
+                NotificationHelper.cancelNotification(context, sess.id.hashCode())
+                NotificationHelper.cancelNotification(context, ("call_${sess.id}").hashCode())
+            }
+            lastNotifiedCallId = null
+            return@LaunchedEffect
+        }
+        if (!isAppInForeground && sess.id.isNotBlank() && sess.id != lastNotifiedCallId) {
             lastNotifiedCallId = sess.id
             if (privateUser?.callAlertsEnabled != false) {
                 val eventKey = "call_${sess.id}"
@@ -2295,18 +2361,36 @@ private fun VybMainScaffold(
         }
 
         // Keep Activity PiP eligibility synchronized with active call state
-        LaunchedEffect(activeCall.session?.id, activeCall.isIncoming) {
+        LaunchedEffect(activeCall.session?.id, activeCall.isIncoming, isInPipMode) {
             onPipEligibleCallChanged(activeCall.session != null && !activeCall.isIncoming)
         }
 
-        // Global WebRTC Call Overlay (full modal / PiP window, or minimized floating bar while chatting)
-        if (activeCall.session != null) {
-            if (!activeCall.isMinimized || isInPipMode) {
+        // Global WebRTC Call Overlay:
+        // - In Android Picture-in-Picture mode: dedicated full-bleed remote-only PiP view (never Dialog),
+        //   or clean black closing surface while PiP automatically finishes after hangup.
+        // - In normal mode: full CallModal or minimized in-app floating bar.
+        if (isInPipMode) {
+            if (activeCall.session != null) {
+                CallPictureInPictureView(
+                    activeCall = activeCall,
+                    currentUserId = publicUser.userId,
+                    callViewModel = callViewModel,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                )
+            }
+        } else if (activeCall.session != null) {
+            if (!activeCall.isMinimized) {
                 CallModal(
                     activeCall = activeCall,
                     currentUserId = publicUser.userId,
                     callViewModel = callViewModel,
-                    isInPictureInPictureMode = isInPipMode
+                    isInPictureInPictureMode = false
                 )
             } else {
                 ActiveCallFloatingBar(

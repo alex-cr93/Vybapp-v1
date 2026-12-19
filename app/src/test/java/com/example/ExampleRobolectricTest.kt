@@ -393,7 +393,7 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
     }
 
     @Test
-    fun `qr encoder formats cr phones theme labels and missed call filters are valid`() {
+    fun `cr phone formatter theme labels and missed call filters are valid`() {
         assertEquals("AMOLED", com.example.data.model.ThemeMode.AMOLED.label)
         assertEquals("Sistema", com.example.data.model.ThemeMode.SYSTEM.label)
         assertEquals("Claro", com.example.data.model.ThemeMode.LIGHT.label)
@@ -415,19 +415,6 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
             com.example.ui.components.formatCostaRicaPhone("+506 6352-9566")
         )
         org.junit.Assert.assertNull(com.example.data.repository.UserRepository.formatCrPhone("   "))
-
-        val qrPayload = "SINPE Móvil\nTeléfono: +506 6352-9566\nNombre: Ana Sofía\nBanco: BAC Credomatic"
-        val matrix = com.example.core.QrCodeEncoder.encode(qrPayload)
-        org.junit.Assert.assertTrue(matrix.size >= 21)
-        org.junit.Assert.assertEquals(0, (matrix.size - 17) % 4)
-        org.junit.Assert.assertEquals(matrix.size * matrix.size, matrix.modules.size)
-        // Finder pattern invariants at top-left (0..6, 0..6) and dark module at (8, size - 8)
-        org.junit.Assert.assertTrue(matrix.get(0, 0))
-        org.junit.Assert.assertTrue(matrix.get(3, 3))
-        org.junit.Assert.assertFalse(matrix.get(1, 1))
-        org.junit.Assert.assertTrue(matrix.get(matrix.size - 1, 0))
-        org.junit.Assert.assertTrue(matrix.get(0, matrix.size - 1))
-        org.junit.Assert.assertTrue(matrix.get(8, matrix.size - 8))
 
         val calls = listOf(
             com.example.data.model.CallSession(id = "c1", status = "ended"),

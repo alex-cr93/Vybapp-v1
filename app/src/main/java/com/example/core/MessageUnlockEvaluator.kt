@@ -88,7 +88,6 @@ object MessageUnlockEvaluator {
     fun maskedChatPreview(config: MessageUnlockConfig?): String? {
         if (config == null || config.type == MessageUnlockType.NONE) return null
         return when (config.type) {
-            MessageUnlockType.INVISIBLE_INK -> "🌫️ Tinta invisible"
             MessageUnlockType.TIME,
             MessageUnlockType.LOCATION,
             MessageUnlockType.TIME_AND_LOCATION -> "🔑 Mensaje con llave"
@@ -98,9 +97,8 @@ object MessageUnlockEvaluator {
 
     fun maskedReplySnippet(message: ChatMessage, fallbackBase: String): String {
         val cfg = message.unlockConfig
-        if (cfg != null) {
-            if (cfg.isActiveLocked()) return "🔑 Mensaje con llave"
-            if (cfg.isInvisibleInk()) return "🌫️ Tinta invisible"
+        if (cfg != null && cfg.isActiveLocked()) {
+            return "🔑 Mensaje con llave"
         }
         return fallbackBase.replace('\n', ' ').trim().ifBlank { "Archivo" }.take(64)
     }

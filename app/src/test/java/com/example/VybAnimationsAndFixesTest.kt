@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
 import com.example.core.FirebaseAppDistributionUpdater
-import com.example.ui.components.InvisibleInkOverlayView
 import com.example.ui.components.LockUnlockAnimatorView
 import com.example.ui.components.computeSpotlightVerticalPlacement
 import com.google.firebase.appdistribution.FirebaseAppDistributionException
@@ -144,43 +143,6 @@ class VybAnimationsAndFixesTest {
         assertEquals(42L, distInfo.versionCode)
         assertEquals("1.2.47", distInfo.versionName)
         assertEquals("Mejoras de llamadas", distInfo.releaseNotes)
-    }
-
-    @Test
-    fun invisibleInkOverlayView_supportsPeriodicSheenTouchRevealAndDraw() {
-        val context = RuntimeEnvironment.getApplication()
-        val view = InvisibleInkOverlayView(context)
-        view.configure(
-            messageId = "msg-ink-1",
-            isMine = true,
-            darkTheme = true,
-            previewRevealed = false,
-            allowInitialShimmer = true
-        )
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY)
-        )
-        view.layout(0, 0, 420, 120)
-
-        assertEquals(250L, InvisibleInkOverlayView.RESTORE_FADE_DURATION_MS)
-        assertEquals(3800L, InvisibleInkOverlayView.PERIODIC_SHEEN_CYCLE_MS)
-        assertTrue(view.isAmbientSheenEnabledForTest())
-
-        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 180f, 60f, 0)
-        assertTrue(view.onTouchEvent(down))
-        assertTrue(view.isCurrentlyTouchingForTest())
-        assertEquals(1f, view.getCurrentRevealStrengthForTest(), 0.01f)
-        down.recycle()
-
-        val bitmap = Bitmap.createBitmap(420, 120, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bitmap))
-        bitmap.recycle()
-
-        val up = MotionEvent.obtain(0L, 40L, MotionEvent.ACTION_UP, 180f, 60f, 0)
-        assertTrue(view.onTouchEvent(up))
-        assertFalse(view.isCurrentlyTouchingForTest())
-        up.recycle()
     }
 
     @Test

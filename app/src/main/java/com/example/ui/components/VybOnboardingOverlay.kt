@@ -175,7 +175,7 @@ data class OnboardingGuideCard(
 val VybOnboardingCards: List<OnboardingGuideCard> = listOf(
     OnboardingGuideCard(
         title = "Chats, Bips y herramientas",
-        body = "Empieza conversaciones aquí, envía hasta 3 Bips diarios con vibración, usa Mensajes Bomba, Tinta invisible, Candado, ubicación en vivo, música, SINPE e IA.",
+        body = "Empieza conversaciones aquí, envía hasta 3 Bips diarios con vibración, usa Mensajes Bomba, Candado, ubicación en vivo, música, SINPE e IA.",
         badge = "Chats",
         icon = Icons.Filled.Bolt,
         routeKey = "chats",

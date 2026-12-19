@@ -765,7 +765,7 @@ service cloud.firestore {
       return cfg is map &&
              cfg.keys().hasAll(['type', 'isUnlocked']) &&
              cfg.keys().hasOnly(['type', 'unlockTimestamp', 'targetLat', 'targetLng', 'radiusMeters', 'targetLabel', 'isUnlocked']) &&
-             cfg.type in ['NONE', 'INVISIBLE_INK', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
+             cfg.type in ['NONE', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
              cfg.isUnlocked is bool &&
              ((cfg.type in ['TIME', 'TIME_AND_LOCATION'])
                ? (cfg.get('unlockTimestamp', 0) is int && cfg.unlockTimestamp > 0)
@@ -817,7 +817,7 @@ service cloud.firestore {
                  isMessageUnreadByOthers(old) &&
                  (!('unlockConfig' in old) || old.unlockConfig.isUnlocked == false) &&
                  isValidUnlockConfig(cur.unlockConfig) &&
-                 cur.unlockConfig.type in ['INVISIBLE_INK', 'TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
+                 cur.unlockConfig.type in ['TIME', 'LOCATION', 'TIME_AND_LOCATION'] &&
                  cur.unlockConfig.isUnlocked == false) ||
                 (request.auth.uid != old.senderId &&
                  ('unlockConfig' in old) &&
@@ -1262,7 +1262,7 @@ service cloud.firestore {
     // 10. /spectrum_memories/{memoryId} (Espectro VYB interactive timeline)
     function isValidSpectrumMemory(data) {
       return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-             data.year is int && data.year >= 2000 && data.year <= 2100 &&
+             data.year is int && data.year >= 1950 && data.year <= 2100 &&
              data.month is int && data.month >= 1 && data.month <= 12 &&
              data.day is int && data.day >= 1 && data.day <= 31 &&
              data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&

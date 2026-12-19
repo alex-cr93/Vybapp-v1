@@ -421,12 +421,15 @@ object NotificationHelper {
             .setVibrate(longArrayOf(0L, 500L, 300L, 500L, 300L, 500L))
             .setOngoing(true)
             .setAutoCancel(true)
-            .setTimeoutAfter(45_000L)
+            .setTimeoutAfter(60_000L)
             .setContentIntent(fullScreenPendingIntent)
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .addAction(R.drawable.ic_stat_vyb, "Rechazar", declinePendingIntent)
             .addAction(R.drawable.ic_stat_vyb, "Aceptar", acceptPendingIntent)
             .build()
+            .apply {
+                flags = flags or android.app.Notification.FLAG_INSISTENT
+            }
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, notification)

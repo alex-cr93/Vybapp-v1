@@ -2,13 +2,21 @@ package com.example.ui.components
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -31,6 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
@@ -70,12 +81,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +102,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,10 +130,10 @@ import com.example.data.model.SpectrumVisibility
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.viewmodel.InlineAudioPlaybackState
 import java.io.File
-import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 val SpectrumPhotoViolet = Color(0xFF8B5CF6)
@@ -136,6 +150,7 @@ fun SpectrumMemoryType.accentColor(): Color = when (this) {
 fun EspectroVybSection(
     isOwner: Boolean,
     selectedYear: Int,
+    selectedMonth: Int,
     availableYears: List<Int>,
     selectedFilter: SpectrumFilter,
     isCompactView: Boolean,
@@ -145,6 +160,7 @@ fun EspectroVybSection(
     inlineAudioState: InlineAudioPlaybackState,
     loadMediaFile: suspend (String) -> Result<File>,
     onSelectYear: (Int) -> Unit,
+    onSelectMonth: (Int) -> Unit,
     onSelectFilter: (SpectrumFilter) -> Unit,
     onToggleCompactView: () -> Unit,
     onUploadClick: () -> Unit,
@@ -158,51 +174,75 @@ fun EspectroVybSection(
     val vybColors = LocalVybColors.current
     val isDark = vybColors.isDark
     val coroutineScope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val monthBarListState = rememberLazyListState()
+
+    val activeMonth = selectedMonth.coerceIn(1, 12)
+    val activeMonthName = SpectrumTimelineLogic.spanishMonthFull(activeMonth)
+
+    // Strict year + month filtering: NEVER mix items from other months or years into the active wave.
+    val yearDayStacks = remember(dayStacks, selectedYear) {
+        dayStacks.filter { it.year == selectedYear }
+    }
+    val monthDayStacks = remember(yearDayStacks, activeMonth, selectedYear) {
+        SpectrumTimelineLogic.filterStacksByMonth(yearDayStacks, activeMonth, selectedYear)
+    }
+
+    // Indicator dots across the Ene..Dic bar reflect every month with content in the selected year.
+    val monthsWithMemories = remember(yearDayStacks) {
+        yearDayStacks.map { it.month.coerceIn(1, 12) }.toSet()
+    }
 
     var showMenu by remember { mutableStateOf(false) }
     var showYearDialog by remember { mutableStateOf(false) }
     var randomCounter by remember { mutableIntStateOf(1) }
+    var focusedDateKey by remember(selectedYear, activeMonth, selectedFilter) {
+        mutableStateOf<String?>(null)
+    }
+    var pendingScrollDateKey by remember { mutableStateOf<String?>(null) }
+    var scrollPhaseOffset by remember(selectedYear, activeMonth, selectedFilter) {
+        mutableFloatStateOf(0f)
+    }
+    var wavePulseActive by remember { mutableStateOf(false) }
 
-    val centeredStackIndex by remember(dayStacks) {
-        derivedStateOf {
-            if (dayStacks.isEmpty()) return@derivedStateOf -1
-            val layoutInfo = listState.layoutInfo
-            val visible = layoutInfo.visibleItemsInfo
-            if (visible.isEmpty()) return@derivedStateOf 0
-            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
-            visible.minByOrNull { item ->
-                abs((item.offset + item.size / 2) - viewportCenter)
-            }?.index?.coerceIn(0, dayStacks.lastIndex) ?: 0
+    LaunchedEffect(activeMonth) {
+        monthBarListState.animateScrollToItem((activeMonth - 3).coerceIn(0, 11))
+    }
+
+    LaunchedEffect(wavePulseActive) {
+        if (wavePulseActive) {
+            delay(280L)
+            wavePulseActive = false
         }
     }
 
-    val centeredStack = dayStacks.getOrNull(centeredStackIndex)
-    val currentCalMonth = remember { Calendar.getInstance().get(Calendar.MONTH) + 1 }
-    val activeMonth = centeredStack?.month ?: currentCalMonth
-    val activeMonthName = SpectrumTimelineLogic.spanishMonthFull(activeMonth)
+    val activeStack = remember(monthDayStacks, focusedDateKey) {
+        monthDayStacks.firstOrNull { it.dateKey == focusedDateKey } ?: monthDayStacks.firstOrNull()
+    }
 
-    val targetWaveColor = remember(centeredStack, vybColors) {
-        centeredStack?.let { Color(it.dominantColorArgb) }
+    val targetWaveColor = remember(activeStack, vybColors) {
+        activeStack?.let { Color(it.dominantColorArgb) }
             ?: vybColors.accentColors.firstOrNull()
             ?: SpectrumPhotoViolet
     }
     val animatedWaveColor by animateColorAsState(
         targetValue = targetWaveColor,
-        animationSpec = tween(durationMillis = 420),
+        animationSpec = tween(durationMillis = 360),
         label = "espectro_wave_color"
     )
 
-    val monthsWithMemories = remember(dayStacks) {
-        dayStacks.map { it.month }.toSet()
-    }
+    val monthWaveShift by animateFloatAsState(
+        targetValue = (activeMonth - 1) * 0.72f + (selectedYear % 12) * 0.35f,
+        animationSpec = tween(durationMillis = 420),
+        label = "espectro_month_wave_shift"
+    )
+    val waveAmplitudeScale by animateFloatAsState(
+        targetValue = if (wavePulseActive) 1.38f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "espectro_wave_pulse"
+    )
+    val effectiveWavePhase = scrollPhaseOffset + monthWaveShift
 
-    val wavePhaseOffset by remember {
-        derivedStateOf {
-            (listState.firstVisibleItemIndex * 1.15f) +
-                (listState.firstVisibleItemScrollOffset / 180f)
-        }
-    }
+    val currentStageKey = Triple(selectedYear, activeMonth, selectedFilter)
 
     Column(
         modifier = modifier
@@ -322,9 +362,8 @@ fun EspectroVybSection(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
                     ) {
-                        val monthMemories = remember(allMemoriesInYear, activeMonth) {
-                            allMemoriesInYear
-                                .filter { it.month == activeMonth }
+                        val monthMemories = remember(allMemoriesInYear, activeMonth, selectedYear) {
+                            SpectrumTimelineLogic.filterMemoriesByMonth(allMemoriesInYear, activeMonth, selectedYear)
                                 .sortedWith(compareBy({ it.dateKey }, { it.createdAt?.seconds ?: 0L }))
                         }
                         DropdownMenuItem(
@@ -332,12 +371,11 @@ fun EspectroVybSection(
                             leadingIcon = {
                                 Icon(Icons.Filled.Slideshow, contentDescription = null, tint = SpectrumMomentMagenta)
                             },
-                            enabled = monthMemories.isNotEmpty() || allMemoriesInYear.isNotEmpty(),
+                            enabled = monthMemories.isNotEmpty(),
                             onClick = {
                                 showMenu = false
-                                val target = if (monthMemories.isNotEmpty()) monthMemories else allMemoriesInYear
-                                if (target.isNotEmpty()) {
-                                    onOpenMonthPresentation(activeMonth, target)
+                                if (monthMemories.isNotEmpty()) {
+                                    onOpenMonthPresentation(activeMonth, monthMemories)
                                 }
                             },
                             modifier = Modifier.testTag("espectro_menu_month_presentation")
@@ -358,17 +396,22 @@ fun EspectroVybSection(
                             leadingIcon = {
                                 Icon(Icons.Filled.Shuffle, contentDescription = null, tint = SpectrumAudioCyan)
                             },
-                            enabled = dayStacks.isNotEmpty(),
+                            enabled = yearDayStacks.isNotEmpty(),
                             onClick = {
                                 showMenu = false
+                                val currentGlobalIdx = yearDayStacks.indexOfFirst { it.dateKey == activeStack?.dateKey }
                                 val targetIdx = SpectrumTimelineLogic.pickRandomStackIndex(
-                                    stacks = dayStacks,
-                                    currentIndex = centeredStackIndex,
+                                    stacks = yearDayStacks,
+                                    currentIndex = currentGlobalIdx,
                                     randomSeed = (System.currentTimeMillis().toInt() + randomCounter++)
                                 )
-                                if (targetIdx >= 0) {
-                                    coroutineScope.launch {
-                                        listState.animateScrollToItem(targetIdx)
+                                val picked = yearDayStacks.getOrNull(targetIdx)
+                                if (picked != null) {
+                                    pendingScrollDateKey = picked.dateKey
+                                    focusedDateKey = picked.dateKey
+                                    wavePulseActive = true
+                                    if (picked.month != activeMonth) {
+                                        onSelectMonth(picked.month)
                                     }
                                 }
                             },
@@ -406,7 +449,7 @@ fun EspectroVybSection(
             }
         }
 
-        // 2. Four responsive quick filter tabs: Todo, Fotos, Momentos, Audios (never clip on narrow screens)
+        // 2. Four responsive quick filter tabs: Todo, Fotos, Momentos, Audios
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -466,8 +509,8 @@ fun EspectroVybSection(
             }
         }
 
-        // 3. Interactive Timeline Stage with Reactive Neon Wave + Anchored Mini-Cards
-        val stageHeight = if (isCompactView) 226.dp else 332.dp
+        // 3. Interactive Timeline Stage with Reactive Neon Wave + Strictly Filtered Month Nodes
+        val stageHeight = if (isCompactView) 256.dp else 364.dp
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = if (isDark) {
@@ -494,62 +537,168 @@ fun EspectroVybSection(
                 // Background Reactive Neon Wave Canvas
                 ReactiveNeonWaveBackground(
                     waveColor = animatedWaveColor,
-                    phaseOffset = wavePhaseOffset,
+                    phaseOffset = effectiveWavePhase,
+                    amplitudeScale = waveAmplitudeScale,
                     isDark = isDark,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                when {
-                    isLoading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = animatedWaveColor,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(32.dp)
-                            )
+                AnimatedContent(
+                    targetState = currentStageKey,
+                    transitionSpec = {
+                        val oldScore = initialState.first * 12 + initialState.second
+                        val newScore = targetState.first * 12 + targetState.second
+                        val direction = if (newScore >= oldScore) 1 else -1
+                        (slideInHorizontally(animationSpec = tween(240)) { fullWidth ->
+                            (fullWidth / 6) * direction
+                        } + fadeIn(animationSpec = tween(220))) togetherWith
+                            (slideOutHorizontally(animationSpec = tween(200)) { fullWidth ->
+                                -(fullWidth / 6) * direction
+                            } + fadeOut(animationSpec = tween(180)))
+                    },
+                    label = "espectro_month_stage_transition",
+                    modifier = Modifier.fillMaxSize()
+                ) { (targetYear, targetMonth, targetFilter) ->
+                    val isCurrentTarget = targetYear == selectedYear &&
+                        targetMonth == activeMonth &&
+                        targetFilter == selectedFilter
+                    val targetMonthStacks = remember(dayStacks, targetYear, targetMonth) {
+                        SpectrumTimelineLogic.filterStacksByMonth(dayStacks, targetMonth, targetYear)
+                    }
+                    val rowState = remember(targetYear, targetMonth, targetFilter) {
+                        LazyListState()
+                    }
+
+                    val rowCenteredIndex by remember(rowState, targetMonthStacks) {
+                        derivedStateOf {
+                            if (targetMonthStacks.isEmpty()) return@derivedStateOf -1
+                            val layoutInfo = rowState.layoutInfo
+                            val visible = layoutInfo.visibleItemsInfo
+                            if (visible.isEmpty()) return@derivedStateOf 0
+                            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                            visible.minByOrNull { item ->
+                                abs((item.offset + item.size / 2) - viewportCenter)
+                            }?.index?.coerceIn(0, targetMonthStacks.lastIndex) ?: 0
                         }
                     }
 
-                    dayStacks.isEmpty() -> {
-                        EspectroEmptyTimelineState(
-                            isOwner = isOwner,
-                            selectedYear = selectedYear,
-                            selectedFilter = selectedFilter,
-                            accentColor = animatedWaveColor,
-                            onUploadClick = onUploadClick,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
+                    // Sync horizontal scroll phase and centered node focus with the reactive neon wave
+                    LaunchedEffect(rowState, isCurrentTarget, targetMonthStacks) {
+                        if (!isCurrentTarget) return@LaunchedEffect
+                        snapshotFlow {
+                            val phase = (rowState.firstVisibleItemIndex * 1.15f) +
+                                (rowState.firstVisibleItemScrollOffset / 180f)
+                            Triple(phase, rowState.isScrollInProgress, rowCenteredIndex)
+                        }.collect { (phase, isScrolling, centeredIdx) ->
+                            scrollPhaseOffset = phase
+                            if (isScrolling) {
+                                val centered = targetMonthStacks.getOrNull(centeredIdx)
+                                if (centered != null && focusedDateKey != centered.dateKey) {
+                                    focusedDateKey = centered.dateKey
+                                }
+                            }
+                        }
                     }
 
-                    else -> {
-                        LazyRow(
-                            state = listState,
-                            contentPadding = PaddingValues(horizontal = 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (isCompactView) 12.dp else 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("espectro_timeline_lazy_row")
-                        ) {
-                            itemsIndexed(
-                                items = dayStacks,
-                                key = { _, stack -> stack.dateKey }
-                            ) { index, stack ->
-                                val isAboveWave = index % 2 == 0
-                                val isCentered = index == centeredStackIndex
-                                SpectrumWaveNodeColumn(
-                                    stack = stack,
-                                    isAboveWave = isAboveWave,
-                                    isCompact = isCompactView,
-                                    isCentered = isCentered,
-                                    inlineAudioState = inlineAudioState,
-                                    loadMediaFile = loadMediaFile,
-                                    onOpenStack = { onOpenDayStack(stack) },
-                                    onToggleInlineAudio = onToggleInlineAudio
+                    // Smoothly scroll to a pending target (e.g. from "Recuerdo al azar")
+                    LaunchedEffect(isCurrentTarget, targetMonthStacks, pendingScrollDateKey) {
+                        if (!isCurrentTarget) return@LaunchedEffect
+                        val pending = pendingScrollDateKey ?: return@LaunchedEffect
+                        val targetIdx = targetMonthStacks.indexOfFirst { it.dateKey == pending }
+                        if (targetIdx >= 0) {
+                            rowState.animateScrollToItem(targetIdx)
+                            focusedDateKey = targetMonthStacks[targetIdx].dateKey
+                            pendingScrollDateKey = null
+                        }
+                    }
+
+                    val activeFocusedIndex = remember(targetMonthStacks, focusedDateKey, rowCenteredIndex) {
+                        val byKey = focusedDateKey?.let { key ->
+                            targetMonthStacks.indexOfFirst { it.dateKey == key }
+                        } ?: -1
+                        if (byKey >= 0) byKey else rowCenteredIndex
+                    }
+
+                    when {
+                        isLoading -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = animatedWaveColor,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(32.dp)
                                 )
+                            }
+                        }
+
+                        targetMonthStacks.isEmpty() -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EspectroEmptyTimelineState(
+                                    isOwner = isOwner,
+                                    selectedYear = targetYear,
+                                    selectedMonth = targetMonth,
+                                    selectedFilter = targetFilter,
+                                    accentColor = animatedWaveColor,
+                                    onUploadClick = onUploadClick
+                                )
+                            }
+                        }
+
+                        else -> {
+                            LazyRow(
+                                state = rowState,
+                                contentPadding = PaddingValues(horizontal = 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactView) 12.dp else 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("espectro_timeline_lazy_row")
+                            ) {
+                                itemsIndexed(
+                                    items = targetMonthStacks,
+                                    key = { _, stack -> stack.dateKey }
+                                ) { index, stack ->
+                                    val isAboveWave = index % 2 == 0
+                                    val isFocused = index == activeFocusedIndex
+                                    SpectrumWaveNodeColumn(
+                                        stack = stack,
+                                        isAboveWave = isAboveWave,
+                                        isCompact = isCompactView,
+                                        isCentered = isFocused,
+                                        inlineAudioState = inlineAudioState,
+                                        loadMediaFile = loadMediaFile,
+                                        onFocusOrOpenNode = {
+                                            wavePulseActive = true
+                                            val alreadyFocused = isFocused &&
+                                                (focusedDateKey == stack.dateKey || targetMonthStacks.size == 1)
+                                            focusedDateKey = stack.dateKey
+                                            coroutineScope.launch {
+                                                rowState.animateScrollToItem(index)
+                                            }
+                                            if (alreadyFocused) {
+                                                onOpenDayStack(stack)
+                                            }
+                                        },
+                                        onOpenStack = {
+                                            wavePulseActive = true
+                                            focusedDateKey = stack.dateKey
+                                            coroutineScope.launch {
+                                                rowState.animateScrollToItem(index)
+                                            }
+                                            onOpenDayStack(stack)
+                                        },
+                                        onToggleInlineAudio = { memory ->
+                                            wavePulseActive = true
+                                            focusedDateKey = stack.dateKey
+                                            onToggleInlineAudio(memory)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -557,7 +706,7 @@ fun EspectroVybSection(
             }
         }
 
-        // 4. Quick-Jump Bottom Month Bar (Ene -> Dic)
+        // 4. Quick-Jump Bottom Month Bar (Ene -> Dic) strictly synchronized with header & wave
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = vybColors.nestedSurface,
@@ -567,6 +716,7 @@ fun EspectroVybSection(
                 .testTag("espectro_month_bar")
         ) {
             LazyRow(
+                state = monthBarListState,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -580,13 +730,9 @@ fun EspectroVybSection(
                             .widthIn(min = 48.dp)
                             .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                val targetIdx = SpectrumTimelineLogic.findFirstStackIndexForMonth(dayStacks, month)
-                                if (targetIdx >= 0) {
-                                    coroutineScope.launch {
-                                        listState.animateScrollToItem(targetIdx)
-                                    }
-                                }
+                            .clickable(role = Role.Tab) {
+                                wavePulseActive = true
+                                onSelectMonth(month)
                             }
                             .testTag("espectro_month_$month"),
                         contentAlignment = Alignment.Center
@@ -602,6 +748,11 @@ fun EspectroVybSection(
                                     } else {
                                         Color.Transparent
                                     }
+                                )
+                                .border(
+                                    width = if (isActive) 1.dp else 0.dp,
+                                    color = if (isActive) animatedWaveColor.copy(alpha = 0.55f) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
                                 )
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
@@ -622,7 +773,8 @@ fun EspectroVybSection(
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            isActive -> animatedWaveColor
+                                            isActive && hasMemories -> animatedWaveColor
+                                            isActive -> animatedWaveColor.copy(alpha = 0.72f)
                                             hasMemories -> animatedWaveColor.copy(alpha = 0.50f)
                                             else -> Color.Transparent
                                         }
@@ -636,6 +788,16 @@ fun EspectroVybSection(
     }
 
     if (showYearDialog) {
+        val yearListState = rememberLazyListState()
+        LaunchedEffect(showYearDialog, selectedYear, availableYears) {
+            if (showYearDialog) {
+                val activeIdx = availableYears.indexOf(selectedYear)
+                if (activeIdx >= 0) {
+                    yearListState.scrollToItem((activeIdx - 2).coerceAtLeast(0))
+                }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showYearDialog = false },
             icon = {
@@ -645,10 +807,35 @@ fun EspectroVybSection(
                     tint = animatedWaveColor
                 )
             },
-            title = { Text("Elegir año del Espectro VYB", fontWeight = FontWeight.Bold) },
+            title = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Elegir año del Espectro VYB",
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    if (availableYears.size >= 2) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Desliza para explorar de ${availableYears.first()} a ${availableYears.last()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = vybColors.secondaryText,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    availableYears.forEach { year ->
+                LazyColumn(
+                    state = yearListState,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .testTag("espectro_year_picker_list")
+                ) {
+                    items(availableYears, key = { it }) { year ->
                         val isCurrent = year == selectedYear
                         Surface(
                             onClick = {
@@ -657,13 +844,13 @@ fun EspectroVybSection(
                             },
                             shape = RoundedCornerShape(14.dp),
                             color = if (isCurrent) {
-                                animatedWaveColor.copy(alpha = 0.18f)
+                                animatedWaveColor.copy(alpha = if (isDark) 0.24f else 0.16f)
                             } else {
                                 vybColors.nestedSurface
                             },
                             border = BorderStroke(
-                                1.dp,
-                                if (isCurrent) animatedWaveColor else vybColors.hairlineBorder
+                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                color = if (isCurrent) animatedWaveColor else vybColors.hairlineBorder
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -680,15 +867,27 @@ fun EspectroVybSection(
                                 Text(
                                     text = year.toString(),
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                                    fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (isCurrent) animatedWaveColor else MaterialTheme.colorScheme.onSurface
                                 )
                                 if (isCurrent) {
-                                    Text(
-                                        text = "Activo",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = animatedWaveColor,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "Año activo",
+                                            tint = animatedWaveColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Activo",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = animatedWaveColor,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -696,7 +895,10 @@ fun EspectroVybSection(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showYearDialog = false }) {
+                TextButton(
+                    onClick = { showYearDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Cerrar")
                 }
             }
@@ -708,6 +910,7 @@ fun EspectroVybSection(
 private fun ReactiveNeonWaveBackground(
     waveColor: Color,
     phaseOffset: Float,
+    amplitudeScale: Float,
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -731,8 +934,8 @@ private fun ReactiveNeonWaveBackground(
         val primaryPath = Path()
         val harmonicPath = Path()
         val steps = 72
-        val amplitude = size.height * 0.045f
-        val harmonicAmp = size.height * 0.028f
+        val amplitude = size.height * 0.045f * amplitudeScale
+        val harmonicAmp = size.height * 0.028f * amplitudeScale
 
         for (i in 0..steps) {
             val t = i.toFloat() / steps.toFloat()
@@ -794,6 +997,7 @@ private fun SpectrumWaveNodeColumn(
     isCentered: Boolean,
     inlineAudioState: InlineAudioPlaybackState,
     loadMediaFile: suspend (String) -> Result<File>,
+    onFocusOrOpenNode: () -> Unit,
     onOpenStack: () -> Unit,
     onToggleInlineAudio: (SpectrumMemory) -> Unit
 ) {
@@ -805,6 +1009,16 @@ private fun SpectrumWaveNodeColumn(
         lead.resolvedType() == SpectrumMemoryType.AUDIO -> 186.dp
         else -> 134.dp
     }
+    val outerDotSize by animateDpAsState(
+        targetValue = if (isCentered) 18.dp else 12.dp,
+        animationSpec = tween(220),
+        label = "espectro_dot_outer"
+    )
+    val innerDotSize by animateDpAsState(
+        targetValue = if (isCentered) 10.dp else 7.dp,
+        animationSpec = tween(220),
+        label = "espectro_dot_inner"
+    )
 
     Column(
         modifier = Modifier
@@ -814,11 +1028,17 @@ private fun SpectrumWaveNodeColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Upper half (either mini-card or chapter label)
+        // Upper half (either mini-card or chapter label; entire half is cleanly tappable)
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(
+                    onClickLabel = "Enfocar recuerdo del ${SpectrumTimelineLogic.formatShortDayLabel(stack.month, stack.day)}",
+                    role = Role.Button,
+                    onClick = onFocusOrOpenNode
+                ),
             contentAlignment = Alignment.BottomCenter
         ) {
             if (isAboveWave) {
@@ -842,44 +1062,65 @@ private fun SpectrumWaveNodeColumn(
                     // Tether line down to center wave
                     Box(
                         modifier = Modifier
-                            .width(2.dp)
-                            .height(if (isCompact) 10.dp else 14.dp)
-                            .background(accent.copy(alpha = 0.72f))
+                            .width(if (isCentered) 2.5.dp else 2.dp)
+                            .height(if (isCompact) 8.dp else 10.dp)
+                            .background(accent.copy(alpha = if (isCentered) 0.92f else 0.62f))
                     )
                 }
             } else if (!stack.chapterTitle.isNullOrBlank()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Bottom,
-                    modifier = Modifier.padding(bottom = 10.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 ) {
                     ChapterPill(title = stack.chapterTitle, accent = accent)
                 }
             }
         }
 
-        // Luminous wave anchor dot
+        // Interactive luminous wave anchor dot (48.dp touch target for reliable tap response)
         Box(
             modifier = Modifier
-                .size(if (isCentered) 14.dp else 10.dp)
+                .minimumInteractiveComponentSize()
+                .size(28.dp)
                 .clip(CircleShape)
-                .background(accent.copy(alpha = if (isCentered) 0.32f else 0.20f)),
+                .clickable(
+                    onClickLabel = "Enfocar o abrir recuerdo del ${SpectrumTimelineLogic.formatShortDayLabel(stack.month, stack.day)}",
+                    role = Role.Button,
+                    onClick = onFocusOrOpenNode
+                )
+                .testTag("espectro_wave_dot_${stack.dateKey}"),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (isCentered) 8.dp else 6.dp)
+                    .size(outerDotSize)
                     .clip(CircleShape)
-                    .background(accent)
-                    .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-            )
+                    .background(accent.copy(alpha = if (isCentered) 0.36f else 0.22f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(innerDotSize)
+                        .clip(CircleShape)
+                        .background(accent)
+                        .border(1.dp, Color.White.copy(alpha = 0.90f), CircleShape)
+                )
+            }
         }
 
-        // Lower half (either mini-card or date label)
+        // Lower half (either mini-card or clickable date label; entire half is cleanly tappable)
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(
+                    onClickLabel = "Enfocar o abrir recuerdo del ${SpectrumTimelineLogic.formatShortDayLabel(stack.month, stack.day)}",
+                    role = Role.Button,
+                    onClick = onFocusOrOpenNode
+                )
+                .testTag("espectro_date_label_${stack.dateKey}"),
             contentAlignment = Alignment.TopCenter
         ) {
             if (!isAboveWave) {
@@ -890,9 +1131,9 @@ private fun SpectrumWaveNodeColumn(
                     // Tether line up from center wave
                     Box(
                         modifier = Modifier
-                            .width(2.dp)
-                            .height(if (isCompact) 10.dp else 14.dp)
-                            .background(accent.copy(alpha = 0.72f))
+                            .width(if (isCentered) 2.5.dp else 2.dp)
+                            .height(if (isCompact) 8.dp else 10.dp)
+                            .background(accent.copy(alpha = if (isCentered) 0.92f else 0.62f))
                     )
                     AnchoredMiniCardSlot(
                         stack = stack,
@@ -905,14 +1146,20 @@ private fun SpectrumWaveNodeColumn(
                     )
                 }
             } else {
-                Text(
-                    text = SpectrumTimelineLogic.formatShortDayLabel(stack.month, stack.day),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
-                    fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isCentered) accent else LocalVybColors.current.secondaryText,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isCentered) accent.copy(alpha = 0.14f) else Color.Transparent,
+                    modifier = Modifier.padding(top = 6.dp)
+                ) {
+                    Text(
+                        text = SpectrumTimelineLogic.formatShortDayLabel(stack.month, stack.day),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isCentered) accent else LocalVybColors.current.secondaryText,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }
@@ -937,7 +1184,7 @@ private fun ChapterPill(
             color = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -1541,12 +1788,14 @@ private fun StackDotsAndBadge(stack: SpectrumDayStack) {
 private fun EspectroEmptyTimelineState(
     isOwner: Boolean,
     selectedYear: Int,
+    selectedMonth: Int,
     selectedFilter: SpectrumFilter,
     accentColor: Color,
     onUploadClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
+    val monthLabel = SpectrumTimelineLogic.spanishMonthFull(selectedMonth)
     Column(
         modifier = modifier.padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1570,11 +1819,11 @@ private fun EspectroEmptyTimelineState(
         Text(
             text = when {
                 selectedFilter != SpectrumFilter.ALL ->
-                    "Sin ${selectedFilter.label.lowercase()} en $selectedYear"
+                    "Sin ${selectedFilter.label.lowercase()} en $monthLabel $selectedYear"
                 isOwner ->
-                    "Tu Espectro VYB $selectedYear está listo"
+                    "Sin recuerdos en $monthLabel $selectedYear"
                 else ->
-                    "Aún no hay recuerdos visibles en $selectedYear"
+                    "Sin recuerdos visibles en $monthLabel $selectedYear"
             },
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
@@ -1582,9 +1831,9 @@ private fun EspectroEmptyTimelineState(
         )
         Text(
             text = if (isOwner) {
-                "Sube fotos, Momentos en video o cápsulas sonoras para dar vida a tu línea de tiempo."
+                "Sube fotos, Momentos en video o cápsulas sonoras para dar vida a este mes."
             } else {
-                "Cuando comparta recuerdos públicos o de círculo cercano aparecerán en esta onda."
+                "No hay recuerdos compartidos en $monthLabel $selectedYear."
             },
             style = MaterialTheme.typography.bodySmall,
             color = vybColors.secondaryText,
@@ -1597,11 +1846,11 @@ private fun EspectroEmptyTimelineState(
                 shape = RoundedCornerShape(999.dp),
                 color = accentColor,
                 modifier = Modifier
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("espectro_empty_upload_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1612,7 +1861,7 @@ private fun EspectroEmptyTimelineState(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Subir primer recuerdo",
+                        text = "Subir recuerdo",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
                         fontWeight = FontWeight.Bold

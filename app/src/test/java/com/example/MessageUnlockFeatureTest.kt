@@ -1,14 +1,10 @@
 package com.example
 
-import android.os.SystemClock
-import android.view.MotionEvent
-import androidx.test.core.app.ApplicationProvider
 import com.example.core.MessageUnlockEvaluator
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.MessageUnlockConfig
 import com.example.data.model.MessageUnlockType
-import com.example.ui.components.InvisibleInkOverlayView
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,7 +126,6 @@ class MessageUnlockFeatureTest {
 
     @Test
     fun previewsAndReplySnippetsMaskSecretText() {
-        val inkCfg = MessageUnlockConfig(type = MessageUnlockType.INVISIBLE_INK, isUnlocked = false)
         val lockCfg = MessageUnlockConfig(
             type = MessageUnlockType.LOCATION,
             targetLat = 9.8644,
@@ -139,7 +134,6 @@ class MessageUnlockFeatureTest {
             targetLabel = "Cartago",
             isUnlocked = false
         )
-        assertEquals("🌫️ Tinta invisible", MessageUnlockEvaluator.maskedChatPreview(inkCfg))
         assertEquals("🔑 Mensaje con llave", MessageUnlockEvaluator.maskedChatPreview(lockCfg))
         assertNull(MessageUnlockEvaluator.maskedChatPreview(null))
 
@@ -148,36 +142,5 @@ class MessageUnlockFeatureTest {
 
         val openedMsg = lockedMsg.copy(unlockConfig = lockCfg.copy(isUnlocked = true))
         assertEquals("Clave bancaria 1234", MessageUnlockEvaluator.maskedReplySnippet(openedMsg, openedMsg.text))
-    }
-
-    @Test
-    fun invisibleInkOverlayViewHandlesTouchRevealAndRestoreLifecycle() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val view = InvisibleInkOverlayView(ctx)
-        view.configure(
-            messageId = "ink_test_1",
-            isMine = false,
-            darkTheme = true,
-            previewRevealed = false,
-            allowInitialShimmer = false
-        )
-        view.layout(0, 0, 320, 120)
-
-        val t = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 120f, 60f, 0)
-        assertTrue(view.onTouchEvent(down))
-        assertTrue(view.isCurrentlyTouchingForTest())
-        assertEquals(1f, view.getCurrentRevealStrengthForTest(), 0.01f)
-        down.recycle()
-
-        val move = MotionEvent.obtain(t, t + 16L, MotionEvent.ACTION_MOVE, 160f, 62f, 0)
-        assertTrue(view.onTouchEvent(move))
-        assertTrue(view.isCurrentlyTouchingForTest())
-        move.recycle()
-
-        val up = MotionEvent.obtain(t, t + 32L, MotionEvent.ACTION_UP, 160f, 62f, 0)
-        assertTrue(view.onTouchEvent(up))
-        assertFalse(view.isCurrentlyTouchingForTest())
-        up.recycle()
     }
 }

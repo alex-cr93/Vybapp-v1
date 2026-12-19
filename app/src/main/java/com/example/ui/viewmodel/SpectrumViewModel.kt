@@ -57,8 +57,12 @@ class SpectrumViewModel(
     private val countedViewIds = mutableSetOf<String>()
 
     private val initialYear = Calendar.getInstance().get(Calendar.YEAR)
+    private val initialMonth = Calendar.getInstance().get(Calendar.MONTH) + 1
     private val _selectedYear = MutableStateFlow(initialYear)
     val selectedYear: StateFlow<Int> = _selectedYear.asStateFlow()
+
+    private val _selectedMonth = MutableStateFlow(initialMonth)
+    val selectedMonth: StateFlow<Int> = _selectedMonth.asStateFlow()
 
     private val _selectedFilter = MutableStateFlow(SpectrumFilter.ALL)
     val selectedFilter: StateFlow<SpectrumFilter> = _selectedFilter.asStateFlow()
@@ -107,16 +111,21 @@ class SpectrumViewModel(
             SpectrumTimelineLogic.buildYearRecap(initialYear, emptyList())
         )
 
-    fun availableYears(): List<Int> {
-        val current = Calendar.getInstance().get(Calendar.YEAR)
-        return (current downTo (current - 5)).toList()
-    }
+    fun availableYears(): List<Int> = SpectrumTimelineLogic.availableYears()
 
     fun selectYear(year: Int) {
-        val safeYear = year.coerceIn(2000, 2100)
+        val safeYear = year.coerceIn(SpectrumTimelineLogic.MIN_YEAR, SpectrumTimelineLogic.MAX_YEAR)
         if (_selectedYear.value != safeYear) {
             stopInlineAudio()
             _selectedYear.value = safeYear
+        }
+    }
+
+    fun selectMonth(month: Int) {
+        val safeMonth = month.coerceIn(1, 12)
+        if (_selectedMonth.value != safeMonth) {
+            stopInlineAudio()
+            _selectedMonth.value = safeMonth
         }
     }
 
@@ -184,7 +193,8 @@ class SpectrumViewModel(
                     onProgress = { _uploadProgress.value = it }
                 ).getOrThrow()
 
-                _selectedYear.value = year
+                _selectedYear.value = year.coerceIn(SpectrumTimelineLogic.MIN_YEAR, SpectrumTimelineLogic.MAX_YEAR)
+                _selectedMonth.value = month.coerceIn(1, 12)
                 _feedbackMessage.value = "Recuerdo guardado en tu Espectro VYB"
                 onDone(true)
             } catch (e: Exception) {
@@ -229,7 +239,8 @@ class SpectrumViewModel(
                     onProgress = { _uploadProgress.value = it }
                 ).getOrThrow()
                 runCatching { audioFile.delete() }
-                _selectedYear.value = year
+                _selectedYear.value = year.coerceIn(SpectrumTimelineLogic.MIN_YEAR, SpectrumTimelineLogic.MAX_YEAR)
+                _selectedMonth.value = month.coerceIn(1, 12)
                 _feedbackMessage.value = "Cápsula sonora guardada en tu Espectro VYB"
                 onDone(true)
             } catch (e: Exception) {

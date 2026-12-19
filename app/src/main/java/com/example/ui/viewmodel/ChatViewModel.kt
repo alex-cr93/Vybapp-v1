@@ -1448,10 +1448,7 @@ class ChatViewModel(
         viewModelScope.launch {
             val res = chatRepository.transformUnreadMessageUnlockConfig(chatId, message, unlockConfig)
             if (res.isSuccess) {
-                _actionMessage.value = when (unlockConfig.type) {
-                    MessageUnlockType.INVISIBLE_INK -> "Mensaje transformado a tinta invisible."
-                    else -> "Llave aplicada al mensaje."
-                }
+                _actionMessage.value = "Llave aplicada al mensaje."
                 onDone()
             } else {
                 _errorMessage.value = res.exceptionOrNull()?.localizedMessage

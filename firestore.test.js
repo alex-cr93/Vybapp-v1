@@ -2526,15 +2526,15 @@ test("UnlockConfig: invisible ink, key-locked messages, unread transform, and re
     })
   );
 
-  // 1. Alice sends an invisible ink message
-  await assertSucceeds(
+  // 1. Legacy INVISIBLE_INK type is rejected now that the feature was removed
+  await assertFails(
     aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_ink").set({
       chatId: "chat_unlock",
       participantUids: [ALICE_UID, BOB_UID],
       senderId: ALICE_UID,
       senderName: "Alicia",
       messageType: "text",
-      text: "Secreto con tinta invisible",
+      text: "Secreto obsoleto",
       unlockConfig: { type: "INVISIBLE_INK", isUnlocked: false },
       deliveredTo: [ALICE_UID],
       readBy: [ALICE_UID],
@@ -2579,7 +2579,7 @@ test("UnlockConfig: invisible ink, key-locked messages, unread transform, and re
   // Bob cannot transform Alice's message
   await assertFails(
     bobDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_transform").update({
-      unlockConfig: { type: "INVISIBLE_INK", isUnlocked: false },
+      unlockConfig: { type: "TIME", unlockTimestamp: Date.now() + 60000, isUnlocked: false },
       updatedAt: pastDate(),
     })
   );
@@ -2624,7 +2624,7 @@ test("UnlockConfig: invisible ink, key-locked messages, unread transform, and re
   );
   await assertFails(
     aliceDb.collection("chats").doc("chat_unlock").collection("messages").doc("msg_read").update({
-      unlockConfig: { type: "INVISIBLE_INK", isUnlocked: false },
+      unlockConfig: { type: "TIME", unlockTimestamp: Date.now() + 60000, isUnlocked: false },
       updatedAt: pastDate(),
     })
   );
@@ -3209,6 +3209,40 @@ test("39. Espectro VYB enforces per-memory visibility, closeCircleUids sync, vie
       dominantColorHex: 0xFF06B6D4,
       durationSec: 25,
       chapterTitle: "Fin de año",
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Historical years down to 1950 (e.g. 1993) are allowed; years before 1950 are rejected
+  await assertSucceeds(
+    aliceDb.collection("spectrum_memories").doc("mem_1993").set({
+      ownerId: ALICE_UID,
+      year: 1993,
+      month: 8,
+      day: 19,
+      dateKey: "1993-08-19",
+      type: "photo",
+      visibility: "public",
+      allowedUids: [ALICE_UID],
+      dominantColorHex: 0xFF8B5CF6,
+      chapterTitle: "Recuerdo de 1993",
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("spectrum_memories").doc("mem_1949_bad").set({
+      ownerId: ALICE_UID,
+      year: 1949,
+      month: 1,
+      day: 1,
+      dateKey: "1949-01-01",
+      type: "photo",
+      visibility: "public",
+      allowedUids: [ALICE_UID],
       viewCount: 0,
       createdAt: ts,
       updatedAt: ts,

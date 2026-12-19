@@ -268,7 +268,7 @@
         "unlockConfig": {
           "type": "object",
           "properties": {
-            "type": { "type": "string", "enum": ["NONE", "INVISIBLE_INK", "TIME", "LOCATION", "TIME_AND_LOCATION"] },
+            "type": { "type": "string", "enum": ["NONE", "TIME", "LOCATION", "TIME_AND_LOCATION"] },
             "unlockTimestamp": { "type": "integer" },
             "targetLat": { "type": "number" },
             "targetLng": { "type": "number" },

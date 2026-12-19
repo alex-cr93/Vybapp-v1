@@ -210,6 +210,7 @@ fun ProfileScreen(
 
     // Espectro VYB state
     val spectrumYear by spectrumViewModel.selectedYear.collectAsStateWithLifecycle()
+    val spectrumMonth by spectrumViewModel.selectedMonth.collectAsStateWithLifecycle()
     val spectrumFilter by spectrumViewModel.selectedFilter.collectAsStateWithLifecycle()
     val isCompactSpectrum by spectrumViewModel.isCompactView.collectAsStateWithLifecycle()
     val ownMemoriesState by spectrumViewModel.ownMemoriesState.collectAsStateWithLifecycle()
@@ -717,6 +718,7 @@ fun ProfileScreen(
                         EspectroVybSection(
                             isOwner = true,
                             selectedYear = spectrumYear,
+                            selectedMonth = spectrumMonth,
                             availableYears = availableYears,
                             selectedFilter = spectrumFilter,
                             isCompactView = isCompactSpectrum,
@@ -726,6 +728,7 @@ fun ProfileScreen(
                             inlineAudioState = inlineAudioState,
                             loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
                             onSelectYear = { spectrumViewModel.selectYear(it) },
+                            onSelectMonth = { spectrumViewModel.selectMonth(it) },
                             onSelectFilter = { spectrumViewModel.selectFilter(it) },
                             onToggleCompactView = { spectrumViewModel.toggleCompactView() },
                             onUploadClick = { showUploadSheet = true },
@@ -825,6 +828,7 @@ fun ProfileScreen(
     if (showUploadSheet) {
         EspectroUploadBottomSheet(
             defaultYear = spectrumYear,
+            defaultMonth = spectrumMonth,
             closeCircleCount = closeCircleUids.size,
             isUploading = isUploadingMemory,
             uploadProgress = memoryUploadProgress,
@@ -1590,238 +1594,6 @@ internal fun UpdatePasswordDialog(
             TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ProfileMoodSelectorSheet(
-    currentStatus: String,
-    onSelectStatus: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showCustomInput by remember { mutableStateOf(false) }
-    var customStatusDraft by remember {
-        mutableStateOf(
-            if (currentStatus in VybConstants.QUICK_STATUSES) "" else currentStatus
-        )
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag("profile_mood_selector_sheet"),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Tu estado",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Elige cómo quieres aparecer en tu perfil y actualiza tu anillo de estado",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            val rows = remember { VybConstants.QUICK_STATUSES.chunked(2) }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                rows.forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        pair.forEach { status ->
-                            val selected = currentStatus.equals(status, ignoreCase = true)
-                            val dotColor = statusRingColorFor(status) ?: MaterialTheme.colorScheme.primary
-                            val moodIcon: ImageVector = profileStatusIconFor(status)
-                            Surface(
-                                onClick = { onSelectStatus(status) },
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 76.dp)
-                                    .testTag("profile_mood_card_${status.lowercase().replace(" ", "_")}")
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = dotColor.copy(alpha = 0.16f),
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = moodIcon,
-                                                    contentDescription = null,
-                                                    tint = dotColor,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                        if (selected) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = "Estado actual",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor.copy(alpha = 0.8f))
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = status,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-
-            if (showCustomInput) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customStatusDraft,
-                            onValueChange = { customStatusDraft = it.take(36) },
-                            label = { Text("Estado personalizado") },
-                            placeholder = { Text("Ej. En la playa, Estudiando...") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("profile_custom_mood_input")
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = { showCustomInput = false },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Cancelar")
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Button(
-                                onClick = {
-                                    val clean = customStatusDraft.trim()
-                                    if (clean.isNotEmpty()) {
-                                        onSelectStatus(clean)
-                                    }
-                                },
-                                enabled = customStatusDraft.trim().isNotEmpty(),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("profile_save_custom_mood_button")
-                            ) {
-                                Text("Guardar estado")
-                            }
-                        }
-                    }
-                }
-            } else {
-                OutlinedButton(
-                    onClick = { showCustomInput = true },
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("profile_open_custom_mood_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Escribir estado personalizado",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
-
-private fun profileStatusIconFor(status: String): ImageVector = when (status.trim().lowercase()) {
-    "disponible" -> Icons.Filled.CheckCircleOutline
-    "en foco" -> Icons.Filled.Psychology
-    "en camino" -> Icons.Filled.DirectionsCar
-    "en casa" -> Icons.Filled.Home
-    "en clase" -> Icons.Filled.School
-    "libre hoy" -> Icons.Filled.WbSunny
-    else -> Icons.Filled.CheckCircleOutline
 }
 
 @Composable

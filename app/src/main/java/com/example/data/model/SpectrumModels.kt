@@ -130,6 +130,9 @@ data class SpectrumYearRecap(
 )
 
 object SpectrumTimelineLogic {
+    const val MIN_YEAR = 1950
+    const val MAX_YEAR = 2100
+
     private val SPANISH_MONTHS_FULL = listOf(
         "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
         "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
@@ -139,6 +142,13 @@ object SpectrumTimelineLogic {
         "Ene", "Feb", "Mar", "Abr", "May", "Jun",
         "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"
     )
+
+    fun availableYears(
+        currentYear: Int = Calendar.getInstance().get(Calendar.YEAR)
+    ): List<Int> {
+        val topYear = currentYear.coerceIn(MIN_YEAR, MAX_YEAR)
+        return (topYear downTo MIN_YEAR).toList()
+    }
 
     fun spanishMonthFull(month: Int): String =
         SPANISH_MONTHS_FULL[(month - 1).coerceIn(0, 11)]
@@ -164,6 +174,28 @@ object SpectrumTimelineLogic {
             SpectrumFilter.PHOTO -> memories.filter { it.resolvedType() == SpectrumMemoryType.PHOTO }
             SpectrumFilter.MOMENT -> memories.filter { it.resolvedType() == SpectrumMemoryType.MOMENT }
             SpectrumFilter.AUDIO -> memories.filter { it.resolvedType() == SpectrumMemoryType.AUDIO }
+        }
+    }
+
+    fun filterMemoriesByMonth(
+        memories: List<SpectrumMemory>,
+        month: Int,
+        year: Int? = null
+    ): List<SpectrumMemory> {
+        val safeMonth = month.coerceIn(1, 12)
+        return memories.filter {
+            it.month.coerceIn(1, 12) == safeMonth && (year == null || it.year == year)
+        }
+    }
+
+    fun filterStacksByMonth(
+        stacks: List<SpectrumDayStack>,
+        month: Int,
+        year: Int? = null
+    ): List<SpectrumDayStack> {
+        val safeMonth = month.coerceIn(1, 12)
+        return stacks.filter {
+            it.month.coerceIn(1, 12) == safeMonth && (year == null || it.year == year)
         }
     }
 

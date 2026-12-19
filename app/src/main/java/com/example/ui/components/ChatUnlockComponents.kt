@@ -146,14 +146,13 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Floating 2-option mini menu anchored right above the Send button on 400ms long-press.
+ * Floating mini menu anchored right above the Send button on 400ms long-press.
  */
 @Composable
 fun SendLongPressQuickMenu(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onSelectLockedMessage: () -> Unit,
-    onSelectInvisibleInk: () -> Unit
+    onSelectLockedMessage: () -> Unit
 ) {
     if (!visible) return
     val density = LocalDensity.current
@@ -201,35 +200,6 @@ fun SendLongPressQuickMenu(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = vybColors.hairlineBorder.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable {
-                            onDismiss()
-                            onSelectInvisibleInk()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .testTag("send_menu_invisible_ink"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "🌫️",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Tinta invisible",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
             }
         }
     }
@@ -266,7 +236,7 @@ fun SendLongPressFirstTimeTooltip(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Mantén presionado Enviar para ver las funciones",
+                    text = "Mantén presionado Enviar para poner llave al mensaje",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                     maxLines = 2,
@@ -293,7 +263,7 @@ fun SendLongPressFirstTimeTooltip(
 
 /**
  * Compact active-mode bar displayed above the composer when the user arms
- * Tinta Invisible or Mensaje con Llave before typing their message.
+ * Mensaje con Llave before typing their message.
  */
 @Composable
 fun ActiveComposeUnlockModeBar(
@@ -302,12 +272,8 @@ fun ActiveComposeUnlockModeBar(
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
-    val emoji = if (config.isInvisibleInk()) "🌫️" else "🔑"
-    val label = if (config.isInvisibleInk()) {
-        "Tinta invisible activa"
-    } else {
-        MessageUnlockEvaluator.formatCompactClosedLine(config)
-    }
+    val emoji = "🔑"
+    val label = MessageUnlockEvaluator.formatCompactClosedLine(config)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -346,124 +312,6 @@ fun ActiveComposeUnlockModeBar(
                     modifier = Modifier.size(18.dp)
                 )
             }
-        }
-    }
-}
-
-/**
- * Compact Bottom Sheet letting the sender choose how to transform an already-sent unread message.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TransformUnreadMessageSheet(
-    onDismiss: () -> Unit,
-    onSelectInvisibleInk: () -> Unit,
-    onSelectLockedMessage: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val vybColors = LocalVybColors.current
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag("transform_message_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoFixHigh,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Transformar mensaje",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Text(
-                text = "Aún no ha sido leído. Elige el efecto que quieres aplicar:",
-                style = MaterialTheme.typography.bodySmall,
-                color = vybColors.secondaryText
-            )
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clickable(onClick = onSelectInvisibleInk)
-                    .testTag("transform_option_invisible_ink")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(text = "🌫️", style = MaterialTheme.typography.titleLarge)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Tinta invisible",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Cristal esmerilado con onda radial al tocar",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clickable(onClick = onSelectLockedMessage)
-                    .testTag("transform_option_locked")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(text = "🔑", style = MaterialTheme.typography.titleLarge)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Mensaje con llave",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Bloqueado por tiempo, lugar o ambos",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -1028,15 +876,6 @@ fun LockedMessageConfigSheet(
     }
 }
 
-private data class SubtleFrostMote(
-    val nx: Float,
-    val ny: Float,
-    val radiusDp: Float,
-    val baseAlpha: Float,
-    val phaseRad: Float,
-    val driftDp: Float
-)
-
 private val EaseOutCubicEasing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
 
 private fun triggerSubtleLockRejectVibration(context: Context) {
@@ -1052,288 +891,6 @@ private fun triggerSubtleLockRejectVibration(context: Context) {
             } else {
                 @Suppress("DEPRECATION")
                 vibrator?.vibrate(24L)
-            }
-        }
-    }
-}
-
-/**
- * iMessage / Telegram Spoiler-grade "Tinta invisible" container:
- * - Zero nested box, zero muddy blur, 100% real text concealment while hidden.
- * - Covered: lush cloud of ~115 living, twinkling micro-particles dancing directly over
- *   the natural chat bubble surface while text stays strictly invisible.
- * - Tap at (x, y): expands a feathered circular radial wave from the exact tap point
- *   over ~450 ms (EaseOutCubic), scattering particles outward (DstOut) while revealing
- *   crystal-clear text inside the wave (DstIn) with a delicate luminous shockwave ring.
- * - Auto re-hide: holds 5 seconds legible, then smoothly reforms the twinkling particle
- *   cloud from edges toward center (~580 ms).
- */
-@Composable
-fun InvisibleInkTextContainer(
-    messageId: String,
-    isMine: Boolean,
-    isSpotlightPreview: Boolean,
-    isSenderQuickPreviewVisible: Boolean,
-    modifier: Modifier = Modifier,
-    textContent: @Composable () -> Unit
-) {
-    val vybColors = LocalVybColors.current
-    val darkTheme = vybColors.isDark
-    val haptics = LocalHapticFeedback.current
-
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var tapOrigin by remember(messageId) { mutableStateOf<Offset?>(null) }
-    var revealTriggerNonce by remember(messageId) { mutableIntStateOf(0) }
-    val radialRevealProgress = remember(messageId) {
-        Animatable(if (isSenderQuickPreviewVisible) 1f else 0f)
-    }
-
-    val particles = remember(messageId) {
-        val rng = Random(messageId.hashCode() * 31 + 17)
-        // Dense multi-layered sparkling particle field (mix of fine dust + crisp bright motes)
-        List(116) { idx ->
-            val isAccentSparkle = idx % 5 == 0
-            SubtleFrostMote(
-                nx = 0.03f + rng.nextFloat() * 0.94f,
-                ny = 0.08f + rng.nextFloat() * 0.84f,
-                radiusDp = if (isAccentSparkle) (1.25f + rng.nextFloat() * 0.95f) else (0.75f + rng.nextFloat() * 0.85f),
-                baseAlpha = if (isAccentSparkle) (0.58f + rng.nextFloat() * 0.36f) else (0.34f + rng.nextFloat() * 0.44f),
-                phaseRad = rng.nextFloat() * (2.0 * PI).toFloat(),
-                driftDp = 1.4f + rng.nextFloat() * 2.8f
-            )
-        }
-    }
-
-    val infiniteDrift = rememberInfiniteTransition(label = "ink_spoiler_particles")
-    val driftPhase by infiniteDrift.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ink_drift_phase"
-    )
-    val twinklePhase by infiniteDrift.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ink_twinkle_phase"
-    )
-
-    // Sender quick preview override (reveals immediately without 5s auto-rehide while toggled on)
-    LaunchedEffect(isSenderQuickPreviewVisible) {
-        if (isSenderQuickPreviewVisible) {
-            if (tapOrigin == null && containerSize.width > 0 && containerSize.height > 0) {
-                tapOrigin = Offset(containerSize.width * 0.5f, containerSize.height * 0.5f)
-            }
-            radialRevealProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 450, easing = EaseOutCubicEasing)
-            )
-        } else if (revealTriggerNonce == 0) {
-            radialRevealProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
-            )
-        }
-    }
-
-    // Tap radial wave reveal (450 ms EaseOutCubic) + 5 second hold + edge-to-center smooth re-cover
-    LaunchedEffect(revealTriggerNonce) {
-        if (revealTriggerNonce == 0) return@LaunchedEffect
-        radialRevealProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 450, easing = EaseOutCubicEasing)
-        )
-        delay(5_000L)
-        if (!isSenderQuickPreviewVisible) {
-            radialRevealProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 580, easing = FastOutSlowInEasing)
-            )
-        }
-    }
-
-    val primarySparkleColor = when {
-        isMine -> Color.White
-        darkTheme -> Color(0xFFF1F5F9)
-        else -> Color(0xFF334155)
-    }
-    val accentSparkleColor = when {
-        isMine -> Color(0xFFFFF7ED)
-        darkTheme -> vybColors.accentColors.firstOrNull() ?: MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.primary
-    }
-    val rippleRingColor = when {
-        isMine -> Color.White
-        darkTheme -> vybColors.accentColors.firstOrNull() ?: Color.White
-        else -> MaterialTheme.colorScheme.primary
-    }
-
-    val progress = radialRevealProgress.value
-
-    Box(
-        modifier = modifier
-            .onSizeChanged { containerSize = it }
-            .pointerInput(messageId, isSpotlightPreview, isSenderQuickPreviewVisible) {
-                if (!isSpotlightPreview) {
-                    detectTapGestures { offset ->
-                        if (!isSenderQuickPreviewVisible) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            tapOrigin = offset
-                            revealTriggerNonce += 1
-                        }
-                    }
-                }
-            }
-            .testTag("invisible_ink_bubble_$messageId")
-    ) {
-        // Layer 1: Message text — 100% hidden when progress == 0, cleanly revealed inside the radial wave (DstIn)
-        Box(
-            modifier = Modifier
-                .then(
-                    when {
-                        progress <= 0.002f -> Modifier.alpha(0f)
-                        progress >= 0.995f -> Modifier
-                        else -> Modifier
-                            .graphicsLayer {
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                val cx = tapOrigin?.x ?: (size.width * 0.5f)
-                                val cy = tapOrigin?.y ?: (size.height * 0.5f)
-                                val maxCornerDist = hypot(
-                                    max(cx, size.width - cx),
-                                    max(cy, size.height - cy)
-                                ) + 20.dp.toPx()
-                                val currentRadius = maxCornerDist * progress
-                                if (currentRadius > 1f) {
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colorStops = arrayOf(
-                                                0.0f to Color.Black,
-                                                0.74f to Color.Black,
-                                                1.0f to Color.Transparent
-                                            ),
-                                            center = Offset(cx, cy),
-                                            radius = currentRadius
-                                        ),
-                                        radius = currentRadius,
-                                        center = Offset(cx, cy),
-                                        blendMode = BlendMode.DstIn
-                                    )
-                                }
-                            }
-                    }
-                )
-        ) {
-            textContent()
-        }
-
-        // Layer 2: Seamless twinkling particle veil directly over the bubble (zero nested box/border)
-        if (progress < 0.995f) {
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-            ) {
-                val w = size.width
-                val h = size.height
-                if (w > 2f && h > 2f) {
-                    val cx = tapOrigin?.x ?: (w * 0.5f)
-                    val cy = tapOrigin?.y ?: (h * 0.5f)
-                    val maxCornerDist = hypot(max(cx, w - cx), max(cy, h - cy)) + 20.dp.toPx()
-                    val currentRadius = maxCornerDist * progress
-                    val pad = 3.dp.toPx()
-
-                    particles.forEachIndexed { idx, mote ->
-                        val dx = sin(driftPhase + mote.phaseRad) * mote.driftDp.dp.toPx()
-                        val dy = cos(driftPhase * 0.85f + mote.phaseRad * 1.3f) * mote.driftDp.dp.toPx()
-                        var px = (mote.nx * w + dx).coerceIn(pad, max(pad, w - pad))
-                        var py = (mote.ny * h + dy).coerceIn(pad, max(pad, h - pad))
-
-                        // Push particles gently outward near the expanding wave edge for crisp kinetic feel
-                        if (progress > 0.01f) {
-                            val vx = px - cx
-                            val vy = py - cy
-                            val dist = hypot(vx, vy).coerceAtLeast(1f)
-                            val bandDist = dist - currentRadius
-                            if (bandDist in -16.dp.toPx()..24.dp.toPx()) {
-                                val pushStrength = (1f - (kotlin.math.abs(bandDist) / 24.dp.toPx())).coerceIn(0f, 1f) * 8.dp.toPx()
-                                px = (px + (vx / dist) * pushStrength).coerceIn(pad, max(pad, w - pad))
-                                py = (py + (vy / dist) * pushStrength).coerceIn(pad, max(pad, h - pad))
-                            }
-                        }
-
-                        val twinkle = if (isSpotlightPreview) {
-                            0.78f
-                        } else {
-                            0.42f + 0.58f * ((sin(twinklePhase + mote.phaseRad * 1.7f) + 1f) * 0.5f)
-                        }
-                        val dotColor = if (idx % 4 == 0) accentSparkleColor else primarySparkleColor
-                        val dotAlpha = (mote.baseAlpha * twinkle).coerceIn(0.14f, 0.96f)
-                        val rPx = mote.radiusDp.dp.toPx()
-
-                        // Soft micro-halo on brightest accent sparkles
-                        if (idx % 6 == 0 && twinkle > 0.72f) {
-                            drawCircle(
-                                color = dotColor.copy(alpha = dotAlpha * 0.28f),
-                                radius = rPx * 2.15f,
-                                center = Offset(px, py)
-                            )
-                        }
-                        drawCircle(
-                            color = dotColor.copy(alpha = dotAlpha),
-                            radius = rPx,
-                            center = Offset(px, py)
-                        )
-                    }
-
-                    // Carve particles away cleanly inside the expanding circular wave
-                    if (progress > 0.002f && currentRadius > 1f) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Black,
-                                    0.72f to Color.Black,
-                                    1.0f to Color.Transparent
-                                ),
-                                center = Offset(cx, cy),
-                                radius = currentRadius
-                            ),
-                            radius = currentRadius,
-                            center = Offset(cx, cy),
-                            blendMode = BlendMode.DstOut
-                        )
-                    }
-                }
-            }
-        }
-
-        // Layer 3: Delicate luminous wavefront ring during radial reveal / re-cover
-        if (progress in 0.03f..0.93f) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val cx = tapOrigin?.x ?: (size.width * 0.5f)
-                val cy = tapOrigin?.y ?: (size.height * 0.5f)
-                val maxCornerDist = hypot(
-                    max(cx, size.width - cx),
-                    max(cy, size.height - cy)
-                ) + 20.dp.toPx()
-                val currentRadius = maxCornerDist * progress
-                val ringAlpha = sin(progress * PI).toFloat().coerceIn(0f, 1f) * 0.48f
-                drawCircle(
-                    color = rippleRingColor.copy(alpha = ringAlpha),
-                    radius = currentRadius,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1.5.dp.toPx())
-                )
             }
         }
     }

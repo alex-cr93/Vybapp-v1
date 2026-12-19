@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -75,12 +76,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -1587,3 +1591,232 @@ fun ActiveCallFloatingBar(
         }
     }
 }
+
+/**
+ * Dedicated edge-to-edge Picture-in-Picture view rendered directly inside the Activity window
+ * (never inside a Dialog). Focuses exclusively on the remote person being called — never
+ * displays the local self-camera preview, heavy controls, or clipped margins.
+ */
+@Composable
+fun CallPictureInPictureView(
+    activeCall: ActiveCallUiState,
+    currentUserId: String,
+    callViewModel: CallViewModel,
+    modifier: Modifier = Modifier
+) {
+    val session = activeCall.session ?: return
+    val vybColors = LocalVybColors.current
+    val peerProfiles by callViewModel.peerProfiles.collectAsStateWithLifecycle()
+    val remoteVideoTracks by callViewModel.remoteVideoTracks.collectAsStateWithLifecycle()
+    val eglContext = callViewModel.getEglContext()
+
+    val isVideoCall = session.callType == "video"
+    val isGroup = session.groupCall
+    val isOutgoing = session.callerId == currentUserId
+    val peerUid = if (isOutgoing) session.calleeId else session.callerId
+    val livePeer = if (isGroup) null else peerProfiles[peerUid]
+    val peerName = if (isGroup) {
+        session.groupTitle?.takeIf { it.isNotBlank() } ?: session.calleeName
+    } else {
+        livePeer?.displayName?.takeIf { it.isNotBlank() }
+            ?: if (isOutgoing) session.calleeName else session.callerName
+    }
+    val fallbackCallAvatar = if (isGroup) null else if (isOutgoing) session.calleeAvatar else session.callerAvatar
+    val peerAvatar = CallViewModel.resolvePeerAvatar(livePeer, fallbackCallAvatar)
+
+    val formattedDuration = remember(activeCall.durationSeconds) {
+        String.format(
+            Locale.getDefault(),
+            "%02d:%02d",
+            activeCall.durationSeconds / 60L,
+            activeCall.durationSeconds % 60L
+        )
+    }
+    val statusText = when {
+        activeCall.connectionPhase == CallConnectionPhase.CONNECTED || activeCall.isConnected -> formattedDuration
+        activeCall.connectionPhase == CallConnectionPhase.CONNECTING -> "Conectando…"
+        activeCall.connectionPhase == CallConnectionPhase.RECONNECTING -> "Reconectando…"
+        activeCall.connectionPhase == CallConnectionPhase.FAILED -> "Sin conexión"
+        else -> "Llamando…"
+    }
+
+    val activeGroupVideoPeerUid = remember(isGroup, isVideoCall, session.activeParticipantUids, remoteVideoTracks, currentUserId) {
+        if (!isGroup || !isVideoCall) {
+            null
+        } else {
+            session.activeParticipantUids
+                .firstOrNull { it != currentUserId && remoteVideoTracks[it] != null }
+                ?: remoteVideoTracks.keys.firstOrNull { it != currentUserId }
+        }
+    }
+    val hasDirectRemoteVideo = !isGroup && isVideoCall && !activeCall.isIncoming &&
+        remoteVideoTracks.isNotEmpty() && eglContext != null
+    val hasGroupRemoteVideo = isGroup && activeGroupVideoPeerUid != null && eglContext != null
+
+    val displayedName = if (hasGroupRemoteVideo) {
+        peerProfiles[activeGroupVideoPeerUid]?.displayName?.takeIf { it.isNotBlank() } ?: peerName
+    } else {
+        peerName
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0C12))
+            .testTag("call_pip_view")
+    ) {
+        val compactAvatarSize = (minOf(maxWidth, maxHeight) * 0.44f).coerceIn(44.dp, 76.dp)
+
+        when {
+            hasDirectRemoteVideo -> {
+                var remoteView by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceViewRenderer(ctx).apply {
+                            init(eglContext, null)
+                            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                            setEnableHardwareScaler(true)
+                            setMirror(false)
+                            remoteView = this
+                            callViewModel.attachRemoteRenderer(this)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                DisposableEffect(Unit) {
+                    onDispose {
+                        callViewModel.detachRemoteRenderer(remoteView)
+                        runCatching { remoteView?.release() }
+                    }
+                }
+            }
+
+            hasGroupRemoteVideo && activeGroupVideoPeerUid != null -> {
+                var peerRenderer by remember(activeGroupVideoPeerUid) { mutableStateOf<SurfaceViewRenderer?>(null) }
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceViewRenderer(ctx).apply {
+                            init(eglContext, null)
+                            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                            setEnableHardwareScaler(true)
+                            setMirror(false)
+                            peerRenderer = this
+                            callViewModel.attachRemoteRendererForPeer(activeGroupVideoPeerUid, this)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                DisposableEffect(activeGroupVideoPeerUid) {
+                    onDispose {
+                        peerRenderer?.let { renderer ->
+                            callViewModel.detachRemoteRendererForPeer(activeGroupVideoPeerUid, renderer)
+                            runCatching { renderer.release() }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                // Clean remote-focused avatar card with exact 1:1 circle (never squished or overlapped by self camera)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF141824),
+                                    Color(0xFF090B10)
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        VybAvatar(
+                            avatarUrl = peerAvatar,
+                            displayName = displayedName,
+                            size = compactAvatarSize,
+                            showGradientRing = true
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = displayedName,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = statusText,
+                            color = when (activeCall.connectionPhase) {
+                                CallConnectionPhase.CONNECTED -> vybColors.sageGreen
+                                CallConnectionPhase.RECONNECTING -> Color(0xFFFBBF24)
+                                CallConnectionPhase.FAILED -> Color(0xFFFCA5A5)
+                                else -> Color.White.copy(alpha = 0.72f)
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+
+        // Compact bottom overlay name pill ONLY when remote video fills the PiP window
+        if (hasDirectRemoteVideo || hasGroupRemoteVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f))
+                        )
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                    Color(0xFFFBBF24)
+                                } else {
+                                    vybColors.sageGreen
+                                }
+                            )
+                    )
+                    Text(
+                        text = displayedName,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+

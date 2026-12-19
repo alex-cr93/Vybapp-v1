@@ -160,14 +160,15 @@ class SpectrumRepository(
             )
             runCatching { previewBitmap?.recycle() }
 
+            val safeYear = year.coerceIn(SpectrumTimelineLogic.MIN_YEAR, SpectrumTimelineLogic.MAX_YEAR)
             val safeMonth = month.coerceIn(1, 12)
             val safeDay = day.coerceIn(1, 31)
-            val dateKey = SpectrumTimelineLogic.formatDateKey(year, safeMonth, safeDay)
+            val dateKey = SpectrumTimelineLogic.formatDateKey(safeYear, safeMonth, safeDay)
             val memoryRef = db.collection(COLLECTION_MEMORIES).document()
 
             val payload = linkedMapOf<String, Any?>(
                 "ownerId" to uid,
-                "year" to year.coerceIn(2000, 2100),
+                "year" to safeYear,
                 "month" to safeMonth,
                 "day" to safeDay,
                 "dateKey" to dateKey,

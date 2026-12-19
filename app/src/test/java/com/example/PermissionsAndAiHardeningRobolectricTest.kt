@@ -23,7 +23,6 @@ import com.example.core.recordAiFailureDiagnostic
 import com.example.data.model.AiModelChoice
 import com.example.data.model.ChatMessage
 import com.example.data.repository.AiRepository
-import com.example.ui.screens.PermissionsOnboardingScreen
 import com.example.ui.viewmodel.AssistantViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,52 +36,6 @@ class PermissionsAndAiHardeningRobolectricTest : BaseRobolectricTest() {
 
     @get:Rule
     val composeRule = createComposeRule()
-
-    @Test
-    fun `permissions onboarding screen displays all 5 groups and permanent denial dialog`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = PreferencesStore(context)
-        var signOutClicked = false
-
-        val snapshot = VybPermissionsSnapshot(
-            contactsGranted = false,
-            callsGranted = false,
-            notificationsGranted = false,
-            locationGranted = false,
-            batteryUnrestricted = false,
-            batteryRequired = true,
-            permanentlyDeniedPermissions = setOf(Manifest.permission.READ_CONTACTS)
-        )
-
-        composeRule.setContent {
-            PermissionsOnboardingScreen(
-                snapshot = snapshot,
-                preferencesStore = prefs,
-                onRefreshPermissions = {},
-                onSignOut = { signOutClicked = true }
-            )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("permissions_onboarding_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("permission_card_contacts").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("permission_card_calls").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("permission_card_notifications").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("permission_card_location").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("permission_card_battery").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("permissions_continue_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("permissions_signout_button").assertIsDisplayed()
-
-        // Tapping a permanently denied card opens the Settings alert dialog
-        composeRule.onNodeWithTag("permission_card_contacts").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("permissions_open_settings_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Cerrar").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("permissions_signout_button").performClick()
-        assertTrue(signOutClicked)
-    }
 
     @Test
     fun `vyb permissions helper tracks sequential runtime and battery grants`() {

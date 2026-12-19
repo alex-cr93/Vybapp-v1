@@ -158,7 +158,6 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
 import com.example.ui.components.ActiveComposeUnlockModeBar
-import com.example.ui.components.InvisibleInkTextContainer
 import com.example.ui.components.LockUnlockAnimatorView
 import com.example.ui.components.LockedMessageCapsuleContent
 import com.example.ui.components.LockedMessageConfigSheet
@@ -3653,7 +3652,7 @@ private fun ChatRoomScreen(
             )
         }
 
-        // Active pre-typing mode banner (Tinta invisible or Mensaje con llave armed before typing)
+        // Active pre-typing mode banner (Mensaje con llave armed before typing)
         AnimatedVisibility(
             visible = armedComposeUnlockConfig != null && editingMessage == null && pendingMediaUri == null && voiceStage == VoiceDraftStage.IDLE,
             enter = fadeIn(tween(160)) + slideInVertically { it / 3 } + expandVertically(
@@ -3834,7 +3833,6 @@ private fun ChatRoomScreen(
                                     Text(
                                         text = when {
                                             editingMessage != null -> "Edita tu mensaje..."
-                                            armedComposeUnlockConfig?.isInvisibleInk() == true -> "Mensaje con tinta invisible..."
                                             armedComposeUnlockConfig?.isKeyLocked() == true -> "Mensaje con llave..."
                                             selectedBombSec != null -> "Mensaje bomba (${selectedBombSec}s)..."
                                             else -> "Escribe un mensaje..."
@@ -3957,16 +3955,6 @@ private fun ChatRoomScreen(
                                     dismissSendTooltipPermanently()
                                     if (messageDraft.isNotBlank()) {
                                         showLockedConfigSheetForSend = true
-                                    }
-                                },
-                                onSelectInvisibleInk = {
-                                    dismissSendTooltipPermanently()
-                                    if (messageDraft.isNotBlank()) {
-                                        val inkConfig = MessageUnlockConfig(
-                                            type = MessageUnlockType.INVISIBLE_INK,
-                                            isUnlocked = false
-                                        )
-                                        sendDraftWithOptionalUnlock(inkConfig)
                                     }
                                 }
                             )
@@ -4321,10 +4309,8 @@ private fun ChatRoomScreen(
             val initialBubbleHeightPx = rawBounds.height().coerceAtLeast(with(density) { 48.dp.roundToPx() })
 
             val canDeleteForEveryone = targetMsg.senderId == currentUser.userId && targetMsg.deletedForEveryone != true
-            val isLockedOrHiddenForReceiver = targetMsg.senderId != currentUser.userId && (
-                targetMsg.unlockConfig?.isActiveLocked() == true ||
-                    targetMsg.unlockConfig?.isInvisibleInk() == true
-                )
+            val isLockedOrHiddenForReceiver = targetMsg.senderId != currentUser.userId &&
+                targetMsg.unlockConfig?.isActiveLocked() == true
             val canCopyText = targetMsg.text.isNotBlank() &&
                 targetMsg.deletedForEveryone != true &&
                 !isLockedOrHiddenForReceiver
@@ -6499,19 +6485,6 @@ private fun ChatMessageBubbleBody(
                                             }
                                         }
                                     }
-                                    !isMediaAttachment && unlockCfg != null && unlockCfg.isInvisibleInk() -> {
-                                        InvisibleInkTextContainer(
-                                            messageId = msg.id,
-                                            isMine = isMine,
-                                            isSpotlightPreview = isSpotlightPreview,
-                                            isSenderQuickPreviewVisible = isMine && isSenderQuickPreviewVisible
-                                        ) {
-                                            QuotedOrPlainMessageText(
-                                                rawText = displayBodyText,
-                                                useDarkGlassForeground = useDarkGlassForeground
-                                            )
-                                        }
-                                    }
                                     else -> {
                                         val ytLink = remember(displayBodyText) {
                                             YouTubeLinkParser.extractFirst(displayBodyText)
@@ -6560,31 +6533,6 @@ private fun ChatMessageBubbleBody(
                                 remainingSecFloat = remainingBombSecFloat,
                                 stage = bombStage
                             )
-                        }
-                        if (isMine && !isSpotlightPreview && msg.unlockConfig?.isInvisibleInk() == true) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onToggleSenderQuickPreview)
-                                    .testTag("ink_sender_preview_${msg.id}")
-                            ) {
-                                Icon(
-                                    imageVector = if (isSenderQuickPreviewVisible) {
-                                        Icons.Outlined.VisibilityOff
-                                    } else {
-                                        Icons.Outlined.Visibility
-                                    },
-                                    contentDescription = if (isSenderQuickPreviewVisible) {
-                                        "Ocultar vista previa"
-                                    } else {
-                                        "Vista previa rápida"
-                                    },
-                                    tint = Color.White.copy(alpha = 0.82f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
                         }
                         MetaTimestampAndChecks(overPhoto = false)
                     }

@@ -137,4 +137,45 @@ class EspectroVybTest {
         assertFalse(SpectrumTimelineLogic.shouldShowPhoneNumber("", ""))
         assertFalse(SpectrumTimelineLogic.shouldShowPhoneNumber("uid_alice", ""))
     }
+
+    @Test
+    fun filterStacksByMonth_strictlyIsolatesSelectedMonthAndYear() {
+        val stacks = SpectrumTimelineLogic.groupMemoriesByDate(
+            listOf(
+                sampleMemory("may_1", SpectrumMemoryType.PHOTO, year = 2026, month = 5, day = 10),
+                sampleMemory("dec_1", SpectrumMemoryType.MOMENT, year = 2026, month = 12, day = 18),
+                sampleMemory("dec_2", SpectrumMemoryType.AUDIO, year = 2026, month = 12, day = 25),
+                sampleMemory("old_dec", SpectrumMemoryType.PHOTO, year = 1993, month = 12, day = 18)
+            )
+        )
+
+        val dec2026 = SpectrumTimelineLogic.filterStacksByMonth(stacks, month = 12, year = 2026)
+        assertEquals(2, dec2026.size)
+        assertTrue(dec2026.all { it.month == 12 && it.year == 2026 })
+
+        val may2026 = SpectrumTimelineLogic.filterStacksByMonth(stacks, month = 5, year = 2026)
+        assertEquals(1, may2026.size)
+        assertEquals("2026-05-10", may2026.first().dateKey)
+
+        val feb2026 = SpectrumTimelineLogic.filterStacksByMonth(stacks, month = 2, year = 2026)
+        assertTrue(feb2026.isEmpty())
+
+        val dec1993 = SpectrumTimelineLogic.filterStacksByMonth(stacks, month = 12, year = 1993)
+        assertEquals(1, dec1993.size)
+        assertEquals("1993-12-18", dec1993.first().dateKey)
+    }
+
+    @Test
+    fun availableYears_returnsContinuousDescendingRangeFromCurrentTo1950() {
+        val years = SpectrumTimelineLogic.availableYears(currentYear = 2026)
+
+        assertEquals(2026, years.first())
+        assertEquals(1950, years.last())
+        assertEquals(77, years.size)
+        assertTrue(years.contains(2020))
+        assertTrue(years.contains(1993))
+        for (i in 0 until years.lastIndex) {
+            assertEquals(years[i] - 1, years[i + 1])
+        }
+    }
 }

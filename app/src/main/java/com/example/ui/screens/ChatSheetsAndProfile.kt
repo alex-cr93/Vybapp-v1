@@ -197,6 +197,7 @@ fun ContactProfileSheet(
     // Visitor Espectro VYB state (server-filtered by visibility: public + authorized close_circle)
     val availableYears = remember { spectrumViewModel.availableYears() }
     var visitorYear by remember(contactUid) { mutableIntStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
+    var visitorMonth by remember(contactUid) { mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH) + 1) }
     var visitorFilter by remember(contactUid) { mutableStateOf(SpectrumFilter.ALL) }
     var visitorCompactView by remember(contactUid) { mutableStateOf(false) }
     val visitorMemoriesFlow = remember(contactUid, visitorYear) {
@@ -440,6 +441,7 @@ fun ContactProfileSheet(
                         EspectroVybSection(
                             isOwner = false,
                             selectedYear = visitorYear,
+                            selectedMonth = visitorMonth,
                             availableYears = availableYears,
                             selectedFilter = visitorFilter,
                             isCompactView = visitorCompactView,
@@ -449,6 +451,7 @@ fun ContactProfileSheet(
                             inlineAudioState = inlineAudioState,
                             loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
                             onSelectYear = { visitorYear = it },
+                            onSelectMonth = { visitorMonth = it },
                             onSelectFilter = { visitorFilter = it },
                             onToggleCompactView = { visitorCompactView = !visitorCompactView },
                             onUploadClick = {},

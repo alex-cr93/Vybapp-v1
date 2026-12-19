@@ -1447,7 +1447,7 @@ class CallViewModel(
     private fun startRingingTimeout(callId: String, isGroup: Boolean) {
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = viewModelScope.launch {
-            delay(45_000L)
+            delay(60_000L)
             val current = _activeCall.value
             val timedOutSession = current.session
             if (timedOutSession?.id == callId && !current.isConnected && timedOutSession.status == "ringing") {

@@ -108,6 +108,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun EspectroUploadBottomSheet(
     defaultYear: Int,
+    defaultMonth: Int = Calendar.getInstance().get(Calendar.MONTH) + 1,
     closeCircleCount: Int,
     isUploading: Boolean,
     uploadProgress: Float,
@@ -151,11 +152,20 @@ fun EspectroUploadBottomSheet(
     var isPlayingReview by remember { mutableStateOf(false) }
     var audioPermissionDenied by remember { mutableStateOf(false) }
 
-    // Date (defaults to today in defaultYear if same year, else current calendar day)
+    // Date defaults to the active Espectro VYB month & year (supports 1950..2100)
     val nowCal = remember { Calendar.getInstance() }
-    var pickedYear by remember { mutableIntStateOf(defaultYear) }
-    var pickedMonth by remember { mutableIntStateOf(nowCal.get(Calendar.MONTH) + 1) }
-    var pickedDay by remember { mutableIntStateOf(nowCal.get(Calendar.DAY_OF_MONTH)) }
+    val safeInitialYear = defaultYear.coerceIn(SpectrumTimelineLogic.MIN_YEAR, SpectrumTimelineLogic.MAX_YEAR)
+    val safeInitialMonth = defaultMonth.coerceIn(1, 12)
+    val maxDayInInitialMonth = remember(safeInitialYear, safeInitialMonth) {
+        Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.YEAR, safeInitialYear)
+            set(Calendar.MONTH, safeInitialMonth - 1)
+        }.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+    var pickedYear by remember { mutableIntStateOf(safeInitialYear) }
+    var pickedMonth by remember { mutableIntStateOf(safeInitialMonth) }
+    var pickedDay by remember { mutableIntStateOf(nowCal.get(Calendar.DAY_OF_MONTH).coerceIn(1, maxDayInInitialMonth)) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     var selectedVisibility by remember { mutableStateOf(SpectrumVisibility.PUBLIC) }
@@ -742,7 +752,8 @@ fun EspectroUploadBottomSheet(
                 Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
                     set(pickedYear, (pickedMonth - 1).coerceIn(0, 11), pickedDay.coerceIn(1, 28), 12, 0, 0)
                 }.timeInMillis
-            }
+            },
+            yearRange = SpectrumTimelineLogic.MIN_YEAR..SpectrumTimelineLogic.MAX_YEAR
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
@@ -753,7 +764,10 @@ fun EspectroUploadBottomSheet(
                             val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
                                 timeInMillis = millis
                             }
-                            pickedYear = cal.get(Calendar.YEAR)
+                            pickedYear = cal.get(Calendar.YEAR).coerceIn(
+                                SpectrumTimelineLogic.MIN_YEAR,
+                                SpectrumTimelineLogic.MAX_YEAR
+                            )
                             pickedMonth = cal.get(Calendar.MONTH) + 1
                             pickedDay = cal.get(Calendar.DAY_OF_MONTH)
                         }

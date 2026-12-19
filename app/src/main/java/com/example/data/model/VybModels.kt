@@ -441,7 +441,6 @@ data class ChatMessage(
 
 object MessageUnlockType {
     const val NONE = "NONE"
-    const val INVISIBLE_INK = "INVISIBLE_INK"
     const val TIME = "TIME"
     const val LOCATION = "LOCATION"
     const val TIME_AND_LOCATION = "TIME_AND_LOCATION"
@@ -461,8 +460,6 @@ data class MessageUnlockConfig(
     @get:PropertyName("isUnlocked")
     val isUnlocked: Boolean = false
 ) {
-    fun isInvisibleInk(): Boolean = type == MessageUnlockType.INVISIBLE_INK
-
     fun isKeyLocked(): Boolean =
         type == MessageUnlockType.TIME ||
             type == MessageUnlockType.LOCATION ||
