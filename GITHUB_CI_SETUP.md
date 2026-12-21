@@ -32,6 +32,7 @@ Ve a **GitHub → Tu repositorio → Settings → Secrets and variables → Acti
 
 ### Secretos opcionales recomendados
 - **`MAPS_API_KEY`**: clave de Google Maps para mapas en vivo.
+- **`TURN_CREDENTIALS_URL`** *(recomendado para llamadas 4G/5G con Metered.ca)*: pega directamente tu URL de credenciales de **Metered.ca** (`https://<tu-app>.metered.live/api/v1/turn/credentials?apiKey=...`). También puedes usar las 3 variables estáticas **`TURN_SERVER_URLS`**, **`TURN_USERNAME`** y **`TURN_CREDENTIAL`** de Metered.ca (o como alternativa opcional, `CLOUDFLARE_TURN_KEY_ID` + `CLOUDFLARE_TURN_API_TOKEN`).
 - **`RECAPTCHA_SITE_KEY`**: opcional si usas reCAPTCHA Enterprise en Release (si no está definido, Release usa **Play Integrity** automáticamente al registrar el SHA-256 en Firebase App Check).
 - **`FIREBASE_APPCHECK_DEBUG_TOKEN`**: solo necesario si ejecutas manualmente una compilación `debug` puntual desde `workflow_dispatch`.
 - **`FIREBASE_SERVICE_ACCOUNT`** *(recomendado, sin necesidad de computadora)*: para desplegar automáticamente las Cloud Functions de notificaciones push instantáneas (`.github/workflows/deploy-functions.yml`). Desde el navegador del teléfono abre **Firebase Console → Configuración del proyecto → Cuentas de servicio → Generar nueva clave privada**, abre el archivo `.json` descargado, copia todo su contenido y pégalo en GitHub Secrets como `FIREBASE_SERVICE_ACCOUNT`.
@@ -45,7 +46,7 @@ Ve a **GitHub → Tu repositorio → Settings → Secrets and variables → Acti
 2. **Bloqueo estricto de SHA-1 antes y después de compilar:**
    - Pre-build: valida alias `upload`, compara SHA-1 contra `EXPECTED_SHA1` y verifica paridad con `app/google-services.json`.
    - Post-build: verifica la APK final con **`apksigner verify --print-certs`** (esquemas v1, v2 y v3) y `keytool` antes de subir el artefacto.
-3. **`versionCode` siempre creciente:** Cada ejecución de GitHub Actions asigna automáticamente `versionCode = 100 + github.run_number` y `versionName = 1.2.<run_number>`, permitiendo actualizaciones directas (*in-place*) sin desinstalar.
+3. **`versionCode` siempre creciente:** Cada ejecución de GitHub Actions asigna automáticamente `versionCode = 100 + github.run_number` y `versionName = 1.3.<n>` (empezando en `1.3.1` y subiendo a `1.3.2`, `1.3.3`...), permitiendo actualizaciones directas (*in-place*) sin desinstalar.
 4. **Verificación en el teléfono:**
    - En **Perfil → Configuración → Firma y compilación**, puedes ver y copiar el **SHA-1**, **SHA-256**, **variante (`Release` / `Debug`)** y **`versionCode`** de la APK instalada.
    - Si alguna vez la app instalada tiene una firma distinta (por ejemplo, al migrar por primera y única vez desde una APK `Debug` vieja a tu nueva APK `Release`), desinstala esa única versión vieja e instala la nueva `vyb-release`. De ahí en adelante **todas las actualizaciones se instalarán directamente encima**.

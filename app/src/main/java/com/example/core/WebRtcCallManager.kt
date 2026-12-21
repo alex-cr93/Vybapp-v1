@@ -126,7 +126,13 @@ class WebRtcCallManager(
                 turnUsername = BuildConfig.TURN_USERNAME,
                 turnCredential = BuildConfig.TURN_CREDENTIAL
             )
-            val descriptors = mergeIceServerDescriptors(staticDescriptors, dynamicIceServers)
+            val dynamicAuthFailed = dynamicIceServers.isEmpty() &&
+                CloudflareTurnClient.lastStatus() == CloudflareTurnStatus.AUTH_ERROR
+            val descriptors = mergeIceServerDescriptors(
+                baseDescriptors = staticDescriptors,
+                dynamicDescriptors = dynamicIceServers,
+                skipStaticCloudflareTurn = dynamicAuthFailed
+            )
             configuredHasTurn = hasTurnServer(descriptors)
             val iceServers = descriptors.toPeerConnectionIceServers()
             rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
@@ -709,6 +715,7 @@ class WebRtcCallManager(
 
     companion object {
         val DEFAULT_STUN_URLS: List<String> = listOf(
+            "stun:stun.relay.metered.ca:80",
             "stun:stun.l.google.com:19302",
             "stun:stun1.l.google.com:19302",
             "stun:stun2.l.google.com:19302",
@@ -739,14 +746,37 @@ class WebRtcCallManager(
                     it.uri.startsWith("turns:", ignoreCase = true)
             }
 
+        fun isCloudflareTurnUri(uri: String): Boolean {
+            val lower = uri.trim().lowercase()
+            return (lower.startsWith("turn:") || lower.startsWith("turns:")) &&
+                lower.contains("cloudflare.com")
+        }
+
         fun mergeIceServerDescriptors(
             baseDescriptors: List<IceServerDescriptor>,
-            dynamicDescriptors: List<IceServerDescriptor>
+            dynamicDescriptors: List<IceServerDescriptor>,
+            skipStaticCloudflareTurn: Boolean = false
         ): List<IceServerDescriptor> {
-            if (dynamicDescriptors.isEmpty()) return baseDescriptors
+            val hasDynamicCloudflareTurn = dynamicDescriptors.any { isCloudflareTurnUri(it.uri) }
+            val filteredBase = if (hasDynamicCloudflareTurn || skipStaticCloudflareTurn) {
+                baseDescriptors.filterNot { isCloudflareTurnUri(it.uri) }
+            } else {
+                baseDescriptors
+            }
+            if (dynamicDescriptors.isEmpty()) return filteredBase
+
+            val dynamicTurn = dynamicDescriptors.filter {
+                it.uri.startsWith("turn:", ignoreCase = true) ||
+                    it.uri.startsWith("turns:", ignoreCase = true)
+            }
+            val dynamicStun = dynamicDescriptors.filterNot {
+                it.uri.startsWith("turn:", ignoreCase = true) ||
+                    it.uri.startsWith("turns:", ignoreCase = true)
+            }
+            val ordered = dynamicTurn + filteredBase + dynamicStun
             val combined = mutableListOf<IceServerDescriptor>()
             val seen = mutableSetOf<String>()
-            (baseDescriptors + dynamicDescriptors).forEach { desc ->
+            ordered.forEach { desc ->
                 val key = "${desc.uri.trim().lowercase()}|${desc.username.orEmpty()}"
                 if (seen.add(key)) {
                     combined.add(desc)
@@ -754,6 +784,8 @@ class WebRtcCallManager(
             }
             return combined
         }
+
+        private val BARE_HOST_PORT_REGEX = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}:\\d{2,5}$")
 
         fun parseIceServerDescriptors(
             turnUrlsRaw: String,
@@ -770,25 +802,46 @@ class WebRtcCallManager(
             val customUris = turnUrlsRaw
                 .split(',', ';', '\n')
                 .map { it.trim() }
-                .filter { uri ->
-                    uri.startsWith("turn:", ignoreCase = true) ||
-                        uri.startsWith("turns:", ignoreCase = true) ||
-                        uri.startsWith("stun:", ignoreCase = true) ||
-                        uri.startsWith("stuns:", ignoreCase = true)
+                .mapNotNull { raw ->
+                    when {
+                        raw.startsWith("turn:", ignoreCase = true) ||
+                            raw.startsWith("turns:", ignoreCase = true) ||
+                            raw.startsWith("stun:", ignoreCase = true) ||
+                            raw.startsWith("stuns:", ignoreCase = true) -> raw
+                        cleanUser != null && cleanPass != null && BARE_HOST_PORT_REGEX.matches(raw) ->
+                            "turn:$raw"
+                        else -> null
+                    }
                 }
                 .distinct()
 
+            val expandedTurnUris = linkedSetOf<String>()
             customUris.forEach { uri ->
                 val isTurn = uri.startsWith("turn:", ignoreCase = true) ||
                     uri.startsWith("turns:", ignoreCase = true)
                 if (isTurn) {
-                    result.add(
-                        IceServerDescriptor(
-                            uri = uri,
-                            username = cleanUser,
-                            credential = cleanPass
+                    if (expandedTurnUris.add(uri)) {
+                        result.add(
+                            IceServerDescriptor(
+                                uri = uri,
+                                username = cleanUser,
+                                credential = cleanPass
+                            )
                         )
-                    )
+                    }
+                    // For bare turn:host:port (like ExpressTURN), also add TCP fallback for strict 4G/5G NATs.
+                    if (uri.startsWith("turn:", ignoreCase = true) && !uri.contains("?transport=", ignoreCase = true)) {
+                        val tcpUri = if (uri.contains('?')) "$uri&transport=tcp" else "$uri?transport=tcp"
+                        if (expandedTurnUris.add(tcpUri)) {
+                            result.add(
+                                IceServerDescriptor(
+                                    uri = tcpUri,
+                                    username = cleanUser,
+                                    credential = cleanPass
+                                )
+                            )
+                        }
+                    }
                 } else if (result.none { it.uri.equals(uri, ignoreCase = true) }) {
                     result.add(IceServerDescriptor(uri = uri))
                 }

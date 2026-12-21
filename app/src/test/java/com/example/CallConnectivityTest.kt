@@ -229,4 +229,140 @@ class CallConnectivityTest {
         assertTrue(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "https://turn.example.workers.dev", keyId = "", apiToken = ""))
         assertFalse(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "", keyId = "onlyKey", apiToken = ""))
     }
+
+    @Test
+    fun cloudflareTurnHardening_buildsUserAgentPrioritizesDynamicTurnAndFiltersStaleStaticTurn() {
+        assertEquals("VYB-Android/1.3.1", CloudflareTurnClient.buildUserAgent("1.3.1"))
+        assertEquals("VYB-Android/1.3.1", CloudflareTurnClient.buildUserAgent("   "))
+
+        val baseWithStaleCloudflare = WebRtcCallManager.parseIceServerDescriptors(
+            turnUrlsRaw = "turn:turn.cloudflare.com:3478?transport=udp, turns:turn.cloudflare.com:443?transport=tcp",
+            turnUsername = "expired_static_user",
+            turnCredential = "expired_static_pass"
+        )
+        val freshDynamic = CloudflareTurnClient.parseCloudflareIceServersJson(
+            """
+            {
+              "iceServers": [
+                {
+                  "urls": [
+                    "turn:turn.cloudflare.com:3478?transport=udp",
+                    "turns:turn.cloudflare.com:443?transport=tcp"
+                  ],
+                  "username": "fresh_ephemeral_user",
+                  "credential": "fresh_ephemeral_pass"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val mergedSuccess = WebRtcCallManager.mergeIceServerDescriptors(
+            baseDescriptors = baseWithStaleCloudflare,
+            dynamicDescriptors = freshDynamic,
+            skipStaticCloudflareTurn = false
+        )
+        assertTrue(mergedSuccess.first().uri.startsWith("turn"))
+        assertEquals("fresh_ephemeral_user", mergedSuccess.first().username)
+        assertTrue(mergedSuccess.none { it.username == "expired_static_user" })
+        assertTrue(WebRtcCallManager.hasTurnServer(mergedSuccess))
+
+        val mergedOnAuthError = WebRtcCallManager.mergeIceServerDescriptors(
+            baseDescriptors = baseWithStaleCloudflare,
+            dynamicDescriptors = emptyList(),
+            skipStaticCloudflareTurn = true
+        )
+        assertTrue(mergedOnAuthError.none { it.uri.contains("turn.cloudflare.com", ignoreCase = true) })
+        assertFalse(WebRtcCallManager.hasTurnServer(mergedOnAuthError))
+
+        val authErrorMsg = CallViewModel.buildCallFailureMessage(
+            hasTurnConfigured = false,
+            turnAuthFailed = true
+        )
+        assertTrue(authErrorMsg.contains("Cloudflare", ignoreCase = true))
+        assertTrue(authErrorMsg.contains("token", ignoreCase = true))
+    }
+
+    @Test
+    fun meteredTurnSupport_detectsGetMethodParsesMeteredJsonAndPrioritizesStaticMetered() {
+        assertEquals(
+            "GET",
+            CloudflareTurnClient.resolveHttpMethod("https://vybapp.metered.live/api/v1/turn/credentials?apiKey=test123")
+        )
+        assertEquals(
+            "POST",
+            CloudflareTurnClient.resolveHttpMethod("https://rtc.live.cloudflare.com/v1/turn/keys/abc/credentials/generate-ice-servers")
+        )
+
+        val meteredJson = """
+            [
+              { "urls": "stun:stun.relay.metered.ca:80" },
+              { "urls": "turn:global.relay.metered.ca:80", "username": "m_user", "credential": "m_pass" },
+              { "urls": "turn:global.relay.metered.ca:80?transport=tcp", "username": "m_user", "credential": "m_pass" },
+              { "urls": "turn:global.relay.metered.ca:443", "username": "m_user", "credential": "m_pass" },
+              { "urls": "turns:global.relay.metered.ca:443?transport=tcp", "username": "m_user", "credential": "m_pass" }
+            ]
+        """.trimIndent()
+        val parsed = CloudflareTurnClient.parseCloudflareIceServersJson(meteredJson)
+        assertEquals(5, parsed.size)
+        assertTrue(WebRtcCallManager.hasTurnServer(parsed))
+        assertNull(parsed.first { it.uri.startsWith("stun:") }.username)
+        val turnRelays = parsed.filter { it.uri.startsWith("turn") }
+        assertEquals(4, turnRelays.size)
+        assertTrue(turnRelays.all { it.username == "m_user" && it.credential == "m_pass" })
+
+        assertTrue(
+            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
+                proxyUrl = "",
+                staticTurnUrls = "turn:global.relay.metered.ca:80,turns:global.relay.metered.ca:443?transport=tcp",
+                staticUsername = "m_user",
+                staticCredential = "m_pass"
+            )
+        )
+        assertFalse(
+            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
+                proxyUrl = "https://vybapp.metered.live/api/v1/turn/credentials?apiKey=test123",
+                staticTurnUrls = "turn:global.relay.metered.ca:80",
+                staticUsername = "m_user",
+                staticCredential = "m_pass"
+            )
+        )
+        assertFalse(
+            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
+                proxyUrl = "",
+                staticTurnUrls = "turn:turn.cloudflare.com:3478",
+                staticUsername = "cf_old",
+                staticCredential = "cf_old"
+            )
+        )
+    }
+
+    @Test
+    fun expressTurnSupport_normalizesBareHostPortAddsTcpFallbackAndSkipsCloudflare() {
+        val descriptors = WebRtcCallManager.parseIceServerDescriptors(
+            turnUrlsRaw = "free.expressturn.com:3478",
+            turnUsername = "et_user",
+            turnCredential = "et_pass"
+        )
+        val turnEntries = descriptors.filter { it.uri.startsWith("turn:", ignoreCase = true) }
+        assertEquals(
+            listOf(
+                "turn:free.expressturn.com:3478",
+                "turn:free.expressturn.com:3478?transport=tcp"
+            ),
+            turnEntries.map { it.uri }
+        )
+        assertTrue(turnEntries.all { it.username == "et_user" && it.credential == "et_pass" })
+        assertTrue(
+            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
+                proxyUrl = "",
+                staticTurnUrls = "free.expressturn.com:3478",
+                staticUsername = "et_user",
+                staticCredential = "et_pass"
+            )
+        )
+    }
 }
+
+
+

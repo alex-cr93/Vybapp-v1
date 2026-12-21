@@ -131,7 +131,7 @@ android {
     val resolvedVersionName = (
       providers.environmentVariable("VYB_VERSION_NAME").orNull
         ?: providers.gradleProperty("VYB_VERSION_NAME").orNull
-      )?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.46"
+      )?.trim()?.takeIf { it.isNotEmpty() } ?: "1.3.1"
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
 

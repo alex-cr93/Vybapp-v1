@@ -392,6 +392,15 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
             "Main CI workflow must require EXPECTED_SHA1 in Release mode",
             mainWorkflow.contains("BLOQUEO DE SHA-1 REQUERIDO EN RELEASE")
         )
+        assertTrue(
+            "Main CI workflow must forward Cloudflare TURN secrets into .env",
+            mainWorkflow.contains("CLOUDFLARE_TURN_KEY_ID") &&
+                mainWorkflow.contains("CLOUDFLARE_TURN_API_TOKEN")
+        )
+        assertTrue(
+            "Main CI workflow must compute auto-incrementing 1.3.x versionName",
+            mainWorkflow.contains("1.3.\${PATCH_NUMBER}")
+        )
 
         val keystoreWorkflow = File(projectRoot, ".github/workflows/generate-release-keystore.yml")
         assertTrue("Expected one-time keystore workflow", keystoreWorkflow.exists())
@@ -403,6 +412,7 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
 
         val gradleText = File(projectRoot, "app/build.gradle.kts").readText()
         assertTrue(gradleText.contains("VYB_VERSION_CODE"))
+        assertTrue(gradleText.contains("\"1.3.1\""))
         assertTrue(gradleText.contains("signingConfig = signingConfigs.getByName(\"release\")"))
         assertTrue(gradleText.contains("signingConfig = signingConfigs.getByName(\"debugConfig\")"))
     }

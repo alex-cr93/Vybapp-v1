@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.CallLogOutcome
 import com.example.core.CloudflareTurnClient
+import com.example.core.CloudflareTurnStatus
 import com.example.core.IceServerDescriptor
 import com.example.core.WebRtcCallManager
 import com.example.data.model.CallSession
@@ -1165,10 +1166,14 @@ class CallViewModel(
             disconnectGraceJob?.cancel()
             disconnectGraceJob = null
             val hasTurn = webRtcManager?.hasConfiguredTurnServers() == true
+            val turnAuthFailed = CloudflareTurnClient.lastStatus() == CloudflareTurnStatus.AUTH_ERROR
             _activeCall.update {
                 it.copy(
                     connectionPhase = CallConnectionPhase.FAILED,
-                    errorMessage = buildCallFailureMessage(hasTurnConfigured = hasTurn)
+                    errorMessage = buildCallFailureMessage(
+                        hasTurnConfigured = hasTurn,
+                        turnAuthFailed = turnAuthFailed
+                    )
                 )
             }
         }
@@ -1724,11 +1729,17 @@ class CallViewModel(
         private const val CONNECTING_WATCHDOG_MS = 14_000L
         private const val DISCONNECT_GRACE_MS = 3_500L
 
-        fun buildCallFailureMessage(hasTurnConfigured: Boolean): String =
-            if (hasTurnConfigured) {
-                "No se pudo conectar la llamada. Revisa tu señal o toca Reintentar conexión."
-            } else {
-                "No se pudo conectar entre redes distintas (Wi-Fi / datos móviles). Configura un servidor TURN en Secretos para cruzar redes móviles o toca Reintentar."
+        fun buildCallFailureMessage(
+            hasTurnConfigured: Boolean,
+            turnAuthFailed: Boolean = false
+        ): String =
+            when {
+                hasTurnConfigured ->
+                    "No se pudo conectar la llamada. Revisa tu señal o toca Reintentar conexión."
+                turnAuthFailed ->
+                    "El servidor TURN rechazó el token o la credencial (401/403). Verifica tus secretos TURN (Metered o Cloudflare) y vuelve a compilar."
+                else ->
+                    "No se pudo conectar entre redes distintas (Wi-Fi / datos móviles). Configura un servidor TURN en Secretos para cruzar redes móviles o toca Reintentar."
             }
 
         fun resolvePeerIceTransition(
