@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.CallLogOutcome
+import com.example.core.CloudflareTurnClient
+import com.example.core.IceServerDescriptor
 import com.example.core.WebRtcCallManager
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.SurfaceViewRenderer
@@ -112,6 +115,8 @@ class CallViewModel(
     private var pendingDirectOfferAnswer = false
     private var directReconnectAttempt = 0
     private var directRestartInFlight = false
+    @Volatile
+    private var callSessionGeneration = 0L
 
     private val _historyRetryTrigger = MutableStateFlow(0)
     private val _olderCalls = MutableStateFlow<List<CallSession>>(emptyList())
@@ -229,6 +234,11 @@ class CallViewModel(
     }
 
     init {
+        if (CloudflareTurnClient.isDynamicTurnConfigured()) {
+            viewModelScope.launch {
+                CloudflareTurnClient.fetchDynamicIceServers(customIdentifier = currentUserId)
+            }
+        }
         viewModelScope.launch {
             callHistoryState.collect { state ->
                 if (state is UiState.Success) {
@@ -373,10 +383,7 @@ class CallViewModel(
                 _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
-        manager.initialize(enableVideo = isVideo)
-        webRtcManager = manager
-        observeManagerRemoteTracks(manager)
-
+        val attemptGen = callSessionGeneration
         _activeCall.value = ActiveCallUiState(
             session = CallSession(
                 callerId = currentUserId,
@@ -395,47 +402,89 @@ class CallViewModel(
             isSpeakerOn = isVideo
         )
 
-        manager.createOffer { offerSdp ->
-            viewModelScope.launch {
-                val res = callRepository.createOutgoingCall(
-                    caller = caller,
-                    calleeUid = calleeUid,
-                    calleeName = calleeName,
-                    calleeAvatar = calleeAvatar,
-                    callType = if (isVideo) "video" else "audio",
-                    offerSdp = offerSdp
-                )
-                if (res.isSuccess) {
-                    val callId = res.getOrThrow()
-                    val buffered = synchronized(localIceLock) {
-                        createdCallId = callId
-                        val copy = pendingLocalIce.toList()
-                        pendingLocalIce.clear()
-                        copy
+        viewModelScope.launch {
+            val dynamicIce = resolveDynamicIceServersForCall()
+            if (attemptGen != callSessionGeneration) {
+                manager.release()
+                return@launch
+            }
+            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            if (!initialized) {
+                manager.release()
+                _activeCall.update {
+                    it.copy(
+                        connectionPhase = CallConnectionPhase.FAILED,
+                        errorMessage = "No se pudo iniciar el micrófono o la cámara. Verifica los permisos e intenta de nuevo."
+                    )
+                }
+                return@launch
+            }
+            webRtcManager = manager
+            observeManagerRemoteTracks(manager)
+
+            manager.createOffer(
+                onFailure = { errMsg ->
+                    if (attemptGen == callSessionGeneration) {
+                        _activeCall.update {
+                            it.copy(
+                                connectionPhase = CallConnectionPhase.FAILED,
+                                errorMessage = errMsg
+                            )
+                        }
+                        cleanupWebRtc()
                     }
-                    _activeCall.update { current ->
-                        current.copy(session = current.session?.copy(id = callId, offerSdp = offerSdp))
+                }
+            ) { offerSdp ->
+                viewModelScope.launch {
+                    if (attemptGen != callSessionGeneration) return@launch
+                    val res = callRepository.createOutgoingCall(
+                        caller = caller,
+                        calleeUid = calleeUid,
+                        calleeName = calleeName,
+                        calleeAvatar = calleeAvatar,
+                        callType = if (isVideo) "video" else "audio",
+                        offerSdp = offerSdp
+                    )
+                    if (res.isSuccess) {
+                        val callId = res.getOrThrow()
+                        if (attemptGen != callSessionGeneration) {
+                            // User cancelled while createOutgoingCall was in flight — prevent zombie ringing doc.
+                            callRepository.updateCallStatus(callId, "missed", 0L)
+                            return@launch
+                        }
+                        val buffered = synchronized(localIceLock) {
+                            createdCallId = callId
+                            val copy = pendingLocalIce.toList()
+                            pendingLocalIce.clear()
+                            copy
+                        }
+                        _activeCall.update { current ->
+                            current.copy(session = current.session?.copy(id = callId, offerSdp = offerSdp))
+                        }
+                        // Start listening for callee's answer and ICE immediately before flushing local ICE concurrently.
+                        observeDirectCallSignaling(callId)
+                        startRingingTimeout(callId, isGroup = false)
+                        buffered.forEach { candidate ->
+                            viewModelScope.launch {
+                                callRepository.pushIceCandidate(
+                                    callId = callId,
+                                    participantUids = tempParticipants,
+                                    sdpMid = candidate.sdpMid ?: "",
+                                    sdpMLineIndex = candidate.sdpMLineIndex,
+                                    sdpCandidate = candidate.sdp,
+                                    targetUid = calleeUid
+                                )
+                            }
+                        }
+                    } else if (attemptGen == callSessionGeneration) {
+                        _activeCall.update {
+                            it.copy(
+                                connectionPhase = CallConnectionPhase.FAILED,
+                                errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Error al llamar."
+                            )
+                        }
+                        cleanupWebRtc()
                     }
-                    buffered.forEach { candidate ->
-                        callRepository.pushIceCandidate(
-                            callId = callId,
-                            participantUids = tempParticipants,
-                            sdpMid = candidate.sdpMid ?: "",
-                            sdpMLineIndex = candidate.sdpMLineIndex,
-                            sdpCandidate = candidate.sdp,
-                            targetUid = calleeUid
-                        )
-                    }
-                    observeDirectCallSignaling(callId)
-                    startRingingTimeout(callId, isGroup = false)
-                } else {
-                    _activeCall.update {
-                        it.copy(
-                            connectionPhase = CallConnectionPhase.FAILED,
-                            errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Error al llamar."
-                        )
-                    }
-                    cleanupWebRtc()
                 }
             }
         }
@@ -496,10 +545,7 @@ class CallViewModel(
                 _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
-        manager.initialize(enableVideo = isVideo)
-        webRtcManager = manager
-        observeManagerRemoteTracks(manager)
-
+        val attemptGen = callSessionGeneration
         _activeCall.value = ActiveCallUiState(
             session = CallSession(
                 callerId = currentUserId,
@@ -522,6 +568,25 @@ class CallViewModel(
         )
 
         viewModelScope.launch {
+            val dynamicIce = resolveDynamicIceServersForCall()
+            if (attemptGen != callSessionGeneration) {
+                manager.release()
+                return@launch
+            }
+            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            if (!initialized) {
+                manager.release()
+                _activeCall.update {
+                    it.copy(
+                        connectionPhase = CallConnectionPhase.FAILED,
+                        errorMessage = "No se pudo iniciar el micrófono o la cámara para la llamada grupal."
+                    )
+                }
+                return@launch
+            }
+            webRtcManager = manager
+            observeManagerRemoteTracks(manager)
+
             val res = callRepository.createGroupCall(
                 caller = caller,
                 chatId = chat.id,
@@ -531,6 +596,10 @@ class CallViewModel(
             )
             if (res.isSuccess) {
                 val callId = res.getOrThrow()
+                if (attemptGen != callSessionGeneration) {
+                    callRepository.leaveOrEndGroupCall(callId, 0L)
+                    return@launch
+                }
                 val buffered = synchronized(localIceLock) {
                     createdCallId = callId
                     val copy = pendingLocalIce.toList()
@@ -540,19 +609,21 @@ class CallViewModel(
                 _activeCall.update { current ->
                     current.copy(session = current.session?.copy(id = callId))
                 }
-                buffered.forEach { (peerUid, cand) ->
-                    callRepository.pushIceCandidate(
-                        callId = callId,
-                        participantUids = participants,
-                        sdpMid = cand.sdpMid ?: "",
-                        sdpMLineIndex = cand.sdpMLineIndex,
-                        sdpCandidate = cand.sdp,
-                        targetUid = peerUid
-                    )
-                }
                 observeGroupCallSignaling(callId, participants)
                 startRingingTimeout(callId, isGroup = true)
-            } else {
+                buffered.forEach { (peerUid, cand) ->
+                    viewModelScope.launch {
+                        callRepository.pushIceCandidate(
+                            callId = callId,
+                            participantUids = participants,
+                            sdpMid = cand.sdpMid ?: "",
+                            sdpMLineIndex = cand.sdpMLineIndex,
+                            sdpCandidate = cand.sdp,
+                            targetUid = peerUid
+                        )
+                    }
+                }
+            } else if (attemptGen == callSessionGeneration) {
                 _activeCall.update {
                     it.copy(
                         connectionPhase = CallConnectionPhase.FAILED,
@@ -595,10 +666,7 @@ class CallViewModel(
                 _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
-        manager.initialize(enableVideo = isVideo)
-        webRtcManager = manager
-        observeManagerRemoteTracks(manager)
-
+        val attemptGen = callSessionGeneration
         val hasOtherActive = session.activeParticipantUids.any { it != currentUserId }
         _activeCall.value = ActiveCallUiState(
             session = session.copy(
@@ -612,9 +680,28 @@ class CallViewModel(
         )
 
         viewModelScope.launch {
+            val dynamicIce = resolveDynamicIceServersForCall()
+            if (attemptGen != callSessionGeneration) {
+                manager.release()
+                return@launch
+            }
+            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            if (!initialized) {
+                manager.release()
+                _activeCall.update {
+                    it.copy(
+                        connectionPhase = CallConnectionPhase.FAILED,
+                        errorMessage = "No se pudo inicializar audio o video para unirte a la llamada."
+                    )
+                }
+                return@launch
+            }
+            webRtcManager = manager
+            observeManagerRemoteTracks(manager)
+
             callRepository.joinGroupCall(callId)
+            observeGroupCallSignaling(callId, session.participantUids)
         }
-        observeGroupCallSignaling(callId, session.participantUids)
     }
 
     fun acceptIncomingCallById(context: Context, callId: String) {
@@ -680,10 +767,7 @@ class CallViewModel(
                 _activeCall.update { it.copy(errorMessage = msg) }
             }
         )
-        manager.initialize(enableVideo = isVideo)
-        webRtcManager = manager
-        observeManagerRemoteTracks(manager)
-
+        val attemptGen = callSessionGeneration
         _activeCall.update {
             it.copy(
                 isIncoming = false,
@@ -696,32 +780,84 @@ class CallViewModel(
             )
         }
 
-        val offerSdp = session.offerSdp
-        if (!offerSdp.isNullOrBlank()) {
-            answerDirectOffer(session.id, offerSdp)
-        } else {
-            pendingDirectOfferAnswer = true
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val dynamicIce = resolveDynamicIceServersForCall()
+            if (attemptGen != callSessionGeneration) {
+                manager.release()
+                return@launch
+            }
+            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            if (!initialized) {
+                manager.release()
+                _activeCall.update {
+                    it.copy(
+                        isIncoming = false,
+                        isConnected = false,
+                        connectionPhase = CallConnectionPhase.FAILED,
+                        isVideoEnabled = isVideo,
+                        isSpeakerOn = isVideo,
+                        errorMessage = "No se pudo iniciar el micrófono o la cámara para contestar."
+                    )
+                }
+                return@launch
+            }
+            webRtcManager = manager
+            observeManagerRemoteTracks(manager)
+
+            val offerSdp = session.offerSdp
+            if (!offerSdp.isNullOrBlank()) {
+                answerDirectOffer(session.id, offerSdp)
+            } else {
+                pendingDirectOfferAnswer = true
                 val freshOffer = callRepository.fetchCallById(session.id).getOrNull()?.offerSdp
-                if (!freshOffer.isNullOrBlank() && pendingDirectOfferAnswer && !directOfferAnswered) {
+                if (attemptGen == callSessionGeneration &&
+                    !freshOffer.isNullOrBlank() &&
+                    pendingDirectOfferAnswer &&
+                    !directOfferAnswered
+                ) {
                     answerDirectOffer(session.id, freshOffer)
                 }
             }
+            observeDirectCallSignaling(session.id)
+            startConnectionWatchdog(session.id)
         }
-        observeDirectCallSignaling(session.id)
-        startConnectionWatchdog(session.id)
+    }
+
+    private suspend fun resolveDynamicIceServersForCall(): List<IceServerDescriptor> {
+        val cached = CloudflareTurnClient.getCachedIceServers()
+        if (cached.isNotEmpty()) return cached
+        if (!CloudflareTurnClient.isDynamicTurnConfigured()) return emptyList()
+        return withTimeoutOrNull(2_500L) {
+            CloudflareTurnClient.fetchDynamicIceServers(customIdentifier = currentUserId)
+        }.orEmpty()
     }
 
     private fun answerDirectOffer(callId: String, offerSdp: String) {
         if (directOfferAnswered) return
         val manager = webRtcManager ?: return
+        val attemptGen = callSessionGeneration
         directOfferAnswered = true
         pendingDirectOfferAnswer = false
-        manager.handleRemoteOfferAndCreateAnswer(offerSdp) { answerSdp ->
+        manager.handleRemoteOfferAndCreateAnswer(
+            offerSdp = offerSdp,
+            onFailure = { errMsg ->
+                if (attemptGen == callSessionGeneration) {
+                    directOfferAnswered = false
+                    _activeCall.update {
+                        it.copy(
+                            connectionPhase = CallConnectionPhase.FAILED,
+                            errorMessage = errMsg
+                        )
+                    }
+                }
+            }
+        ) { answerSdp ->
             viewModelScope.launch {
+                if (attemptGen != callSessionGeneration) return@launch
                 val res = callRepository.answerCall(callId, answerSdp)
                 if (res.isFailure) {
                     Log.w(TAG, "Failed to publish answerCall for $callId", res.exceptionOrNull())
+                    directOfferAnswered = false
                     _activeCall.update {
                         it.copy(
                             connectionPhase = CallConnectionPhase.FAILED,
@@ -737,6 +873,15 @@ class CallViewModel(
         val state = _activeCall.value
         val session = state.session ?: return
         if (session.id.isBlank() || state.isIncoming) return
+        if (webRtcManager?.isReady() != true) {
+            _activeCall.update {
+                it.copy(
+                    connectionPhase = CallConnectionPhase.FAILED,
+                    errorMessage = "El motor de llamada no está activo. Cuelga y vuelve a llamar."
+                )
+            }
+            return
+        }
         directReconnectAttempt = 0
         directRestartInFlight = false
         peerReconnectAttempts.clear()
@@ -751,10 +896,12 @@ class CallViewModel(
             val activeRemotePeers = session.activeParticipantUids.filter { it != currentUserId }
             activeRemotePeers.forEach { peerUid ->
                 if (currentUserId < peerUid) {
+                    webRtcManager?.resetPeerConnectionForRetry(peerUid)
                     triggerGroupPeerIceRestart(session.id, session.participantUids, peerUid)
                 }
             }
         } else {
+            webRtcManager?.resetPeerConnectionForRetry()
             triggerDirectIceRestart(session.id, forceAsCurrentUser = true)
         }
     }
@@ -1017,10 +1164,11 @@ class CallViewModel(
             connectionWatchdogJob = null
             disconnectGraceJob?.cancel()
             disconnectGraceJob = null
+            val hasTurn = webRtcManager?.hasConfiguredTurnServers() == true
             _activeCall.update {
                 it.copy(
                     connectionPhase = CallConnectionPhase.FAILED,
-                    errorMessage = "No se pudo conectar la llamada. Revisa tu conexión o toca Reintentar."
+                    errorMessage = buildCallFailureMessage(hasTurnConfigured = hasTurn)
                 )
             }
         }
@@ -1037,10 +1185,28 @@ class CallViewModel(
         val peerUid = if (isCaller) session.calleeId else session.callerId
         val participants = session.participantUids.ifEmpty { listOf(session.callerId, session.calleeId) }
         val manager = webRtcManager ?: return
+        val attemptGen = callSessionGeneration
         directRestartInFlight = true
         Log.d(TAG, "Triggering direct ICE restart attempt=$directReconnectAttempt for call=$callId")
-        manager.createOffer(iceRestart = true) { restartOfferSdp ->
+        manager.createOffer(
+            iceRestart = true,
+            onFailure = { errMsg ->
+                directRestartInFlight = false
+                if (attemptGen == callSessionGeneration) {
+                    _activeCall.update {
+                        it.copy(
+                            connectionPhase = CallConnectionPhase.FAILED,
+                            errorMessage = errMsg
+                        )
+                    }
+                }
+            }
+        ) { restartOfferSdp ->
             viewModelScope.launch {
+                if (attemptGen != callSessionGeneration) {
+                    directRestartInFlight = false
+                    return@launch
+                }
                 val res = callRepository.upsertPeerSignal(
                     callId = callId,
                     participantUids = participants,
@@ -1506,6 +1672,7 @@ class CallViewModel(
     }
 
     private fun resetSignalingState() {
+        callSessionGeneration += 1L
         answerApplied = false
         directOfferAnswered = false
         pendingDirectOfferAnswer = false
@@ -1556,6 +1723,13 @@ class CallViewModel(
         const val MAX_RECONNECT_ATTEMPTS = 2
         private const val CONNECTING_WATCHDOG_MS = 14_000L
         private const val DISCONNECT_GRACE_MS = 3_500L
+
+        fun buildCallFailureMessage(hasTurnConfigured: Boolean): String =
+            if (hasTurnConfigured) {
+                "No se pudo conectar la llamada. Revisa tu señal o toca Reintentar conexión."
+            } else {
+                "No se pudo conectar entre redes distintas (Wi-Fi / datos móviles). Configura un servidor TURN en Secretos para cruzar redes móviles o toca Reintentar."
+            }
 
         fun resolvePeerIceTransition(
             currentPhase: CallConnectionPhase,

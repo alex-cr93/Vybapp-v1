@@ -85,6 +85,7 @@ data class SpectrumMemory(
     val caption: String? = null,
     val chapterTitle: String? = null,
     val viewCount: Long = 0L,
+    val viewerUids: List<String> = emptyList(),
     val reactions: Map<String, List<String>> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -92,6 +93,11 @@ data class SpectrumMemory(
     fun resolvedType(): SpectrumMemoryType = SpectrumMemoryType.fromKey(type)
     fun resolvedVisibility(): SpectrumVisibility = SpectrumVisibility.fromKey(visibility)
     fun isRestricted(): Boolean = resolvedVisibility() != SpectrumVisibility.PUBLIC
+    fun uniqueExternalViewCount(): Int =
+        viewerUids.asSequence()
+            .filter { it.isNotBlank() && it != ownerId }
+            .distinct()
+            .count()
 }
 
 @Immutable
@@ -244,7 +250,7 @@ object SpectrumTimelineLogic {
         val photos = memories.filter { it.resolvedType() == SpectrumMemoryType.PHOTO }
         val moments = memories.filter { it.resolvedType() == SpectrumMemoryType.MOMENT }
         val audios = memories.filter { it.resolvedType() == SpectrumMemoryType.AUDIO }
-        val totalViews = memories.sumOf { it.viewCount.coerceAtLeast(0L) }
+        val totalViews = memories.sumOf { it.uniqueExternalViewCount().toLong() }
         val monthCounts = memories.groupingBy { it.month.coerceIn(1, 12) }.eachCount()
         val busiestMonth = monthCounts.maxByOrNull { it.value }?.key
         return SpectrumYearRecap(
@@ -254,9 +260,9 @@ object SpectrumTimelineLogic {
             photoCount = photos.size,
             momentCount = moments.size,
             audioCount = audios.size,
-            topPhoto = photos.maxByOrNull { it.viewCount },
-            topMoment = moments.maxByOrNull { it.viewCount },
-            topAudio = audios.maxByOrNull { it.viewCount },
+            topPhoto = photos.maxByOrNull { it.uniqueExternalViewCount() },
+            topMoment = moments.maxByOrNull { it.uniqueExternalViewCount() },
+            topAudio = audios.maxByOrNull { it.uniqueExternalViewCount() },
             activeMonthsCount = monthCounts.size,
             busiestMonthLabel = busiestMonth?.let { spanishMonthFull(it) }
         )

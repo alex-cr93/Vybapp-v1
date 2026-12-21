@@ -1042,7 +1042,7 @@ fun EspectroYearRecapDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${mem.viewCount} ${if (mem.resolvedType() == SpectrumMemoryType.PHOTO) "vistas" else "reproducciones"}",
+                                        text = "${mem.uniqueExternalViewCount()} ${if (mem.resolvedType() == SpectrumMemoryType.PHOTO) "vistas" else "reproducciones"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = vybColors.secondaryText
                                     )

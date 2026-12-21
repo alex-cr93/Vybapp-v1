@@ -58,14 +58,16 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("password_sign_in_button").performScrollTo().assertIsEnabled()
         composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        composeTestRule.onNodeWithTag("google_sign_in_button")
-            .let { _ ->
-                org.junit.Assert.assertEquals(
-                    0,
-                    composeTestRule.onAllNodes(androidx.compose.ui.test.hasText("Continuar con Google")).fetchSemanticsNodes().size
-                )
-            }
-        composeTestRule.onNode(androidx.compose.ui.test.hasContentDescription("Continuar con Google")).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Continuar con Google", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("saved_password_credential_button").assertDoesNotExist()
+
+        // Expand SMS fallback on login tab and verify 8-digit Costa Rica phone enables SMS button
+        composeTestRule.onNodeWithTag("toggle_sms_login_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("send_sms_button").performScrollTo().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("phone_input").performScrollTo().performTextInput("88887777")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("send_sms_button").performScrollTo().assertIsEnabled()
 
         // Switch theme modes without crash
         composeTestRule.onNodeWithTag("theme_option_amoled").performScrollTo().performClick()
@@ -73,23 +75,14 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
         composeTestRule.onNodeWithTag("theme_option_light").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        // Switch between login and signup tabs
+        // Switch to Create Account tab: highlighted Google button + Email/Password form, no 4-step header or inline SMS
         composeTestRule.onNodeWithTag("auth_tab_1").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Crea tu cuenta VYB").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("registration_step_header").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("registration_step_header").assertDoesNotExist()
         composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        org.junit.Assert.assertEquals(
-            0,
-            composeTestRule.onAllNodes(androidx.compose.ui.test.hasText("Crear cuenta con Google")).fetchSemanticsNodes().size
-        )
-        composeTestRule.onNode(androidx.compose.ui.test.hasContentDescription("Crear cuenta con Google")).assertIsDisplayed()
-
-        // Enter 8-digit Costa Rica phone number enables SMS button
-        composeTestRule.onNodeWithTag("send_sms_button").performScrollTo().assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("phone_input").performScrollTo().performTextInput("88887777")
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("send_sms_button").performScrollTo().assertIsEnabled()
+        composeTestRule.onNodeWithTag("register_email_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("register_email_submit_button").performScrollTo().assertIsNotEnabled()
     }
 
     @Test
@@ -132,27 +125,19 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
             displayName = "Ana",
             username = "ab"
         )
-        org.junit.Assert.assertFalse(invalidIdentity.isIdentityStepValid)
+        org.junit.Assert.assertFalse(invalidIdentity.isIdentityValid)
+        org.junit.Assert.assertFalse(invalidIdentity.isFormValid)
 
         val validIdentity = com.example.data.model.RegistrationUiModel(
             displayName = "Ana María",
             username = "ana_cr",
             usernameAvailability = com.example.data.model.UsernameAvailability.AVAILABLE,
-            sinpeBank = "BAC Credomatic",
             phoneDigits = "88889999"
         )
-        org.junit.Assert.assertTrue(validIdentity.isIdentityStepValid)
-        org.junit.Assert.assertTrue(validIdentity.isSinpeStepValid)
-        org.junit.Assert.assertFalse(validIdentity.isPasswordStepValid)
-        val validWithPassword = validIdentity.copy(
-            password = "MiClaveSegura1",
-            confirmPassword = "MiClaveSegura1"
-        )
-        org.junit.Assert.assertTrue(validWithPassword.isPasswordStepValid)
+        org.junit.Assert.assertTrue(validIdentity.isIdentityValid)
+        org.junit.Assert.assertTrue(validIdentity.isPhoneValid)
+        org.junit.Assert.assertTrue(validIdentity.isFormValid)
         assertEquals("88889999", validIdentity.normalizedPhone)
-        assertEquals(3, com.example.data.model.RegistrationStep.SINPE_SETUP.stepNumber)
-        assertEquals(4, com.example.data.model.RegistrationStep.PASSWORD_SETUP.stepNumber)
-        assertEquals(4, com.example.data.model.RegistrationStep.PASSWORD_SETUP.totalSteps)
 
         val hash1 = com.example.data.repository.UserRepository.sha256Hex("username:ana_cr")
         val hash2 = com.example.data.repository.UserRepository.sha256Hex("username:ana_cr")

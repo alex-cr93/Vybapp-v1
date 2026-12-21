@@ -15,7 +15,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.util.Base64
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.google.android.gms.maps.model.BitmapDescriptor
@@ -77,7 +77,7 @@ object MapAvatarMarkerRenderer {
         targetPx: Int
     ): Bitmap? {
         return runCatching {
-            val loader = ImageLoader(context)
+            val loader = context.imageLoader
             val request = ImageRequest.Builder(context)
                 .data(url)
                 .size(targetPx, targetPx)

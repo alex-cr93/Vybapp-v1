@@ -21,9 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
@@ -309,33 +309,44 @@ internal fun DeviceSyncBannerCard(
                 )
                 Text(
                     text = when {
-                        isLoading -> "Leyendo todos los números de tu agenda..."
-                        isMatchingDirectory -> "$totalSyncedCount números leídos · Buscando quién usa VYB..."
-                        hasPermission -> "$totalSyncedCount contactos disponibles en tu agenda"
-                        else -> "Conecta tu agenda para ver quién ya usa VYB o invitar amistades"
+                        isLoading -> "Leyendo los números de tu teléfono..."
+                        isMatchingDirectory -> "$totalSyncedCount números · Actualizando tu agenda VYB..."
+                        hasPermission -> "$totalSyncedCount contactos en tu teléfono"
+                        else -> "Conecta tu agenda para agregar automáticamente a quienes ya usan VYB"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = vybColors.secondaryText
                 )
             }
             if (hasPermission) {
-                IconButton(
+                FilledTonalButton(
                     onClick = onActionClick,
                     enabled = !isLoading && !isMatchingDirectory,
-                    modifier = Modifier.testTag("directory_sync_phone_contacts_button")
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("directory_sync_phone_contacts_button")
                 ) {
                     if (isLoading || isMatchingDirectory) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = "Actualizar agenda",
-                            tint = MaterialTheme.colorScheme.primary
+                            modifier = Modifier.size(16.dp)
                         )
                     }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isLoading || isMatchingDirectory) "Actualizando" else "Actualizar",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             } else {
                 FilledTonalButton(
@@ -537,7 +548,6 @@ internal fun GlobalDirectoryResultCard(
     onOpenProfile: () -> Unit,
     onSaveContact: () -> Unit,
     onStartChat: () -> Unit,
-    onSendRequest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
@@ -586,24 +596,24 @@ internal fun GlobalDirectoryResultCard(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        Text(
-                            text = "Contacto",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    IconButton(
-                        onClick = onSaveContact,
-                        modifier = Modifier.testTag("directory_save_contact_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PersonAdd,
-                            contentDescription = "Guardar contacto",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "En agenda",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                 }
             }
@@ -634,22 +644,24 @@ internal fun GlobalDirectoryResultCard(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                OutlinedButton(
-                    onClick = onSendRequest,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("send_chat_request_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Solicitud")
+                if (!isAlreadyContact) {
+                    OutlinedButton(
+                        onClick = onSaveContact,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("directory_save_contact_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Guardar", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

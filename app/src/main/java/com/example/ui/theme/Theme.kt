@@ -425,38 +425,38 @@ fun resolveGlobalThemeAccents(
             )
         }
 
-        // Default & explicit "vyb_vibe" both resolve to the signature VYB Vibe palette
+        // Default palette resolves to VYB's signature solid Azul Eléctrico Puro (Pure Electric Blue)
         else -> if (isDark) {
             VybGlobalThemePalette(
                 presetKey = "default",
-                primary = VybVibeMagenta,
-                secondary = VybVibeViolet,
-                tertiary = VybVibeCoral,
-                primaryContainer = Color(0xFF3D162C),
-                onPrimaryContainer = Color(0xFFFFE4F0),
-                secondaryContainer = Color(0xFF2A184C),
-                onSecondaryContainer = Color(0xFFEDE9FE),
-                tertiaryContainer = Color(0xFF411E14),
-                onTertiaryContainer = Color(0xFFFFE8DC),
-                linkAccent = DarkLinkAccent,
-                accentColors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet),
-                senderBubbleColors = listOf(Color(0xFFE05232), Color(0xFFD62976), Color(0xFF7C3AED))
+                primary = VybElectricPrimary,
+                secondary = VybElectricDeep,
+                tertiary = VybElectricDark,
+                primaryContainer = Color(0xFF102454),
+                onPrimaryContainer = Color(0xFFDBEAFE),
+                secondaryContainer = Color(0xFF12214A),
+                onSecondaryContainer = Color(0xFFD6E6FF),
+                tertiaryContainer = Color(0xFF101C40),
+                onTertiaryContainer = Color(0xFFCEE0FF),
+                linkAccent = VybElectricLuminous,
+                accentColors = listOf(VybElectricPrimary, VybElectricPrimary),
+                senderBubbleColors = listOf(VybElectricDeep, VybElectricDeep)
             )
         } else {
             VybGlobalThemePalette(
                 presetKey = "default",
-                primary = VybVibeMagentaDeep,
-                secondary = VybVibeVioletDeep,
-                tertiary = VybVibeCoralDeep,
-                primaryContainer = Color(0xFFFCE7F3),
-                onPrimaryContainer = Color(0xFF70143F),
-                secondaryContainer = Color(0xFFEDE9FE),
-                onSecondaryContainer = Color(0xFF3B0764),
-                tertiaryContainer = Color(0xFFFFEDE5),
-                onTertiaryContainer = Color(0xFF6B240C),
-                linkAccent = LightLinkAccent,
-                accentColors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet),
-                senderBubbleColors = listOf(Color(0xFFE05232), Color(0xFFD62976), Color(0xFF7C3AED))
+                primary = VybElectricDeep,
+                secondary = VybElectricPrimary,
+                tertiary = VybElectricDark,
+                primaryContainer = Color(0xFFDBEAFE),
+                onPrimaryContainer = Color(0xFF172554),
+                secondaryContainer = Color(0xFFE0ECFF),
+                onSecondaryContainer = Color(0xFF1E3A8A),
+                tertiaryContainer = Color(0xFFE8F1FF),
+                onTertiaryContainer = Color(0xFF1E3A8A),
+                linkAccent = VybElectricDeep,
+                accentColors = listOf(VybElectricDeep, VybElectricDeep),
+                senderBubbleColors = listOf(VybElectricDeep, VybElectricDeep)
             )
         }
     }
@@ -484,8 +484,8 @@ data class VybExtendedColors(
     val activeGradientPresetKey: String = "default",
     val activeBackgroundPresetKey: String = "default",
     val hasCustomBackground: Boolean = false,
-    val accentColors: List<Color> = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet),
-    val senderBubbleColors: List<Color> = listOf(Color(0xFFE05232), Color(0xFFD62976), Color(0xFF7C3AED))
+    val accentColors: List<Color> = listOf(VybElectricPrimary, VybElectricPrimary),
+    val senderBubbleColors: List<Color> = listOf(VybElectricDeep, VybElectricDeep)
 ) {
     val electricBlue: Color get() = steelBlue
     val sinpeEmerald: Color get() = sageGreen
@@ -551,8 +551,8 @@ val LocalVybColors = staticCompositionLocalOf {
         sageGreen = VybSageGreen,
         sageContainer = VybSageTintDark,
         sageOnContainer = Color(0xFFB7DEC9),
-        steelBlue = VybVibeMagenta,
-        deepViolet = VybVibeViolet,
+        steelBlue = VybElectricPrimary,
+        deepViolet = VybElectricDeep,
         subtleSurface = DarkSubtleSurface,
         nestedSurface = DarkNestedSurface,
         secondaryText = DarkTextSecondary,

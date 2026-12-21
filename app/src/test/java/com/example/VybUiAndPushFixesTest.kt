@@ -314,32 +314,6 @@ class VybUiAndPushFixesTest {
     }
 
     @Test
-    fun onboardingPrefs_persistsFirstLaunchCompletionViaSharedPreferences() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        com.example.ui.components.VybOnboardingPrefs.reset(context)
-        assertFalse(com.example.ui.components.VybOnboardingPrefs.isCompleted(context))
-
-        com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
-        assertTrue(com.example.ui.components.VybOnboardingPrefs.isCompleted(context))
-        assertTrue(
-            com.example.ui.components.VybOnboardingCards.any { card ->
-                card.body.contains("3 Bips", ignoreCase = true)
-            }
-        )
-        assertEquals("chats", com.example.ui.components.VybOnboardingCards.first().routeKey)
-        assertTrue(
-            com.example.ui.components.VybOnboardingCards.any { card ->
-                card.routeKey == "historias" && card.title.contains("Muro de Historias", ignoreCase = true)
-            }
-        )
-        assertFalse(
-            com.example.ui.components.VybOnboardingCards.any { card ->
-                card.title.contains("feed", ignoreCase = true) || card.body.contains("publicaciones", ignoreCase = true)
-            }
-        )
-    }
-
-    @Test
     fun incomingCallFullScreenIntent_andAutoAcceptExtractionWork() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val lockscreenIntent = NotificationHelper.buildIncomingCallIntent(

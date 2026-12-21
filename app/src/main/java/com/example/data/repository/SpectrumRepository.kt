@@ -182,6 +182,7 @@ class SpectrumRepository(
                 "caption" to caption?.trim()?.take(220)?.takeIf { it.isNotBlank() },
                 "chapterTitle" to chapterTitle?.trim()?.take(60)?.takeIf { it.isNotBlank() },
                 "viewCount" to 0L,
+                "viewerUids" to emptyList<String>(),
                 "reactions" to emptyMap<String, List<String>>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -296,20 +297,31 @@ class SpectrumRepository(
     }
 
     suspend fun incrementViewCount(memoryId: String) {
-        if (memoryId.isBlank() || auth.currentUser?.uid.isNullOrBlank()) return
+        val viewerUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
+        if (memoryId.isBlank()) return
         try {
             val ref = db.collection(COLLECTION_MEMORIES).document(memoryId)
             db.runTransaction { tx ->
                 val snap = tx.get(ref)
                 if (!snap.exists()) return@runTransaction null
+                val ownerId = snap.getString("ownerId").orEmpty()
+                if (viewerUid == ownerId) return@runTransaction null
                 val current = snap.getLong("viewCount") ?: 0L
-                tx.update(
-                    ref,
-                    mapOf(
-                        "viewCount" to (current + 1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val existingViewers = (snap.get("viewerUids") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.filter { it.isNotBlank() }
+                    ?.distinct()
+                    .orEmpty()
+                if (viewerUid in existingViewers || existingViewers.size >= 500) {
+                    return@runTransaction null
+                }
+
+                val updates = linkedMapOf<String, Any>(
+                    "viewCount" to (current + 1L),
+                    "viewerUids" to (existingViewers + viewerUid),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                tx.update(ref, updates)
                 null
             }.await()
         } catch (e: CancellationException) {

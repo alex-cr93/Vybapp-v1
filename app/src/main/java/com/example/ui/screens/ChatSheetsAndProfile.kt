@@ -192,7 +192,6 @@ fun ContactProfileSheet(
     val displayName = liveProfile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName.ifBlank { "Usuario VYB" }
     val username = liveProfile?.username?.takeIf { it.isNotBlank() } ?: fallbackUsername.orEmpty()
     val avatarUrl = liveProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatar
-    val bio = liveProfile?.bio?.takeIf { it.isNotBlank() }
 
     // Visitor Espectro VYB state (server-filtered by visibility: public + authorized close_circle)
     val availableYears = remember { spectrumViewModel.availableYears() }
@@ -292,7 +291,7 @@ fun ContactProfileSheet(
                                             start = 18.dp,
                                             end = 18.dp,
                                             top = 14.dp,
-                                            bottom = if (bio.isNullOrBlank()) 16.dp else 10.dp
+                                            bottom = 16.dp
                                         ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -331,17 +330,6 @@ fun ContactProfileSheet(
                                         }
                                         // Phone number is strictly hidden for visitors by privacy policy
                                     }
-                                }
-
-                                if (!bio.isNullOrBlank()) {
-                                    Text(
-                                        text = bio,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 16.dp)
-                                    )
                                 }
                             }
                         }
@@ -545,12 +533,32 @@ fun ContactProfileSheet(
                 currentUid = currentUser.userId,
                 isOwner = false,
                 loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
+                loadUserProfiles = { uids -> spectrumViewModel.loadUserProfiles(uids) },
                 onRegisterView = { mem -> spectrumViewModel.registerView(mem) },
                 onToggleReaction = { memId, reactionKey ->
                     spectrumViewModel.toggleReaction(memId, reactionKey)
                 },
                 onUpdateMetadata = { _, _, _, _ -> },
                 onDeleteMemory = {},
+                onCommentMemory = { memory, commentText ->
+                    val dateLabel = "${memory.day} ${SpectrumTimelineLogic.spanishMonthFull(memory.month)} ${memory.year}"
+                    val contextLabel = memory.chapterTitle
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: dateLabel
+                    val formattedMessage = "💬 Sobre tu recuerdo ($contextLabel): $commentText"
+                    chatViewModel.startDirectChat(
+                        currentUser = currentUser,
+                        peerUid = contactUid,
+                        peerName = displayName,
+                        peerAvatar = avatarUrl,
+                        initialMessage = formattedMessage,
+                        onOpened = {
+                            activeVisitorViewer = null
+                            onDismiss()
+                        }
+                    )
+                },
                 onDismiss = { activeVisitorViewer = null }
             )
         } else {
@@ -565,6 +573,7 @@ fun ContactsAndGroupSheet(
     chatViewModel: ChatViewModel,
     currentUser: PublicUser,
     contacts: List<SavedContact>,
+    blockedUids: List<String> = emptyList(),
     onOpenContactProfile: (uid: String, name: String, username: String?, avatar: String?) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit
 ) {
@@ -573,6 +582,7 @@ fun ContactsAndGroupSheet(
     val vybColors = LocalVybColors.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
+    val blockedUidSet = remember(blockedUids) { blockedUids.toSet() }
 
     val lookupState by chatViewModel.lookupResult.collectAsStateWithLifecycle()
     val directoryState by chatViewModel.directoryState.collectAsStateWithLifecycle()
@@ -594,7 +604,11 @@ fun ContactsAndGroupSheet(
     // Auto-load complete device phonebook on open when READ_CONTACTS is already granted
     LaunchedEffect(hasContactsPermission) {
         if (hasContactsPermission) {
-            chatViewModel.syncDeviceContacts(context, forceRefresh = false)
+            chatViewModel.syncDeviceContacts(
+                context = context,
+                forceRefresh = false,
+                blockedUids = blockedUidSet
+            )
         }
     }
 
@@ -626,7 +640,11 @@ fun ContactsAndGroupSheet(
         hasContactsPermission = granted
         if (granted) {
             scope.launch { PermissionHelper.recordGranted(context, Manifest.permission.READ_CONTACTS) }
-            chatViewModel.syncDeviceContacts(context, forceRefresh = true)
+            chatViewModel.syncDeviceContacts(
+                context = context,
+                forceRefresh = true,
+                blockedUids = blockedUidSet
+            )
         } else {
             scope.launch {
                 val showSheet = PermissionHelper.recordDenialAndCheckShouldShowSheet(
@@ -962,7 +980,11 @@ fun ContactsAndGroupSheet(
                                 onActionClick = {
                                     if (PermissionHelper.hasPermission(context, Manifest.permission.READ_CONTACTS)) {
                                         hasContactsPermission = true
-                                        chatViewModel.syncDeviceContacts(context, forceRefresh = true)
+                                        chatViewModel.syncDeviceContacts(
+                                            context = context,
+                                            forceRefresh = true,
+                                            blockedUids = blockedUidSet
+                                        )
                                     } else {
                                         contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                                     }
@@ -1194,9 +1216,6 @@ fun ContactsAndGroupSheet(
                                                 },
                                                 onSaveContact = { chatViewModel.saveContact(found) },
                                                 onStartChat = {
-                                                    if (!isAlreadySaved) {
-                                                        chatViewModel.saveContact(found)
-                                                    }
                                                     chatViewModel.startDirectChat(
                                                         currentUser = currentUser,
                                                         peerUid = found.uid,
@@ -1204,14 +1223,6 @@ fun ContactsAndGroupSheet(
                                                         peerAvatar = found.avatarUrl
                                                     )
                                                     onDismiss()
-                                                },
-                                                onSendRequest = {
-                                                    chatViewModel.sendChatRequest(
-                                                        currentUser = currentUser,
-                                                        target = found,
-                                                        note = "",
-                                                        onSent = { onDismiss() }
-                                                    )
                                                 }
                                             )
                                         }

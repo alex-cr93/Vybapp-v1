@@ -3,7 +3,31 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// VYB Vibe Signature Brand Gradient (Coral Orange -> Magenta Pink -> Violet)
+// VYB Signature Solid Brand Accent — Azul Eléctrico Puro (Pure Electric Blue)
+val VybElectricPrimary = Color(0xFF2563EB)
+val VybElectricDeep = Color(0xFF1D4ED8)
+val VybElectricDark = Color(0xFF1E40AF)
+val VybElectricLuminous = Color(0xFF60A5FA)
+
+// Legacy Steel Blue Constants (preserved for optional compatibility)
+val VybSteelPrimary = Color(0xFF3B82C4)
+val VybSteelDeep = Color(0xFF255C96)
+val VybSteelDark = Color(0xFF1E4E8C)
+val VybSteelLuminous = Color(0xFF7CB4EC)
+
+// Optional / Legacy Crimson & Petrol Constants
+val VybCrimson = Color(0xFFD92D42)
+val VybCrimsonDeep = Color(0xFFBE123C)
+val VybCrimsonDark = Color(0xFF9F1239)
+val VybCrimsonLuminous = Color(0xFFFB7185)
+
+// Optional / Legacy Petrol Constants
+val VybPetrol = Color(0xFF0D9488)
+val VybPetrolDeep = Color(0xFF0F766E)
+val VybPetrolDark = Color(0xFF115E59)
+val VybPetrolLuminous = Color(0xFF2DD4BF)
+
+// Optional / Legacy Vibe Palette Constants (kept for optional presets & compatibility)
 val VybVibeCoral = Color(0xFFFF7A3D)
 val VybVibeMagenta = Color(0xFFF43F8E)
 val VybVibeViolet = Color(0xFF8B5CF6)
@@ -32,13 +56,13 @@ val VybSageTintLight = Color(0xFFEDF7F0)
 val VybSageTintDark = Color(0xFF10281C)
 
 // Backwards-compatible aliases
-val VybSteelBlue = VybVibeMagenta
-val VybSteelBlueDeep = VybVibeMagentaDeep
-val VybSteelBlueSoft = VybVibeCoral
-val VybSlateAccent = VybVibeViolet
+val VybSteelBlue = VybElectricPrimary
+val VybSteelBlueDeep = VybElectricDeep
+val VybSteelBlueSoft = VybElectricLuminous
+val VybSlateAccent = VybElectricDark
 val VybMagenta = VybVibeMagenta
 val VybPink = VybDangerRed
-val MatteSteelBlue = VybVibeMagenta
+val MatteSteelBlue = VybElectricPrimary
 val MatteSageGreen = VybSageGreen
 val MatteAmber = VybMutedAmber
 
@@ -75,36 +99,36 @@ val DarkTextSecondary = Color(0xFF9CA3B8)
 // Status & Contrast-Safe Accent Tokens
 val VybErrorLight = Color(0xFFDC2626)
 val VybErrorDark = VybDangerRed
-val LightLinkAccent = Color(0xFFD62976)
-val DarkLinkAccent = Color(0xFFFF7AA8)
+val LightLinkAccent = VybElectricDeep
+val DarkLinkAccent = VybElectricLuminous
 
 val VybGradientBrush = Brush.linearGradient(
-    colors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet)
+    colors = listOf(VybElectricPrimary, VybElectricPrimary)
 )
 
 val VybNeonPillBrush = Brush.horizontalGradient(
-    colors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet)
+    colors = listOf(VybElectricPrimary, VybElectricPrimary)
 )
 
 val VybSenderBubbleBrush = Brush.linearGradient(
-    colors = listOf(Color(0xFFE25532), Color(0xFFD42C79), Color(0xFF7C3AED))
+    colors = listOf(VybElectricDeep, VybElectricDeep)
 )
 
 val VybLikeGradientBrush = Brush.linearGradient(
-    colors = listOf(VybVibeCoral, VybVibeMagenta)
+    colors = listOf(VybElectricPrimary, VybElectricDeep)
 )
 
 val VybBadgeGradientBrush = Brush.linearGradient(
-    colors = listOf(VybVibeMagenta, VybVibeViolet)
+    colors = listOf(VybElectricPrimary, VybElectricDeep)
 )
 
-// Header & Brand Badge Gradients
-val VybBrandCobaltDeep = Color(0xFFD9532F)
-val VybBrandCobaltMid = Color(0xFFC92872)
-val VybBrandElectricViolet = Color(0xFF7436DE)
+// Header & Brand Badge Solid Electric Blue Tokens
+val VybBrandCobaltDeep = VybElectricDeep
+val VybBrandCobaltMid = VybElectricPrimary
+val VybBrandElectricViolet = VybElectricDark
 
 val VybFixedBrandHeaderBrush = Brush.linearGradient(
-    colors = listOf(VybBrandCobaltDeep, VybBrandCobaltMid, VybBrandElectricViolet)
+    colors = listOf(VybElectricDeep, VybElectricPrimary)
 )
 
 val VybDarkHeaderBackdropBrush = Brush.verticalGradient(

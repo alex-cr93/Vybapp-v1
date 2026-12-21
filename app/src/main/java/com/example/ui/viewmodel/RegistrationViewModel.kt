@@ -3,9 +3,7 @@ package com.example.ui.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.AuthCredentialHelper
 import com.example.core.PreferencesStore
-import com.example.data.model.RegistrationStep
 import com.example.data.model.RegistrationUiModel
 import com.example.data.model.SinpeVisibility
 import com.example.data.model.UsernameAvailability
@@ -46,13 +44,11 @@ class RegistrationViewModel(
         val phone8 = phone?.filter { it.isDigit() }?.takeLast(8) ?: ""
         _uiState.update {
             it.copy(
-                step = RegistrationStep.IDENTITY,
                 displayName = fallbackName.take(60),
                 username = suggestedUsername,
                 phoneDigits = phone8,
                 email = email?.trim()?.lowercase()?.takeIf { e -> e.isNotBlank() },
                 avatarUrl = avatarUrl,
-                sinpeBank = "",
                 quickStatus = VybConstants.QUICK_STATUSES.first(),
                 hasExistingPasswordProvider = hasExistingPasswordProvider
             )
@@ -108,130 +104,41 @@ class RegistrationViewModel(
         }
     }
 
-    fun updateQuickStatus(status: String) {
-        _uiState.update { it.copy(quickStatus = status.take(40), errorMessage = null) }
-    }
-
-    fun updateSinpeBank(bank: String) {
-        _uiState.update { it.copy(sinpeBank = bank.take(60), errorMessage = null) }
-    }
-
-    fun updateSinpeVisibility(visibility: String) {
-        _uiState.update { it.copy(sinpeVisibility = SinpeVisibility.fromKey(visibility).key, errorMessage = null) }
-    }
-
     fun updatePhoneDigits(raw: String) {
         val digits = raw.filter { it.isDigit() }.take(8)
         _uiState.update { it.copy(phoneDigits = digits, errorMessage = null) }
     }
 
-    fun updateLocationLabel(raw: String) {
-        _uiState.update { it.copy(locationLabel = raw.take(80), errorMessage = null) }
-    }
-
-    fun updateBio(raw: String) {
-        _uiState.update { it.copy(bio = raw.take(240), errorMessage = null) }
-    }
-
-    fun updatePassword(raw: String) {
-        _uiState.update { it.copy(password = raw.take(64), errorMessage = null) }
-    }
-
-    fun updateConfirmPassword(raw: String) {
-        _uiState.update { it.copy(confirmPassword = raw.take(64), errorMessage = null) }
-    }
-
-    fun advanceToSinpeStep() {
+    fun submitRegistration(context: Context, isVerified: Boolean) {
         val state = _uiState.value
-        if (!state.isIdentityStepValid) {
+        if (!state.isIdentityValid) {
             _uiState.update {
                 it.copy(
                     errorMessage = when {
                         state.displayName.trim().isEmpty() -> "Ingresa tu nombre visible."
                         state.cleanUsername.length < 3 -> "El @usuario debe tener al menos 3 caracteres."
                         state.usernameAvailability == UsernameAvailability.TAKEN -> "Ese @usuario ya está en uso."
-                        else -> "Revisa los datos de identidad antes de continuar."
+                        else -> "Revisa tu nombre y @usuario antes de continuar."
                     }
                 )
             }
             return
         }
-        _uiState.update { it.copy(step = RegistrationStep.SINPE_SETUP, errorMessage = null) }
-    }
-
-    fun backToIdentityStep() {
-        _uiState.update { it.copy(step = RegistrationStep.IDENTITY, errorMessage = null) }
-    }
-
-    fun advanceToPasswordStep() {
-        val state = _uiState.value
-        if (!state.isSinpeStepValid) {
+        if (!state.isPhoneValid) {
             _uiState.update {
                 it.copy(errorMessage = "El teléfono debe tener 8 dígitos de Costa Rica (+506).")
             }
             return
         }
-        _uiState.update { it.copy(step = RegistrationStep.PASSWORD_SETUP, errorMessage = null) }
-    }
-
-    fun backToSinpeStep() {
-        _uiState.update { it.copy(step = RegistrationStep.SINPE_SETUP, errorMessage = null) }
-    }
-
-    fun submitRegistration(context: Context, isVerified: Boolean) {
-        val state = _uiState.value
-        if (!state.isIdentityStepValid) {
-            _uiState.update { it.copy(step = RegistrationStep.IDENTITY) }
-            return
-        }
-        if (!state.isSinpeStepValid) {
-            _uiState.update {
-                it.copy(
-                    step = RegistrationStep.SINPE_SETUP,
-                    errorMessage = "El teléfono debe tener 8 dígitos de Costa Rica (+506)."
-                )
-            }
-            return
-        }
-
-        val cleanPassword = AuthCredentialHelper.sanitizePassword(state.password)
-        val cleanConfirm = AuthCredentialHelper.sanitizePassword(state.confirmPassword)
-        val keepExistingPassword = state.hasExistingPasswordProvider &&
-            cleanPassword.isEmpty() &&
-            cleanConfirm.isEmpty()
-
-        if (!keepExistingPassword) {
-            val passError = AuthCredentialHelper.validatePassword(cleanPassword)
-            if (passError != null) {
-                _uiState.update { it.copy(errorMessage = passError) }
-                return
-            }
-            val confirmError = AuthCredentialHelper.validatePasswordConfirmation(cleanPassword, cleanConfirm)
-            if (confirmError != null) {
-                _uiState.update { it.copy(errorMessage = confirmError) }
-                return
-            }
-        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
-            val authEmail = if (keepExistingPassword) {
-                state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                    ?: "u_${currentUserId.lowercase().take(24)}@vyb.cr"
+            val hasPasswordAuth = state.hasExistingPasswordProvider || userRepository.hasEmailPasswordProvider()
+            val authEmail = if (hasPasswordAuth) {
+                userRepository.getEmailPasswordProviderEmail()
+                    ?: state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
             } else {
-                val linkResult = userRepository.linkPasswordCredential(
-                    password = cleanPassword,
-                    contactEmail = state.email
-                )
-                linkResult.getOrElse { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            errorMessage = err.localizedMessage ?: "No se pudo guardar la contraseña."
-                        )
-                    }
-                    return@launch
-                }
+                state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
             }
 
             val savedLoginId = state.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
@@ -239,41 +146,31 @@ class RegistrationViewModel(
             runCatching {
                 PreferencesStore(context.applicationContext).setLastLoginIdentifier(savedLoginId)
             }
-            // Show Android Password Manager save prompt BEFORE saveFullProfile triggers navigation out of RegistrationScreen
-            if (!keepExistingPassword) {
-                AuthCredentialHelper.savePasswordCredentialDetailed(
-                    context = context,
-                    id = savedLoginId,
-                    password = cleanPassword
-                )
-            } else {
-                AuthCredentialHelper.commitAutofill(context)
-            }
 
             val result = userRepository.saveFullProfile(
                 displayName = state.displayName,
                 rawUsername = state.cleanUsername,
-                sinpeBank = state.sinpeBank,
+                sinpeBank = "",
                 rawPhone = state.normalizedPhone,
                 email = state.email,
                 quickStatus = state.quickStatus,
-                locationLabel = state.locationLabel.takeIf { it.isNotBlank() },
-                bio = state.bio.takeIf { it.isNotBlank() },
+                locationLabel = null,
+                bio = null,
                 avatarUrl = state.avatarUrl,
                 isVerified = isVerified,
-                hasPasswordAuth = true,
+                hasPasswordAuth = hasPasswordAuth,
                 authEmail = authEmail,
-                sinpeVisibility = state.sinpeVisibility
+                sinpeVisibility = SinpeVisibility.CONTACTS_ONLY.key
             )
             if (result.isSuccess) {
                 runCatching { userRepository.syncLinkedProvidersToFirestore() }
-                _uiState.update { it.copy(isSaving = false, password = "", confirmPassword = "") }
+                _uiState.update { it.copy(isSaving = false) }
             } else {
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         errorMessage = result.exceptionOrNull()?.localizedMessage
-                            ?: "No se pudo completar el registro en la nube."
+                            ?: "No se pudo completar tu registro en la nube."
                     )
                 }
             }

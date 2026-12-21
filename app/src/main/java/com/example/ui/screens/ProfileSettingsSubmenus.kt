@@ -134,7 +134,7 @@ import com.google.firebase.auth.auth
 
 enum class ProfileSettingsPage(val title: String) {
     LIST("Configuración"),
-    APPEARANCE("Apariencia"),
+    APPEARANCE("Diseño y apariencia"),
     ASSISTANT("Asistente VYB"),
     PRIVACY_ALERTS("Privacidad y Alertas"),
     BLOCKED("Contactos Bloqueados"),
@@ -323,20 +323,12 @@ fun ProfileSettingsNavigator(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(38.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.SystemUpdate,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.Filled.SystemUpdate,
+                                                    contentDescription = null,
+                                                    tint = settingsNeutralIconTint(vybColors.isDark),
+                                                    modifier = Modifier.size(24.dp)
+                                                )
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = "Nueva actualización disponible",
@@ -580,7 +572,7 @@ fun ProfileSettingsNavigator(
                         ProfileSettingsPage.ASSISTANT -> {
                             item {
                                 SettingsSubmenuCard(
-                                    title = "Asistente VYB",
+                                    title = "Modelo de inteligencia",
                                     icon = Icons.Filled.AutoAwesome
                                 ) {
                                     AiModelChoice.entries.forEach { choice ->
@@ -668,10 +660,13 @@ fun ProfileSettingsNavigator(
     }
 }
 
+private fun settingsNeutralIconTint(isDark: Boolean): Color =
+    if (isDark) Color(0xFFE5E7EB) else Color(0xFF374151)
+
 @Composable
 private fun SettingsMenuRow(
     icon: ImageVector,
-    iconTint: Color,
+    @Suppress("UNUSED_PARAMETER") iconTint: Color,
     title: String,
     subtitle: String,
     testTag: String,
@@ -687,22 +682,18 @@ private fun SettingsMenuRow(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            shape = CircleShape,
-            color = iconTint.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, iconTint.copy(alpha = 0.28f)),
-            modifier = Modifier.size(40.dp)
+        Box(
+            modifier = Modifier.size(28.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = settingsNeutralIconTint(vybColors.isDark),
+                modifier = Modifier.size(24.dp)
+            )
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -723,11 +714,7 @@ private fun SettingsMenuRow(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = "Abrir $title",
-            tint = if (vybColors.activeGradientPresetKey != "default") {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
-            } else {
-                vybColors.secondaryText
-            },
+            tint = vybColors.secondaryText,
             modifier = Modifier.size(22.dp)
         )
     }
@@ -739,7 +726,7 @@ private fun SettingsRowDivider() {
     HorizontalDivider(
         thickness = 0.75.dp,
         color = vybColors.hairlineBorder,
-        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+        modifier = Modifier.padding(start = 60.dp, end = 16.dp)
     )
 }
 
@@ -934,7 +921,7 @@ private fun PrivacyAndAlertsSubmenuContent(
     }
 
     SettingsSubmenuCard(
-        title = "Privacidad y Alertas",
+        title = "Alertas y notificaciones",
         icon = Icons.Filled.Notifications
     ) {
         if (!hasNotifPerm) {
@@ -974,7 +961,7 @@ private fun PrivacyAndAlertsSubmenuContent(
                         }
                     }
                     Text(
-                        text = "Actívalas para enterarte al instante cuando recibas mensajes, llamadas o cobros.",
+                        text = "Actívalas para enterarte al instante cuando recibas mensajes o llamadas.",
                         style = MaterialTheme.typography.bodySmall,
                         color = vybColors.secondaryText
                     )
@@ -1223,10 +1210,10 @@ private fun LiveLocationPrivacySubmenuContent(
             val selected = currentScope == scope
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = if (selected) vybColors.sinpeEmerald.copy(alpha = 0.12f) else vybColors.nestedSurface,
+                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else vybColors.nestedSurface,
                 border = BorderStroke(
                     if (selected) 1.dp else 0.75.dp,
-                    if (selected) vybColors.sinpeEmerald else vybColors.hairlineBorder
+                    if (selected) MaterialTheme.colorScheme.primary else vybColors.hairlineBorder
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1307,7 +1294,7 @@ private fun BlockedContactsSubmenuContent(
     var isBusy by remember { mutableStateOf(false) }
 
     SettingsSubmenuCard(
-        title = "Contactos Bloqueados",
+        title = "Gestionar bloqueos",
         icon = Icons.Filled.Block
     ) {
         Text(
@@ -1387,17 +1374,14 @@ private fun BlockedContactsSubmenuContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
+                        modifier = Modifier.size(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PhoneAndroid,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
+                            tint = settingsNeutralIconTint(vybColors.isDark),
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Spacer(Modifier.width(10.dp))
@@ -1525,77 +1509,29 @@ private fun AccountAndSessionSubmenuContent(
         }
 
         SettingsSubmenuCard(
-            title = "Cuenta y Sesión",
-            icon = Icons.AutoMirrored.Filled.ExitToApp
+            title = "Seguridad y sesión",
+            icon = Icons.Filled.Lock
         ) {
-            Surface(
+            OutlinedButton(
+                onClick = onOpenPasswordModal,
                 shape = RoundedCornerShape(14.dp),
-                color = vybColors.nestedSurface,
-                border = BorderStroke(
-                    0.75.dp,
-                    if (hasPasswordAuth) vybColors.sageGreen.copy(alpha = 0.45f) else vybColors.hairlineBorder
-                ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("profile_password_button")
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Contraseña de acceso",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (hasPasswordAuth) {
-                                vybColors.sageContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            }
-                        ) {
-                            Text(
-                                text = if (hasPasswordAuth) "Activa" else "Sin contraseña",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (hasPasswordAuth) vybColors.sageGreen else vybColors.secondaryText,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (hasPasswordAuth) {
-                            val emailSummary = passwordLoginEmail ?: "tu correo"
-                            "Acceso activo con $emailSummary, @${publicUser.username}${formattedPhone?.let { " o $it" } ?: ""}."
-                        } else {
-                            "Tu cuenta entra actualmente con Google o SMS. Define una contraseña aquí para entrar también con tu correo, @${publicUser.username} o teléfono."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = vybColors.secondaryText
-                    )
-                    OutlinedButton(
-                        onClick = onOpenPasswordModal,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("profile_password_button")
-                    ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (hasPasswordAuth) "Cambiar contraseña de acceso" else "Definir contraseña de acceso")
-                    }
-                }
+                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (hasPasswordAuth) "Cambiar contraseña de acceso" else "Definir contraseña de acceso")
             }
 
             OutlinedButton(
                 onClick = onSignOut,
                 shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = vybColors.destructiveRed
+                ),
+                border = BorderStroke(1.dp, vybColors.destructiveRed.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -1813,19 +1749,14 @@ private fun LoginMethodRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isLinked) vybColors.sageContainer else vybColors.nestedSurface
-                ),
+            modifier = Modifier.size(28.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (isLinked) vybColors.sageGreen else vybColors.secondaryText,
-                modifier = Modifier.size(20.dp)
+                tint = settingsNeutralIconTint(vybColors.isDark),
+                modifier = Modifier.size(24.dp)
             )
         }
         Column(
@@ -1941,22 +1872,13 @@ private fun SettingsSubmenuCard(
     ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = settingsNeutralIconTint(vybColors.isDark),
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
             HorizontalDivider(

@@ -71,19 +71,29 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
     }
 
     @Test
-    fun registrationUiModel_trimsPasswordsAndSupportsExistingPasswordProvider() {
-        val shortPadded = RegistrationUiModel(password = "  1234567  ", confirmPassword = "  1234567  ")
-        assertFalse(shortPadded.isPasswordStepValid)
+    fun registrationUiModel_validatesSingleStepIdentityAndOptionalPhone() {
+        val validWithoutPhone = RegistrationUiModel(
+            displayName = "Sofía Vargas",
+            username = "sofia_cr",
+            usernameAvailability = com.example.data.model.UsernameAvailability.AVAILABLE,
+            phoneDigits = ""
+        )
+        assertTrue(validWithoutPhone.isIdentityValid)
+        assertTrue(validWithoutPhone.isPhoneValid)
+        assertTrue(validWithoutPhone.isFormValid)
 
-        val validTrimmed = RegistrationUiModel(password = "  PuraVida88 ", confirmPassword = "PuraVida88")
-        assertTrue(validTrimmed.isPasswordStepValid)
+        val invalidShortPhone = validWithoutPhone.copy(phoneDigits = "8888")
+        assertFalse(invalidShortPhone.isPhoneValid)
+        assertFalse(invalidShortPhone.isFormValid)
 
-        val existingEmailAccount = RegistrationUiModel(hasExistingPasswordProvider = true)
-        assertTrue(existingEmailAccount.isPasswordStepValid)
+        val validWithPhone = validWithoutPhone.copy(phoneDigits = "88889999")
+        assertTrue(validWithPhone.isPhoneValid)
+        assertTrue(validWithPhone.isFormValid)
+        assertEquals("88889999", validWithPhone.normalizedPhone)
     }
 
     @Test
-    fun authScreen_showsSavedPasswordButtonForgotDialogAndEmailSignUpTab() {
+    fun authScreen_hidesSavedPasswordButtonAndShowsCleanLoginWithForgotDialog() {
         val authViewModel = AuthViewModel()
         composeRule.setContent {
             VYBTheme(themeMode = ThemeMode.AMOLED) {
@@ -95,12 +105,14 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
             }
         }
 
-        // Login tab has identifier, password, eye toggle, saved password button, and forgot password button
+        // Login tab has identifier, password, eye toggle, Google button, forgot password — and NO saved password UI
         composeRule.onNodeWithTag("login_identifier_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_password_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_password_toggle").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_password_credential_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("forgot_password_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_password_credential_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("remembered_account_chip").assertDoesNotExist()
 
         // Forgot password dialog opens cleanly
         composeRule.onNodeWithTag("forgot_password_button").performScrollTo().performClick()
@@ -109,7 +121,7 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
     }
 
     @Test
-    fun authScreen_registerTabValidatesTrimmedEmailAndPasswords() {
+    fun authScreen_registerTabHighlightsGoogleAndValidatesEmailSignUp() {
         val authViewModel = AuthViewModel()
         composeRule.setContent {
             VYBTheme(themeMode = ThemeMode.AMOLED) {
@@ -122,6 +134,9 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
         }
 
         composeRule.onNodeWithTag("auth_tab_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("registration_step_header").assertDoesNotExist()
+        composeRule.onNodeWithTag("phone_input").assertDoesNotExist()
         composeRule.onNodeWithTag("register_email_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("register_password_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("register_confirm_password_input").performScrollTo().assertIsDisplayed()

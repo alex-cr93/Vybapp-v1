@@ -620,7 +620,7 @@ class FeedViewModel(
     fun markStoryViewed(story: Story) {
         if (story.authorId == currentUserId || currentUserId in story.viewerUids) return
         viewModelScope.launch {
-            feedRepository.markStoryViewed(story.id)
+            feedRepository.markStoryViewed(story.id, authorId = story.authorId)
         }
     }
 

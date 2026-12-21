@@ -108,6 +108,7 @@ import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.core.VoicePlaybackManager
 import com.example.core.formatVoiceDuration
+import com.example.data.model.PublicUser
 import com.example.data.model.SpectrumMemory
 import com.example.data.model.SpectrumMemoryType
 import com.example.data.model.SpectrumTimelineLogic
@@ -129,10 +130,12 @@ fun EspectroMemoryViewerDialog(
     currentUid: String,
     isOwner: Boolean,
     loadMediaFile: suspend (String) -> Result<File>,
+    loadUserProfiles: suspend (List<String>) -> Map<String, PublicUser> = { emptyMap() },
     onRegisterView: (SpectrumMemory) -> Unit,
     onToggleReaction: (memoryId: String, reactionKey: String) -> Unit,
     onUpdateMetadata: (SpectrumMemory, SpectrumVisibility, String?, String?) -> Unit,
     onDeleteMemory: (SpectrumMemory) -> Unit,
+    onCommentMemory: ((SpectrumMemory, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     if (memories.isEmpty()) {
@@ -149,27 +152,88 @@ fun EspectroMemoryViewerDialog(
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var burstReactionLabel by remember { mutableStateOf<String?>(null) }
-    var burstReactionKey by remember { mutableStateOf<String?>(null) }
+    var showViewersSheet by remember { mutableStateOf(false) }
+    var isReactionsCarouselOpen by remember(memory.id) { mutableStateOf(false) }
+    var commentDraft by remember(memory.id) { mutableStateOf("") }
+    var celebrationEvent by remember { mutableStateOf<EspectroReactionCelebration?>(null) }
+    var celebrationCounter by remember { mutableLongStateOf(0L) }
     var slideProgress by remember(currentIndex) { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(memory.id) {
-        onRegisterView(memory)
+    val externalViewerUids = remember(memory.viewerUids, memory.ownerId) {
+        memory.viewerUids.filter { it.isNotBlank() && it != memory.ownerId }.distinct()
     }
+    val reactionByUid = remember(memory.reactions) {
+        val map = linkedMapOf<String, com.example.reactions.VybReaction>()
+        ReactionCatalog.getAll().forEach { reaction ->
+            memory.reactions[reaction.key].orEmpty().forEach { uid ->
+                if (uid.isNotBlank() && uid !in map) {
+                    map[uid] = reaction
+                }
+            }
+        }
+        map
+    }
+    val combinedParticipantUids = remember(externalViewerUids, reactionByUid) {
+        (reactionByUid.keys.toList() + externalViewerUids).distinct()
+    }
+    var resolvedProfiles by remember(memory.id) { mutableStateOf<Map<String, PublicUser>>(emptyMap()) }
+    var profilesLoading by remember(memory.id) { mutableStateOf(false) }
 
-    LaunchedEffect(burstReactionLabel) {
-        if (burstReactionLabel != null) {
-            delay(1300L)
-            burstReactionLabel = null
-            burstReactionKey = null
+    LaunchedEffect(memory.id, combinedParticipantUids) {
+        if (combinedParticipantUids.isEmpty()) {
+            resolvedProfiles = emptyMap()
+            profilesLoading = false
+        } else {
+            profilesLoading = resolvedProfiles.isEmpty()
+            resolvedProfiles = loadUserProfiles(combinedParticipantUids)
+            profilesLoading = false
         }
     }
 
-    // Auto-advance photos in slideshow / month presentation mode
-    LaunchedEffect(currentIndex, autoAdvanceSlideshow, memoryType) {
-        if (autoAdvanceSlideshow && memoryType == SpectrumMemoryType.PHOTO) {
+    val previewViewerUsers = remember(externalViewerUids, resolvedProfiles) {
+        externalViewerUids.take(3).mapNotNull { resolvedProfiles[it] }
+    }
+    val viewerReactionRows = remember(combinedParticipantUids, resolvedProfiles, reactionByUid) {
+        combinedParticipantUids.map { uid ->
+            val profile = resolvedProfiles[uid] ?: PublicUser(
+                id = uid,
+                userId = uid,
+                displayName = "Usuario VYB",
+                username = "vyb"
+            )
+            EspectroViewerReactionRow(
+                user = profile,
+                reaction = reactionByUid[uid]
+            )
+        }
+    }
+    val displayedViewCount = externalViewerUids.size
+
+    LaunchedEffect(memory.id, isOwner, currentUid) {
+        if (!isOwner &&
+            memory.ownerId != currentUid &&
+            currentUid.isNotBlank() &&
+            currentUid !in memory.viewerUids
+        ) {
+            onRegisterView(memory)
+        }
+    }
+
+    LaunchedEffect(celebrationEvent?.eventId) {
+        val active = celebrationEvent ?: return@LaunchedEffect
+        delay(2000L)
+        if (celebrationEvent?.eventId == active.eventId) {
+            celebrationEvent = null
+        }
+    }
+
+    // Auto-advance photos in slideshow / month presentation mode (pauses while typing or inspecting sheets)
+    val isPausedForInteraction = commentDraft.isNotBlank() || isReactionsCarouselOpen || showViewersSheet
+    LaunchedEffect(currentIndex, autoAdvanceSlideshow, memoryType, isPausedForInteraction) {
+        if (autoAdvanceSlideshow && memoryType == SpectrumMemoryType.PHOTO && !isPausedForInteraction) {
             val totalSteps = 55
-            for (step in 1..totalSteps) {
+            val startStep = (slideProgress * totalSteps).toInt().coerceIn(0, totalSteps)
+            for (step in (startStep + 1)..totalSteps) {
                 delay(100L)
                 slideProgress = step.toFloat() / totalSteps.toFloat()
             }
@@ -188,102 +252,21 @@ fun EspectroMemoryViewerDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
                 .testTag("espectro_memory_viewer")
         ) {
-            // 1. Main Media Stage
-            when (memoryType) {
-                SpectrumMemoryType.PHOTO -> FullscreenPhotoStage(
-                    memory = memory,
-                    loadMediaFile = loadMediaFile,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                SpectrumMemoryType.MOMENT -> FullscreenMomentPlayerStage(
-                    memory = memory,
-                    loadMediaFile = loadMediaFile,
-                    onProgressChanged = { slideProgress = it },
-                    onCompleted = {
-                        if (autoAdvanceSlideshow) {
-                            if (currentIndex < memories.lastIndex) {
-                                currentIndex += 1
-                            } else {
-                                onDismiss()
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                SpectrumMemoryType.AUDIO -> FullscreenAudioStage(
-                    memory = memory,
-                    loadMediaFile = loadMediaFile,
-                    onProgressChanged = { slideProgress = it },
-                    onCompleted = {
-                        if (autoAdvanceSlideshow) {
-                            if (currentIndex < memories.lastIndex) {
-                                currentIndex += 1
-                            } else {
-                                onDismiss()
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            // 2. Left / Right subtle tap zones for multi-item day stacks or month presentations
-            if (memories.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.56f)
-                        .align(Alignment.Center)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(0.24f)
-                            .fillMaxHeight()
-                            .testTag("espectro_viewer_prev_zone")
-                            .clickable {
-                                if (currentIndex > 0) currentIndex -= 1
-                            }
-                    )
-                    Spacer(Modifier.weight(0.52f))
-                    Box(
-                        modifier = Modifier
-                            .weight(0.24f)
-                            .fillMaxHeight()
-                            .testTag("espectro_viewer_next_zone")
-                            .clickable {
-                                if (currentIndex < memories.lastIndex) {
-                                    currentIndex += 1
-                                } else {
-                                    onDismiss()
-                                }
-                            }
-                    )
-                }
-            }
-
-            // 3. Top Overlay: Segmented bars + Date/Chapter + Owner controls + Close
+            // 1. Top Header Band: Segmented bars + Date/Chapter + Owner controls + Close
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
-                        )
-                    )
+                    .background(Color.Black)
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Segmented top bars (always shown for day stacks & month presentations)
                 if (memories.size > 1) {
                     Row(
                         modifier = Modifier
@@ -411,90 +394,155 @@ fun EspectroMemoryViewerDialog(
                 }
             }
 
-            // Reaction burst toast overlay (spring-popped, ZERO numeric counts)
-            AnimatedVisibility(
-                visible = burstReactionLabel != null,
-                enter = fadeIn() + scaleIn(
-                    initialScale = 0.72f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ),
-                exit = fadeOut() + scaleOut(targetScale = 0.88f),
+            // 2. Slightly Smaller Framed Media Stage (leaves generous unobstructed space below)
+            Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 120.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color.Black.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, accentColor)
-                ) {
-                    Text(
-                        text = burstReactionLabel.orEmpty(),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
-                    )
-                }
-            }
-
-            // 4. Bottom Overlay: Views/Plays counter ONLY + 7 Official VYB Animated Reactions (NO numbers, NO notes)
-            Column(
-                modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
-                        )
-                    )
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF0A0C12))
+                    .testTag("espectro_viewer_media_frame")
             ) {
-                // View / play counter ONLY (strictly no reaction counts)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.testTag("espectro_viewer_views_counter")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Visibility,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.size(15.dp)
+                when (memoryType) {
+                    SpectrumMemoryType.PHOTO -> FullscreenPhotoStage(
+                        memory = memory,
+                        loadMediaFile = loadMediaFile,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    val viewsCount = memory.viewCount.coerceAtLeast(1L)
-                    val unitLabel = when (memoryType) {
-                        SpectrumMemoryType.PHOTO -> if (viewsCount == 1L) "vista" else "vistas"
-                        SpectrumMemoryType.MOMENT, SpectrumMemoryType.AUDIO ->
-                            if (viewsCount == 1L) "reproducción" else "reproducciones"
-                    }
-                    Text(
-                        text = "$viewsCount $unitLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontWeight = FontWeight.Medium
+
+                    SpectrumMemoryType.MOMENT -> FullscreenMomentPlayerStage(
+                        memory = memory,
+                        loadMediaFile = loadMediaFile,
+                        onProgressChanged = { slideProgress = it },
+                        onCompleted = {
+                            if (autoAdvanceSlideshow) {
+                                if (currentIndex < memories.lastIndex) {
+                                    currentIndex += 1
+                                } else {
+                                    onDismiss()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    SpectrumMemoryType.AUDIO -> FullscreenAudioStage(
+                        memory = memory,
+                        loadMediaFile = loadMediaFile,
+                        onProgressChanged = { slideProgress = it },
+                        onCompleted = {
+                            if (autoAdvanceSlideshow) {
+                                if (currentIndex < memories.lastIndex) {
+                                    currentIndex += 1
+                                } else {
+                                    onDismiss()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
-                // 7 Official Animated VYB Reactions Bar — strictly NO numbers beside icons
-                OfficialVybReactionsBarNoCounts(
-                    reactionsMap = memory.reactions,
-                    currentUid = currentUid,
-                    accentColor = accentColor,
-                    recentlyTappedKey = burstReactionKey,
-                    onReact = { reactionKey, label ->
-                        burstReactionKey = reactionKey
-                        burstReactionLabel = label
-                        onToggleReaction(memory.id, reactionKey)
+                // Left / Right subtle tap zones for multi-item day stacks or month presentations
+                if (memories.size > 1 && !isReactionsCarouselOpen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.68f)
+                            .align(Alignment.Center)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(0.24f)
+                                .fillMaxHeight()
+                                .testTag("espectro_viewer_prev_zone")
+                                .clickable {
+                                    if (currentIndex > 0) currentIndex -= 1
+                                }
+                        )
+                        Spacer(Modifier.weight(0.52f))
+                        Box(
+                            modifier = Modifier
+                                .weight(0.24f)
+                                .fillMaxHeight()
+                                .testTag("espectro_viewer_next_zone")
+                                .clickable {
+                                    if (currentIndex < memories.lastIndex) {
+                                        currentIndex += 1
+                                    } else {
+                                        onDismiss()
+                                    }
+                                }
+                        )
                     }
+                }
+
+                // Tap media area to smoothly collapse the reaction carousel if open
+                if (isReactionsCarouselOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                isReactionsCarouselOpen = false
+                            }
+                    )
+                }
+
+                // Center-screen animated Pulso VYB reaction celebration (~2 seconds)
+                EspectroCenterReactionCelebration(
+                    celebration = celebrationEvent,
+                    modifier = Modifier.align(Alignment.Center)
                 )
             }
+
+            // 3. Dedicated Bottom Footer Band: Viewers icon/pill (left), Visitor comment-to-chat bar (center), & Reactions Carousel (right)
+            EspectroBottomFooterBar(
+                viewCount = displayedViewCount,
+                previewViewers = previewViewerUsers,
+                reactionsMap = memory.reactions,
+                currentUid = currentUid,
+                accentColor = accentColor,
+                isCarouselExpanded = isReactionsCarouselOpen,
+                onCarouselExpandedChange = { isReactionsCarouselOpen = it },
+                onOpenViewers = { showViewersSheet = true },
+                onSelectReaction = { reactionKey, label, wasAlreadySelected ->
+                    isReactionsCarouselOpen = false
+                    if (!wasAlreadySelected) {
+                        celebrationCounter += 1L
+                        celebrationEvent = EspectroReactionCelebration(
+                            eventId = celebrationCounter,
+                            reactionKey = reactionKey,
+                            label = label
+                        )
+                    }
+                    onToggleReaction(memory.id, reactionKey)
+                },
+                showCommentBar = !isOwner && onCommentMemory != null,
+                commentDraft = commentDraft,
+                onCommentDraftChange = { commentDraft = it.take(500) },
+                onSendComment = {
+                    val clean = commentDraft.trim()
+                    if (clean.isNotEmpty() && onCommentMemory != null) {
+                        commentDraft = ""
+                        onCommentMemory(memory, clean)
+                    }
+                }
+            )
         }
+    }
+
+    if (showViewersSheet) {
+        EspectroViewersAndReactionsSheet(
+            viewCount = displayedViewCount,
+            rows = viewerReactionRows,
+            reactionsMap = memory.reactions,
+            isLoading = profilesLoading,
+            onDismiss = { showViewersSheet = false }
+        )
     }
 
     if (showEditDialog) {
@@ -535,124 +583,6 @@ fun EspectroMemoryViewerDialog(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun OfficialVybReactionsBarNoCounts(
-    reactionsMap: Map<String, List<String>>,
-    currentUid: String,
-    accentColor: Color,
-    recentlyTappedKey: String?,
-    onReact: (reactionKey: String, label: String) -> Unit
-) {
-    val allReactions = remember { ReactionCatalog.getAll() }
-    val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color.White.copy(alpha = 0.12f),
-        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("espectro_official_reactions_bar")
-    ) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(allReactions, key = { it.key }) { reaction ->
-                val isSelectedByMe = remember(reactionsMap, currentUid, reaction.key) {
-                    reactionsMap[reaction.key]?.contains(currentUid) == true
-                }
-                val isBursting = recentlyTappedKey == reaction.key
-                val interactionSource = remember { MutableInteractionSource() }
-                val isPressed by interactionSource.collectIsPressedAsState()
-
-                val scale by animateFloatAsState(
-                    targetValue = when {
-                        isPressed -> 0.84f
-                        isBursting -> 1.34f
-                        isSelectedByMe -> 1.14f
-                        else -> 1f
-                    },
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = if (isPressed) Spring.StiffnessHigh else Spring.StiffnessMediumLow
-                    ),
-                    label = "vyb_reaction_scale_${reaction.key}"
-                )
-                val liftPx by animateFloatAsState(
-                    targetValue = with(density) {
-                        when {
-                            isBursting -> (-6).dp.toPx()
-                            isSelectedByMe -> (-2).dp.toPx()
-                            else -> 0f
-                        }
-                    },
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "vyb_reaction_lift_${reaction.key}"
-                )
-                val tiltDeg by animateFloatAsState(
-                    targetValue = when {
-                        isPressed -> -7f
-                        isBursting -> 8f
-                        else -> 0f
-                    },
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "vyb_reaction_tilt_${reaction.key}"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onReact(reaction.key, reaction.label)
-                        }
-                        .testTag("espectro_reaction_${reaction.key}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationY = liftPx,
-                                rotationZ = tiltDeg
-                            )
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelectedByMe) accentColor.copy(alpha = 0.34f) else Color.Transparent
-                            )
-                            .border(
-                                width = if (isSelectedByMe) 1.5.dp else 0.dp,
-                                color = if (isSelectedByMe) accentColor else Color.Transparent,
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(id = reaction.drawableResId),
-                            contentDescription = reaction.label,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -817,12 +747,17 @@ private fun FullscreenMomentPlayerStage(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Video scrubber & play/pause bar positioned cleanly above bottom reactions bar
+            // Video scrubber & play/pause bar cleanly nestled inside the framed media stage
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 148.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+                    .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

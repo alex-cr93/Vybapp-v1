@@ -948,9 +948,6 @@ private fun VybMainScaffold(
     val currentDest = navBackStackEntry?.destination
 
     val totalUnread by chatViewModel.totalUnreadCount.collectAsStateWithLifecycle()
-    val pendingRequestCount by chatViewModel.pendingIncomingCount.collectAsStateWithLifecycle()
-    val incomingPendingRequests by chatViewModel.incomingPendingRequests.collectAsStateWithLifecycle()
-    val chatRequestsState by chatViewModel.chatRequestsState.collectAsStateWithLifecycle()
     val savedContacts by chatViewModel.contactsState.collectAsStateWithLifecycle()
     val chatError by chatViewModel.errorMessage.collectAsStateWithLifecycle()
     val chatActionMsg by chatViewModel.actionMessage.collectAsStateWithLifecycle()
@@ -962,7 +959,7 @@ private fun VybMainScaffold(
     val activeCall by callViewModel.activeCall.collectAsStateWithLifecycle()
     val activeGroupCallByChatId by callViewModel.activeGroupCallByChatId.collectAsStateWithLifecycle()
     val rawChatsState by chatViewModel.rawChatsState.collectAsStateWithLifecycle()
-    val totalChatBadges = totalUnread + pendingRequestCount.toLong()
+    val totalChatBadges = totalUnread
 
     var assistantRequest by remember { mutableStateOf<AssistantLaunchRequest?>(null) }
     var pendingCall by remember { mutableStateOf<PendingAnyCallRequest?>(null) }
@@ -983,8 +980,6 @@ private fun VybMainScaffold(
 
     var chatsHydrated by remember(publicUser.userId) { mutableStateOf(false) }
     var seenChatMsgTimestamps by remember(publicUser.userId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var requestsHydrated by remember(publicUser.userId) { mutableStateOf(false) }
-    var seenRequestIds by remember(publicUser.userId) { mutableStateOf<Set<String>>(emptySet()) }
     var notificationPermissionAsked by remember(publicUser.userId) { mutableStateOf(false) }
 
     val callSoundManager = remember(context) { CallSoundManager(context.applicationContext) }
@@ -1506,59 +1501,6 @@ private fun VybMainScaffold(
         }
     }
 
-    // Notify on new incoming chat requests
-    LaunchedEffect(chatRequestsState, incomingPendingRequests) {
-        if (chatRequestsState !is UiState.Success) return@LaunchedEffect
-        val currentIds = incomingPendingRequests.map { it.id }.toSet()
-        if (!requestsHydrated) {
-            seenRequestIds = currentIds
-            requestsHydrated = true
-            return@LaunchedEffect
-        }
-        val newReq = incomingPendingRequests.firstOrNull { it.id !in seenRequestIds }
-        seenRequestIds = currentIds
-        if (newReq != null && (privateUser?.soundEnabled != false)) {
-            val eventKey = "req_${newReq.id}"
-            val isNewEvent = preferencesStore.markEventNotifiedIfNew(eventKey)
-            val title = "Nueva solicitud de chat"
-            val body = "${newReq.fromName} (@${newReq.fromUsername}) quiere chatear contigo"
-            val reqAvatarUrl = com.example.core.NotificationAvatarLoader.resolveAvatarUrlForSender(
-                context = context,
-                initialAvatarUrl = newReq.fromAvatarUrl,
-                senderUid = newReq.fromUid
-            )
-            if (isNewEvent) {
-                val reqAvatarBitmap = com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                    context = context,
-                    avatarUrl = reqAvatarUrl,
-                    displayName = newReq.fromName,
-                    senderUid = newReq.fromUid
-                )
-                NotificationHelper.showNotification(
-                    context = context,
-                    channelType = "request",
-                    title = title,
-                    body = body,
-                    notificationId = newReq.id.hashCode(),
-                    openRequestsTab = true,
-                    senderAvatarBitmap = reqAvatarBitmap,
-                    senderName = newReq.fromName,
-                    senderUid = newReq.fromUid
-                )
-            }
-            if (isAppInForeground) {
-                inAppBanner = InAppNotificationBannerData(
-                    id = eventKey,
-                    title = title,
-                    body = body,
-                    channelType = "request",
-                    openRequestsTab = true,
-                    avatarUrl = reqAvatarUrl
-                )
-            }
-        }
-    }
-
     // Notify on incoming P2P/group call (uses FullScreenIntent lockscreen call activity)
     LaunchedEffect(activeCall.session?.id, activeCall.isIncoming, activeCall.isConnected, isAppInForeground) {
         val sess = activeCall.session
@@ -1672,14 +1614,7 @@ private fun VybMainScaffold(
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
     val isInChatRoom = currentDest?.hasRoute<RouteChats>() == true && selectedChat != null
     val isOnProfileTab = currentDest?.hasRoute<RoutePerfil>() == true
-    val coachmarkRegistry = remember { com.example.ui.components.VybCoachmarkRegistry() }
-    var showOnboardingTour by remember(context) {
-        mutableStateOf(!com.example.ui.components.VybOnboardingPrefs.isCompleted(context))
-    }
 
-    CompositionLocalProvider(
-        com.example.ui.components.LocalVybCoachmarkRegistry provides coachmarkRegistry
-    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1827,42 +1762,82 @@ private fun VybMainScaffold(
                                                         modifier = Modifier.size(22.dp)
                                                     )
                                                 }
-                                            } else if (item.route == RoutePerfil && availableUpdateRelease != null) {
-                                                BadgedBox(
-                                                    badge = {
-                                                        Badge(
-                                                            containerColor = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .testTag("nav_profile_update_badge")
+                                            } else if (item.route == RoutePerfil) {
+                                                val avatarRingColor by animateColorAsState(
+                                                    targetValue = if (selected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        vybColors.secondaryText.copy(alpha = 0.45f)
+                                                    },
+                                                    animationSpec = tween(180),
+                                                    label = "nav_profile_avatar_ring"
+                                                )
+                                                val profileAvatarBox: @Composable () -> Unit = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(25.dp)
+                                                            .clip(CircleShape)
+                                                            .border(
+                                                                width = if (selected) 2.dp else 1.2.dp,
+                                                                color = avatarRingColor,
+                                                                shape = CircleShape
+                                                            )
+                                                            .padding(1.5.dp)
+                                                            .testTag("nav_profile_avatar"),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        com.example.ui.components.VybAvatar(
+                                                            avatarUrl = publicUser.avatarUrl,
+                                                            displayName = publicUser.displayName.ifBlank { "Usuario" },
+                                                            size = 22.dp
                                                         )
                                                     }
-                                                ) {
-                                                    Icon(
-                                                        imageVector = iconVec,
-                                                        contentDescription = "${item.label} — actualización disponible",
-                                                        tint = contentTint,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
+                                                }
+                                                if (availableUpdateRelease != null) {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            Badge(
+                                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier
+                                                                    .size(8.dp)
+                                                                    .testTag("nav_profile_update_badge")
+                                                            )
+                                                        }
+                                                    ) {
+                                                        profileAvatarBox()
+                                                    }
+                                                } else {
+                                                    profileAvatarBox()
                                                 }
                                             } else if (item.route == RouteHistorias && selected) {
-                                                Icon(
-                                                    imageVector = iconVec,
-                                                    contentDescription = item.label,
-                                                    tint = Color.White,
-                                                    modifier = Modifier
-                                                        .size(24.dp)
-                                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                                        .drawWithCache {
-                                                            onDrawWithContent {
-                                                                drawContent()
-                                                                drawRect(
-                                                                    brush = vybColors.horizontalAccentBrush,
-                                                                    blendMode = BlendMode.SrcIn
-                                                                )
+                                                val isSolidAccent = vybColors.accentColors.size < 2 ||
+                                                    vybColors.accentColors.first() == vybColors.accentColors.last()
+                                                if (isSolidAccent) {
+                                                    Icon(
+                                                        imageVector = iconVec,
+                                                        contentDescription = item.label,
+                                                        tint = contentTint,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = iconVec,
+                                                        contentDescription = item.label,
+                                                        tint = Color.White,
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                                            .drawWithCache {
+                                                                onDrawWithContent {
+                                                                    drawContent()
+                                                                    drawRect(
+                                                                        brush = vybColors.horizontalAccentBrush,
+                                                                        blendMode = BlendMode.SrcIn
+                                                                    )
+                                                                }
                                                             }
-                                                        }
-                                                )
+                                                    )
+                                                }
                                             } else {
                                                 Icon(
                                                     imageVector = iconVec,
@@ -1921,7 +1896,7 @@ private fun VybMainScaffold(
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = Color.White,
                                     selectedTextColor = if (vybColors.isDark) Color.White else MaterialTheme.colorScheme.primary,
-                                    indicatorColor = vybColors.electricBlue,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
                                     unselectedIconColor = vybColors.secondaryText,
                                     unselectedTextColor = vybColors.secondaryText
                                 ),
@@ -1932,7 +1907,7 @@ private fun VybMainScaffold(
                                         BadgedBox(
                                             badge = {
                                                 Badge(
-                                                    containerColor = vybColors.deepViolet,
+                                                    containerColor = MaterialTheme.colorScheme.primary,
                                                     contentColor = Color.White
                                                 ) {
                                                     Text(totalChatBadges.coerceAtMost(99L).toString())
@@ -1941,21 +1916,43 @@ private fun VybMainScaffold(
                                         ) {
                                             Icon(iconVec, contentDescription = item.label)
                                         }
-                                    } else if (item.route == RoutePerfil && availableUpdateRelease != null) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(
-                                                    containerColor = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier
-                                                        .size(8.dp)
-                                                        .testTag("rail_profile_update_badge")
+                                    } else if (item.route == RoutePerfil) {
+                                        val railAvatarBox: @Composable () -> Unit = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .clip(CircleShape)
+                                                    .border(
+                                                        width = if (selected) 2.dp else 1.2.dp,
+                                                        color = if (selected) Color.White else vybColors.secondaryText.copy(alpha = 0.45f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .padding(1.5.dp)
+                                                    .testTag("rail_profile_avatar"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                com.example.ui.components.VybAvatar(
+                                                    avatarUrl = publicUser.avatarUrl,
+                                                    displayName = publicUser.displayName.ifBlank { "Usuario" },
+                                                    size = 23.dp
                                                 )
                                             }
-                                        ) {
-                                            Icon(
-                                                iconVec,
-                                                contentDescription = "${item.label} — actualización disponible"
-                                            )
+                                        }
+                                        if (availableUpdateRelease != null) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge(
+                                                        containerColor = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .testTag("rail_profile_update_badge")
+                                                    )
+                                                }
+                                            ) {
+                                                railAvatarBox()
+                                            }
+                                        } else {
+                                            railAvatarBox()
                                         }
                                     } else if (item.route == RouteHistorias && selected) {
                                         Icon(
@@ -2002,18 +1999,16 @@ private fun VybMainScaffold(
                         navController = navController,
                         startDestination = RouteChats,
                         enterTransition = {
-                            fadeIn(tween(170, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(170, easing = FastOutSlowInEasing))
+                            fadeIn(tween(110, easing = FastOutSlowInEasing))
                         },
                         exitTransition = {
-                            fadeOut(tween(130, easing = FastOutSlowInEasing))
+                            fadeOut(tween(90, easing = FastOutSlowInEasing))
                         },
                         popEnterTransition = {
-                            fadeIn(tween(170, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(170, easing = FastOutSlowInEasing))
+                            fadeIn(tween(110, easing = FastOutSlowInEasing))
                         },
                         popExitTransition = {
-                            fadeOut(tween(130, easing = FastOutSlowInEasing))
+                            fadeOut(tween(90, easing = FastOutSlowInEasing))
                         },
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -2451,35 +2446,5 @@ private fun VybMainScaffold(
                 }
             )
         }
-
-        // Interactive Spotlight / Coachmark Walkthrough (rendered above Scaffold so it never clips behind bottom tabs)
-        com.example.ui.components.VybInteractiveSpotlightWalkthrough(
-            visible = showOnboardingTour &&
-                activeCall.session == null &&
-                assistantRequest == null &&
-                !isInChatRoom,
-            registry = coachmarkRegistry,
-            onNavigateToRouteKey = { routeKey ->
-                when (routeKey) {
-                    "chats" -> {
-                        chatViewModel.openChat(null)
-                        navigateToRoute(RouteChats)
-                    }
-                    "historias", "inicio" -> navigateToRoute(RouteHistorias)
-                    "llamadas" -> navigateToRoute(RouteLlamadas)
-                    "perfil" -> navigateToRoute(RoutePerfil)
-                }
-            },
-            onFinish = {
-                com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
-                showOnboardingTour = false
-                navigateToRoute(RouteChats)
-            },
-            onSkip = {
-                com.example.ui.components.VybOnboardingPrefs.markCompleted(context)
-                showOnboardingTour = false
-            }
-        )
-    }
     }
 }

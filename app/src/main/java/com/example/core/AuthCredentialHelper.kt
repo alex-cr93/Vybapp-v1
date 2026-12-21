@@ -3,9 +3,6 @@ package com.example.core
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
-import android.util.Log
-import android.view.autofill.AutofillManager
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -20,40 +17,12 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalAutofill
 import androidx.compose.ui.platform.LocalAutofillTree
-import androidx.credentials.CreatePasswordRequest
-import androidx.credentials.CredentialManager
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.GetPasswordOption
-import androidx.credentials.PasswordCredential
-import androidx.credentials.exceptions.CreateCredentialCancellationException
-import androidx.credentials.exceptions.CreateCredentialException
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.credentials.exceptions.GetCredentialException
-import androidx.credentials.exceptions.NoCredentialException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
-
-private const val TAG = "AuthCredentialHelper"
-
-sealed interface SavedPasswordResult {
-    data class Success(val id: String, val password: String) : SavedPasswordResult
-    data object Cancelled : SavedPasswordResult
-    data object NoCredentials : SavedPasswordResult
-    data class Error(val message: String) : SavedPasswordResult
-}
-
-sealed interface PasswordSaveOutcome {
-    data object Saved : PasswordSaveOutcome
-    data object Cancelled : PasswordSaveOutcome
-    data class Unavailable(val reason: String) : PasswordSaveOutcome
-}
 
 object AuthCredentialHelper {
 
@@ -150,107 +119,6 @@ object AuthCredentialHelper {
                 "Sin conexión con el servidor. Revisa tu internet e intenta de nuevo."
 
             else -> error.localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
-        }
-    }
-
-    fun commitAutofill(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                val manager = context.getSystemService(AutofillManager::class.java)
-                manager?.commit()
-            }.onFailure { err ->
-                Log.w(TAG, "Autofill commit skipped: ${err.javaClass.simpleName}")
-            }
-        }
-    }
-
-    suspend fun savePasswordCredentialDetailed(
-        context: Context,
-        id: String,
-        password: String
-    ): PasswordSaveOutcome {
-        val cleanId = sanitizeEmailOrIdentifier(id)
-        val cleanPassword = sanitizePassword(password)
-        if (cleanId.isBlank() || cleanPassword.length < MIN_PASSWORD_LENGTH) {
-            return PasswordSaveOutcome.Unavailable("Identificador o contraseña incompletos.")
-        }
-        val activityContext = context.findActivityOrNull()
-        commitAutofill(activityContext ?: context)
-        if (activityContext == null || activityContext.isFinishing || activityContext.isDestroyed) {
-            return PasswordSaveOutcome.Unavailable("No había una pantalla activa para mostrar el gestor de contraseñas.")
-        }
-        // Run in NonCancellable so navigating out of AuthScreen / RegistrationScreen never aborts the OS save dialog
-        return withContext(NonCancellable) {
-            try {
-                val credentialManager = CredentialManager.create(activityContext)
-                val request = CreatePasswordRequest(
-                    id = cleanId,
-                    password = cleanPassword
-                )
-                credentialManager.createCredential(
-                    context = activityContext,
-                    request = request
-                )
-                PasswordSaveOutcome.Saved
-            } catch (e: VirtualMachineError) {
-                throw e
-            } catch (_: CreateCredentialCancellationException) {
-                PasswordSaveOutcome.Cancelled
-            } catch (e: CreateCredentialException) {
-                Log.w(TAG, "Credential Manager save skipped (${e.javaClass.simpleName}: ${e.type})")
-                PasswordSaveOutcome.Unavailable(
-                    "Activa Google Password Manager en los ajustes de Autocompletar de Android para guardar claves automáticamente."
-                )
-            } catch (t: Throwable) {
-                Log.w(TAG, "Unexpected Credential Manager save error (${t.javaClass.simpleName})")
-                PasswordSaveOutcome.Unavailable("No se pudo abrir el gestor de contraseñas de Android.")
-            }
-        }
-    }
-
-    suspend fun savePasswordCredential(
-        context: Context,
-        id: String,
-        password: String
-    ): Boolean = savePasswordCredentialDetailed(context, id, password) is PasswordSaveOutcome.Saved
-
-    suspend fun requestSavedPasswordCredential(activity: Activity): SavedPasswordResult {
-        if (activity.isFinishing || activity.isDestroyed) {
-            return SavedPasswordResult.Cancelled
-        }
-        return try {
-            val credentialManager = CredentialManager.create(activity)
-            // Strictly a single option per GetCredentialRequest for Android API 36 compatibility
-            val request = GetCredentialRequest.Builder()
-                .addCredentialOption(GetPasswordOption())
-                .build()
-            val response = credentialManager.getCredential(
-                context = activity,
-                request = request
-            )
-            val credential = response.credential
-            if (credential is PasswordCredential) {
-                SavedPasswordResult.Success(
-                    id = sanitizeEmailOrIdentifier(credential.id),
-                    password = sanitizePassword(credential.password)
-                )
-            } else {
-                SavedPasswordResult.Error("No se recibió una credencial de contraseña válida.")
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: VirtualMachineError) {
-            throw e
-        } catch (_: GetCredentialCancellationException) {
-            SavedPasswordResult.Cancelled
-        } catch (_: NoCredentialException) {
-            SavedPasswordResult.NoCredentials
-        } catch (e: GetCredentialException) {
-            Log.w(TAG, "Saved password retrieval skipped (${e.javaClass.simpleName})")
-            SavedPasswordResult.NoCredentials
-        } catch (t: Throwable) {
-            Log.w(TAG, "Saved password retrieval error (${t.javaClass.simpleName})")
-            SavedPasswordResult.Error("No se pudieron consultar las contraseñas guardadas.")
         }
     }
 }

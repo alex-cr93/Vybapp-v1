@@ -12,9 +12,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.core.AuthCredentialHelper
-import com.example.core.PasswordSaveOutcome
 import com.example.core.PreferencesStore
-import com.example.core.SavedPasswordResult
 import com.example.core.VybInstantAlertsService
 import com.example.data.repository.UserRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -68,7 +66,6 @@ class AuthViewModel(
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
     private var forceResendingToken: PhoneAuthProvider.ForceResendingToken? = null
-    private var autoCredentialCheckDone: Boolean = false
     private var resendCountdownJob: Job? = null
 
     fun clearMessages() {
@@ -134,14 +131,13 @@ class AuthViewModel(
             return
         }
 
-        performPasswordSignIn(context, identifier, password, fromSavedCredential = false)
+        performPasswordSignIn(context, identifier, password)
     }
 
     private fun performPasswordSignIn(
         context: Context,
         cleanIdentifier: String,
-        cleanPassword: String,
-        fromSavedCredential: Boolean = false
+        cleanPassword: String
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
@@ -193,16 +189,6 @@ class AuthViewModel(
                 }
                 runCatching {
                     PreferencesStore(context.applicationContext).setLastLoginIdentifier(preferredHint)
-                }
-                if (fromSavedCredential) {
-                    AuthCredentialHelper.commitAutofill(context)
-                } else {
-                    // Prompt Android Credential Manager / Google Password Manager to save credentials
-                    AuthCredentialHelper.savePasswordCredentialDetailed(
-                        context = context,
-                        id = preferredHint,
-                        password = cleanPassword
-                    )
                 }
                 _uiState.update {
                     it.copy(
@@ -256,12 +242,6 @@ class AuthViewModel(
                 runCatching {
                     PreferencesStore(context.applicationContext).setLastLoginIdentifier(cleanEmail)
                 }
-                // Trigger OS Password Manager / Google Password Manager save prompt (NonCancellable)
-                AuthCredentialHelper.savePasswordCredentialDetailed(
-                    context = context,
-                    id = cleanEmail,
-                    password = cleanPassword
-                )
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -282,59 +262,6 @@ class AuthViewModel(
                             "No se pudo crear tu cuenta con correo y contraseña."
                         )
                     )
-                }
-            }
-        }
-    }
-
-    fun requestSavedPasswordSignIn(
-        activity: Activity,
-        silentAutoAttempt: Boolean = false
-    ) {
-        if (auth.currentUser != null) return
-        if (activity.isFinishing || activity.isDestroyed) return
-        if (silentAutoAttempt && autoCredentialCheckDone) return
-        if (silentAutoAttempt) {
-            autoCredentialCheckDone = true
-        }
-
-        viewModelScope.launch {
-            if (!silentAutoAttempt) {
-                _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
-            }
-            when (val result = AuthCredentialHelper.requestSavedPasswordCredential(activity)) {
-                is SavedPasswordResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            identifierInput = result.id,
-                            passwordInput = "",
-                            isLoading = false,
-                            errorMessage = null
-                        )
-                    }
-                    performPasswordSignIn(activity, result.id, result.password, fromSavedCredential = true)
-                }
-                SavedPasswordResult.Cancelled -> {
-                    if (!silentAutoAttempt) {
-                        _uiState.update { it.copy(isLoading = false) }
-                    }
-                }
-                SavedPasswordResult.NoCredentials -> {
-                    if (!silentAutoAttempt) {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                infoMessage = "Aún no hay contraseñas guardadas para VYB en este dispositivo."
-                            )
-                        }
-                    }
-                }
-                is SavedPasswordResult.Error -> {
-                    if (!silentAutoAttempt) {
-                        _uiState.update {
-                            it.copy(isLoading = false, errorMessage = result.message)
-                        }
-                    }
                 }
             }
         }
@@ -613,7 +540,6 @@ class AuthViewModel(
     fun signOut(context: Context, onComplete: () -> Unit = {}) {
         resendCountdownJob?.cancel()
         resendCountdownJob = null
-        autoCredentialCheckDone = false
         val currentHint = auth.currentUser?.email
             ?.trim()
             ?.lowercase()

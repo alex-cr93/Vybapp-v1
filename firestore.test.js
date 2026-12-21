@@ -3309,10 +3309,19 @@ test("39. Espectro VYB enforces per-memory visibility, closeCircleUids sync, vie
       .get()
   );
 
-  // Authorized viewer Bob can increment viewCount by +1 and toggle his own official VYB reaction
+  // Authorized viewer Bob can increment viewCount by +1 with self-append to viewerUids and toggle his own official VYB reaction
   await assertSucceeds(
     bobDb.collection("spectrum_memories").doc("mem_circle").update({
       viewCount: 1,
+      viewerUids: [BOB_UID],
+      updatedAt: pastDate(),
+    })
+  );
+  // Bob cannot spoof another user's UID into viewerUids
+  await assertFails(
+    bobDb.collection("spectrum_memories").doc("mem_circle").update({
+      viewCount: 2,
+      viewerUids: [BOB_UID, CHARLIE_UID],
       updatedAt: pastDate(),
     })
   );
@@ -3374,6 +3383,56 @@ test("39. Espectro VYB enforces per-memory visibility, closeCircleUids sync, vie
   await assertSucceeds(charlieDb.collection("vybmedia_files").doc("med_spec_circle").get());
   // Owner deletes memory
   await assertSucceeds(aliceDb.collection("spectrum_memories").doc("mem_priv").delete());
+});
+
+test("chats: atomic WriteBatch message send with FieldValue.increment succeeds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate();
+  const chatId = "dm_batch_fast_send";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("chats").doc(chatId).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      chatType: "direct",
+      lastMessageText: "",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const batch = aliceDb.batch();
+  const chatRef = aliceDb.collection("chats").doc(chatId);
+  const msgRef = chatRef.collection("messages").doc("msg_fast_1");
+  batch.set(msgRef, {
+    chatId,
+    participantUids: [ALICE_UID, BOB_UID],
+    senderId: ALICE_UID,
+    senderName: "Alice",
+    messageType: "text",
+    text: "Hola sin latencia",
+    deliveredTo: [ALICE_UID],
+    readBy: [ALICE_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  const incrementOne = aliceDb.constructor && aliceDb.constructor.FieldValue
+    ? aliceDb.constructor.FieldValue.increment(1)
+    : 1;
+  batch.update(chatRef, {
+    lastMessageText: "Hola sin latencia",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageAt: ts,
+    [`unreadCounts.${ALICE_UID}`]: 0,
+    [`unreadCounts.${BOB_UID}`]: incrementOne,
+    [`lastDeliveredAt.${ALICE_UID}`]: ts,
+    [`lastReadAt.${ALICE_UID}`]: ts,
+    hiddenForUids: [],
+    updatedAt: ts,
+  });
+  await assertSucceeds(batch.commit());
 });
 
 

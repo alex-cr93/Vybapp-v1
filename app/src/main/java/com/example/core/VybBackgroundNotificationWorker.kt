@@ -6,13 +6,13 @@ import androidx.work.WorkerParameters
 import com.example.R
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
-import com.example.data.model.ChatRequest
 import com.example.data.model.PrivateUser
 import com.example.ui.viewmodel.ChatViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
@@ -125,45 +125,11 @@ class VybBackgroundNotificationWorker(
                 }
             }
 
-            // 2. Check incoming pending chat requests
-            if (soundEnabled) {
-                val reqSnaps = db.collection("chat_requests")
-                    .whereArrayContains("participantUids", uid)
-                    .limit(20)
-                    .get()
-                    .await()
-                reqSnaps.documents.forEach { doc ->
-                    val req = doc.toObject(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?: return@forEach
-                    if (req.toUid == uid && req.status == "pending") {
-                        val eventKey = "req_${req.id}"
-                        if (prefs.markEventNotifiedIfNew(eventKey)) {
-                            val reqBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                                context = applicationContext,
-                                avatarUrl = req.fromAvatarUrl,
-                                displayName = req.fromName,
-                                senderUid = req.fromUid
-                            )
-                            NotificationHelper.showNotification(
-                                context = applicationContext,
-                                channelType = "request",
-                                title = "Nueva solicitud de chat",
-                                body = "${req.fromName} (@${req.fromUsername}) quiere chatear contigo",
-                                notificationId = req.id.hashCode(),
-                                openRequestsTab = true,
-                                senderAvatarBitmap = reqBitmap,
-                                senderName = req.fromName,
-                                senderUid = req.fromUid
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Check incoming ringing direct & group calls
+            // 2. Check incoming ringing direct & group calls
             if (callAlertsEnabled) {
                 val callSnaps = db.collection("calls")
                     .whereArrayContains("participantUids", uid)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
                     .limit(10)
                     .get()
                     .await()

@@ -98,7 +98,6 @@ import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.formatRelativeTime
-import com.example.ui.components.vybCoachmarkTarget
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybElectricBlue
 import com.example.ui.theme.VybGradientBrush
@@ -189,8 +188,7 @@ fun CallsScreen(
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.vybCoachmarkTarget("calls_header_actions")
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     items(CallHistoryFilter.entries) { filter ->
                         val isSelected = selectedFilter == filter
@@ -500,7 +498,7 @@ private fun CallHistoryCard(
                     avatarUrl = peerAvatar,
                     displayName = peerName,
                     size = 48.dp,
-                    statusText = livePeer?.quickStatus
+                    statusText = null
                 )
                 if (call.groupCall) {
                     Surface(
@@ -1128,7 +1126,7 @@ fun CallModal(
                             activeCall.isIncoming ->
                                 "Llamada ${if (isVideoCall) "de video" else "de voz"} entrante..."
                             activeCall.connectionPhase == CallConnectionPhase.CONNECTING ->
-                                "Conectando..."
+                                if (isVideoCall) "Conectando video..." else "Conectando audio..."
                             activeCall.connectionPhase == CallConnectionPhase.RECONNECTING ->
                                 reconnectBadgeLabel
                             activeCall.connectionPhase == CallConnectionPhase.FAILED ->
@@ -1191,11 +1189,16 @@ fun CallModal(
                             }
                         }
                         activeCall.errorMessage?.let { err ->
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                             Text(
                                 text = err,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFFCA5A5)
+                                color = Color(0xFFFCA5A5),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier
+                                    .widthIn(max = 320.dp)
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("call_error_diagnostic_text")
                             )
                         }
                         if (!activeCall.isIncoming && activeCall.connectionPhase == CallConnectionPhase.FAILED) {

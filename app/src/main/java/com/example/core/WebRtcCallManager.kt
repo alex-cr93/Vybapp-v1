@@ -81,12 +81,24 @@ class WebRtcCallManager(
     private var isInitialized = false
     @Volatile
     private var isReleased = false
+    @Volatile
+    private var isVideoCallEnabled = false
+    @Volatile
+    private var configuredHasTurn = false
     private var rtcConfig: PeerConnection.RTCConfiguration? = null
 
-    fun initialize(enableVideo: Boolean) {
-        if (isInitialized || isReleased) return
-        try {
-            isInitialized = true
+    fun isReady(): Boolean = isInitialized && !isReleased && factory != null
+
+    fun hasConfiguredTurnServers(): Boolean = configuredHasTurn
+
+    fun initialize(
+        enableVideo: Boolean,
+        dynamicIceServers: List<IceServerDescriptor> = emptyList()
+    ): Boolean {
+        if (isReleased) return false
+        if (isInitialized) return factory != null
+        return try {
+            isVideoCallEnabled = enableVideo
             synchronized(iceLock) {
                 peerHasRemoteDesc.clear()
                 peerPendingIce.clear()
@@ -103,22 +115,28 @@ class WebRtcCallManager(
             val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
             val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
 
-            factory = PeerConnectionFactory.builder()
+            val createdFactory = PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(encoderFactory)
                 .setVideoDecoderFactory(decoderFactory)
                 .createPeerConnectionFactory()
+            factory = createdFactory
 
-            val iceServers = buildIceServers(
+            val staticDescriptors = parseIceServerDescriptors(
                 turnUrlsRaw = BuildConfig.TURN_SERVER_URLS,
                 turnUsername = BuildConfig.TURN_USERNAME,
                 turnCredential = BuildConfig.TURN_CREDENTIAL
             )
+            val descriptors = mergeIceServerDescriptors(staticDescriptors, dynamicIceServers)
+            configuredHasTurn = hasTurnServer(descriptors)
+            val iceServers = descriptors.toPeerConnectionIceServers()
             rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
                 bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
                 rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
                 iceTransportsType = PeerConnection.IceTransportsType.ALL
+                tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
+                candidateNetworkPolicy = PeerConnection.CandidateNetworkPolicy.ALL
                 iceCandidatePoolSize = 4
             }
 
@@ -128,8 +146,8 @@ class WebRtcCallManager(
                 mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
                 mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
             }
-            localAudioSource = factory?.createAudioSource(audioConstraints)
-            localAudioTrack = factory?.createAudioTrack("vyb_audio_track", localAudioSource)?.apply {
+            localAudioSource = createdFactory.createAudioSource(audioConstraints)
+            localAudioTrack = createdFactory.createAudioTrack("vyb_audio_track", localAudioSource)?.apply {
                 setEnabled(true)
             }
 
@@ -137,11 +155,15 @@ class WebRtcCallManager(
                 startLocalVideoTrack()
             }
             setSpeakerphone(enableVideo)
+            isInitialized = true
+            true
         } catch (t: Throwable) {
             if (t is VirtualMachineError) throw t
             isInitialized = false
+            factory = null
             Log.e(TAG, "WebRTC initialization failed (${t.javaClass.simpleName}): ${t.message}", t)
             onError("No se pudo inicializar el motor de audio y video.")
+            false
         }
     }
 
@@ -223,6 +245,22 @@ class WebRtcCallManager(
             runCatching { track?.removeSink(renderer) }
         }
         _remoteVideoTracks.update { it - peerKey }
+        disposePeerConnectionOnly(peerKey)
+    }
+
+    /**
+     * Rebuilds a PeerConnection cleanly for retry/glare recovery while keeping attached renderers.
+     */
+    fun resetPeerConnectionForRetry(peerKey: String = DEFAULT_PEER_KEY) {
+        val track = _remoteVideoTracks.value[peerKey]
+        remoteRenderers[peerKey]?.let { renderer ->
+            runCatching { track?.removeSink(renderer) }
+        }
+        _remoteVideoTracks.update { it - peerKey }
+        disposePeerConnectionOnly(peerKey)
+    }
+
+    private fun disposePeerConnectionOnly(peerKey: String) {
         synchronized(iceLock) {
             peerHasRemoteDesc.remove(peerKey)
             peerPendingIce.remove(peerKey)
@@ -319,16 +357,31 @@ class WebRtcCallManager(
     fun createOffer(
         peerKey: String = DEFAULT_PEER_KEY,
         iceRestart: Boolean = false,
+        onFailure: (String) -> Unit = {},
         onOfferCreated: (String) -> Unit
     ) {
-        val pc = ensurePeerConnection(peerKey) ?: return
-        val constraints = MediaConstraints().apply {
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
-            if (iceRestart) {
-                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+        val existingPc = peerConnections[peerKey]
+        if (existingPc != null) {
+            val state = runCatching { existingPc.connectionState() }.getOrNull()
+            val sigState = runCatching { existingPc.signalingState() }.getOrNull()
+            if (state == PeerConnection.PeerConnectionState.CLOSED ||
+                (iceRestart && (state == PeerConnection.PeerConnectionState.FAILED ||
+                    sigState == PeerConnection.SignalingState.CLOSED))
+            ) {
+                resetPeerConnectionForRetry(peerKey)
             }
         }
+        val pc = ensurePeerConnection(peerKey)
+        if (pc == null) {
+            val msg = "No se pudo preparar el canal de llamada."
+            onError(msg)
+            onFailure(msg)
+            return
+        }
+        val constraints = buildSdpMediaConstraints(
+            enableVideo = isVideoCallEnabled,
+            iceRestart = iceRestart
+        )
         pc.createOffer(object : SimpleSdpObserver() {
             override fun onCreateSuccess(desc: SessionDescription?) {
                 if (isReleased || desc == null) return
@@ -341,14 +394,18 @@ class WebRtcCallManager(
 
                     override fun onSetFailure(error: String?) {
                         Log.w(TAG, "setLocalDescription(offer) failed for $peerKey: $error")
-                        onError("No se pudo preparar la señal de llamada.")
+                        val msg = "No se pudo preparar la señal de llamada."
+                        onError(msg)
+                        onFailure(msg)
                     }
                 }, desc)
             }
 
             override fun onCreateFailure(error: String?) {
                 Log.w(TAG, "createOffer failed for $peerKey: $error")
-                onError("No se pudo iniciar la negociación de llamada.")
+                val msg = "No se pudo iniciar la negociación de llamada."
+                onError(msg)
+                onFailure(msg)
             }
         }, constraints)
     }
@@ -356,18 +413,37 @@ class WebRtcCallManager(
     fun handleRemoteOfferAndCreateAnswer(
         offerSdp: String,
         peerKey: String = DEFAULT_PEER_KEY,
+        onFailure: (String) -> Unit = {},
         onAnswerCreated: (String) -> Unit
     ) {
-        val pc = ensurePeerConnection(peerKey) ?: return
+        val existing = peerConnections[peerKey]
+        if (existing != null) {
+            val sigState = runCatching { existing.signalingState() }.getOrNull()
+            val connState = runCatching { existing.connectionState() }.getOrNull()
+            if (sigState != PeerConnection.SignalingState.STABLE ||
+                connState == PeerConnection.PeerConnectionState.CLOSED ||
+                connState == PeerConnection.PeerConnectionState.FAILED
+            ) {
+                Log.d(TAG, "Resetting Peer[$peerKey] before applying remote offer (sig=$sigState, conn=$connState)")
+                resetPeerConnectionForRetry(peerKey)
+            }
+        }
+        val pc = ensurePeerConnection(peerKey)
+        if (pc == null) {
+            val msg = "No se pudo preparar el canal para contestar la llamada."
+            onError(msg)
+            onFailure(msg)
+            return
+        }
         val remoteDesc = SessionDescription(SessionDescription.Type.OFFER, offerSdp)
         pc.setRemoteDescription(object : SimpleSdpObserver() {
             override fun onSetSuccess() {
                 if (isReleased) return
                 flushPendingRemoteIceCandidates(peerKey, pc)
-                val constraints = MediaConstraints().apply {
-                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
-                }
+                val constraints = buildSdpMediaConstraints(
+                    enableVideo = isVideoCallEnabled,
+                    iceRestart = false
+                )
                 pc.createAnswer(object : SimpleSdpObserver() {
                     override fun onCreateSuccess(desc: SessionDescription?) {
                         if (isReleased || desc == null) return
@@ -380,21 +456,27 @@ class WebRtcCallManager(
 
                             override fun onSetFailure(error: String?) {
                                 Log.w(TAG, "setLocalDescription(answer) failed for $peerKey: $error")
-                                onError("No se pudo confirmar la respuesta de llamada.")
+                                val msg = "No se pudo confirmar la respuesta de llamada."
+                                onError(msg)
+                                onFailure(msg)
                             }
                         }, desc)
                     }
 
                     override fun onCreateFailure(error: String?) {
                         Log.w(TAG, "createAnswer failed for $peerKey: $error")
-                        onError("No se pudo generar respuesta de llamada.")
+                        val msg = "No se pudo generar respuesta de llamada."
+                        onError(msg)
+                        onFailure(msg)
                     }
                 }, constraints)
             }
 
             override fun onSetFailure(error: String?) {
                 Log.w(TAG, "setRemoteDescription(offer) failed for $peerKey: $error")
-                onError("No se pudo procesar la oferta de conexión.")
+                val msg = "No se pudo procesar la oferta de conexión."
+                onError(msg)
+                onFailure(msg)
             }
         }, remoteDesc)
     }
@@ -415,6 +497,7 @@ class WebRtcCallManager(
 
             override fun onSetFailure(error: String?) {
                 Log.w(TAG, "setRemoteDescription(answer) failed for $peerKey: $error")
+                onError("No se pudo aplicar la respuesta de conexión.")
             }
         }, remoteDesc)
     }
@@ -461,6 +544,9 @@ class WebRtcCallManager(
     }
 
     fun setVideoEnabled(enabled: Boolean) {
+        if (enabled) {
+            isVideoCallEnabled = true
+        }
         if (enabled && localVideoTrack == null) {
             startLocalVideoTrack()
         } else {
@@ -627,8 +713,47 @@ class WebRtcCallManager(
             "stun:stun1.l.google.com:19302",
             "stun:stun2.l.google.com:19302",
             "stun:stun3.l.google.com:19302",
-            "stun:stun4.l.google.com:19302"
+            "stun:stun4.l.google.com:19302",
+            "stun:stun.cloudflare.com:3478"
         )
+
+        fun buildSdpMediaConstraints(
+            enableVideo: Boolean,
+            iceRestart: Boolean = false
+        ): MediaConstraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+            mandatory.add(
+                MediaConstraints.KeyValuePair(
+                    "OfferToReceiveVideo",
+                    if (enableVideo) "true" else "false"
+                )
+            )
+            if (iceRestart) {
+                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            }
+        }
+
+        fun hasTurnServer(descriptors: List<IceServerDescriptor>): Boolean =
+            descriptors.any {
+                it.uri.startsWith("turn:", ignoreCase = true) ||
+                    it.uri.startsWith("turns:", ignoreCase = true)
+            }
+
+        fun mergeIceServerDescriptors(
+            baseDescriptors: List<IceServerDescriptor>,
+            dynamicDescriptors: List<IceServerDescriptor>
+        ): List<IceServerDescriptor> {
+            if (dynamicDescriptors.isEmpty()) return baseDescriptors
+            val combined = mutableListOf<IceServerDescriptor>()
+            val seen = mutableSetOf<String>()
+            (baseDescriptors + dynamicDescriptors).forEach { desc ->
+                val key = "${desc.uri.trim().lowercase()}|${desc.username.orEmpty()}"
+                if (seen.add(key)) {
+                    combined.add(desc)
+                }
+            }
+            return combined
+        }
 
         fun parseIceServerDescriptors(
             turnUrlsRaw: String,
@@ -671,12 +796,8 @@ class WebRtcCallManager(
             return result
         }
 
-        fun buildIceServers(
-            turnUrlsRaw: String,
-            turnUsername: String,
-            turnCredential: String
-        ): List<PeerConnection.IceServer> =
-            parseIceServerDescriptors(turnUrlsRaw, turnUsername, turnCredential).map { desc ->
+        private fun List<IceServerDescriptor>.toPeerConnectionIceServers(): List<PeerConnection.IceServer> =
+            map { desc ->
                 val builder = PeerConnection.IceServer.builder(desc.uri)
                 if (!desc.username.isNullOrBlank()) {
                     builder.setUsername(desc.username)
@@ -686,5 +807,13 @@ class WebRtcCallManager(
                 }
                 builder.createIceServer()
             }
+
+        fun buildIceServers(
+            turnUrlsRaw: String,
+            turnUsername: String,
+            turnCredential: String
+        ): List<PeerConnection.IceServer> =
+            parseIceServerDescriptors(turnUrlsRaw, turnUsername, turnCredential)
+                .toPeerConnectionIceServers()
     }
 }

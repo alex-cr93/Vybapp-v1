@@ -3,9 +3,8 @@ package com.example
 import com.example.ui.components.ProfileGradientPreset
 import com.example.ui.components.YouTubeLinkParser
 import com.example.ui.theme.VybElectricBlue
-import com.example.ui.theme.VybVibeCoral
-import com.example.ui.theme.VybVibeMagenta
-import com.example.ui.theme.VybVibeViolet
+import com.example.ui.theme.VybElectricDeep
+import com.example.ui.theme.VybElectricPrimary
 import com.example.ui.theme.resolveGlobalThemeAccents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,18 +46,22 @@ class YouTubeAndVybVibeUnitTest {
     fun vybVibeIsDefaultPaletteAndNeonIndigoIsPreserved() {
         val defaultDark = resolveGlobalThemeAccents(presetKey = null, isDark = true)
         assertEquals("default", defaultDark.presetKey)
-        assertEquals(listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet), defaultDark.accentColors)
+        assertEquals(VybElectricPrimary, defaultDark.primary)
+        assertEquals(listOf(VybElectricPrimary, VybElectricPrimary), defaultDark.accentColors)
+        assertEquals(listOf(VybElectricDeep, VybElectricDeep), defaultDark.senderBubbleColors)
 
         val explicitVibeLight = resolveGlobalThemeAccents(presetKey = "vyb_vibe", isDark = false)
         assertEquals("default", explicitVibeLight.presetKey)
-        assertEquals(listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet), explicitVibeLight.accentColors)
+        assertEquals(VybElectricDeep, explicitVibeLight.primary)
+        assertEquals(listOf(VybElectricDeep, VybElectricDeep), explicitVibeLight.accentColors)
+        assertEquals(listOf(VybElectricDeep, VybElectricDeep), explicitVibeLight.senderBubbleColors)
 
         val neonIndigo = resolveGlobalThemeAccents(presetKey = "neon_indigo", isDark = true)
         assertEquals("neon_indigo", neonIndigo.presetKey)
         assertEquals(VybElectricBlue, neonIndigo.primary)
 
         assertEquals(ProfileGradientPreset.DEFAULT, ProfileGradientPreset.fromKey("vyb_vibe"))
-        assertEquals("VYB Vibe", ProfileGradientPreset.DEFAULT.label)
+        assertEquals("Azul Eléctrico", ProfileGradientPreset.DEFAULT.label)
         assertEquals(ProfileGradientPreset.NEON_INDIGO, ProfileGradientPreset.fromKey("neon_indigo"))
     }
 }

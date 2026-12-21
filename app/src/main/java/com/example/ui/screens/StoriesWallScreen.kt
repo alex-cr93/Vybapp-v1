@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,24 +33,33 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -67,11 +78,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -86,7 +99,6 @@ import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.formatRelativeTime
-import com.example.ui.components.vybCoachmarkTarget
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.viewmodel.FeedViewModel
 import kotlinx.coroutines.Dispatchers
@@ -211,6 +223,7 @@ fun StoriesWallScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showCreateStoryModal by remember { mutableStateOf(false) }
     var viewerPayload by remember { mutableStateOf<Pair<List<Story>, Int>?>(null) }
+    var quickCommentGroup by remember { mutableStateOf<StoryWallContactGroup?>(null) }
 
     val allStories = (storiesState as? UiState.Success)?.data ?: emptyList()
     val nowMs = System.currentTimeMillis()
@@ -294,7 +307,6 @@ fun StoriesWallScreen(
                                 onClick = { showCreateStoryModal = true },
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .vybCoachmarkTarget("stories_camera_button")
                                     .clip(CircleShape)
                                     .background(vybColors.accentBrush)
                                     .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
@@ -477,6 +489,9 @@ fun StoriesWallScreen(
                                     loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
                                     onClick = {
                                         viewerPayload = group.stories to group.firstUnseenIndex
+                                    },
+                                    onQuickComment = {
+                                        quickCommentGroup = group
                                     }
                                 )
                             }
@@ -641,6 +656,28 @@ fun StoriesWallScreen(
                 }
             },
             onDismiss = { viewerPayload = null }
+        )
+    }
+
+    quickCommentGroup?.let { targetGroup ->
+        QuickStoryCommentBottomSheet(
+            group = targetGroup,
+            onSendComment = { commentText ->
+                val clean = commentText.trim()
+                if (clean.isNotEmpty()) {
+                    quickCommentGroup = null
+                    val liveAuthor = authorProfiles[targetGroup.authorId]
+                    val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: targetGroup.displayName
+                    val resolvedAvatar = liveAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: targetGroup.avatarUrl
+                    onReplyToStoryAuthor(
+                        targetGroup.authorId,
+                        resolvedName,
+                        resolvedAvatar,
+                        "💬 Sobre tu historia: $clean"
+                    )
+                }
+            },
+            onDismiss = { quickCommentGroup = null }
         )
     }
 }
@@ -834,7 +871,8 @@ private fun ContactStoryMasonryCard(
     group: StoryWallContactGroup,
     cardHeight: Dp,
     loadFullMediaFile: suspend (String) -> File?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onQuickComment: () -> Unit
 ) {
     val vybColors = LocalVybColors.current
     val cardShape = RoundedCornerShape(20.dp)
@@ -979,6 +1017,32 @@ private fun ContactStoryMasonryCard(
                 }
             }
 
+            // Quick comment button bottom-left (48dp touch target, sends straight to direct chat)
+            IconButton(
+                onClick = onQuickComment,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+                    .size(48.dp)
+                    .testTag("story_card_comment_${group.authorId}")
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.30f)),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Comentar historia de ${group.displayName}",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
             // Clean video indicator pill bottom-right (no raw filenames)
             if (group.coverStory.mediaType == "video") {
                 Surface(
@@ -998,6 +1062,142 @@ private fun ContactStoryMasonryCard(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickStoryCommentBottomSheet(
+    group: StoryWallContactGroup,
+    onSendComment: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val vybColors = LocalVybColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var commentDraft by remember(group.authorId) { mutableStateOf("") }
+    val canSend = commentDraft.trim().isNotEmpty()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 600.dp)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 20.dp)
+                .testTag("story_wall_quick_comment_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                VybAvatar(
+                    avatarUrl = group.avatarUrl,
+                    displayName = group.displayName,
+                    size = 42.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Comentar historia · va directo al chat",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = vybColors.secondaryText
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (canSend) 1.25.dp else 1.dp,
+                        color = if (canSend) MaterialTheme.colorScheme.primary else vybColors.hairlineBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (commentDraft.isEmpty()) {
+                            Text(
+                                text = "Comentar historia...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = vybColors.secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = commentDraft,
+                            onValueChange = { commentDraft = it.take(500) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (commentDraft.trim().isNotEmpty()) {
+                                        onSendComment(commentDraft)
+                                    }
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("story_wall_quick_comment_input")
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { onSendComment(commentDraft) },
+                    enabled = canSend,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (canSend) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        )
+                        .testTag("story_wall_quick_comment_send")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Enviar comentario al chat",
+                        tint = if (canSend) Color.White else vybColors.secondaryText,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

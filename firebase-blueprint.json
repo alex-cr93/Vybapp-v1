@@ -432,6 +432,7 @@
         "caption": { "type": "string" },
         "chapterTitle": { "type": "string" },
         "viewCount": { "type": "integer" },
+        "viewerUids": { "type": "array" },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

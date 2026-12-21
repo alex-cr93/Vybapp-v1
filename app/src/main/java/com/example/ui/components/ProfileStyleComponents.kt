@@ -251,10 +251,10 @@ enum class ProfileGradientPreset(
 ) {
     DEFAULT(
         key = "default",
-        label = "VYB Vibe",
+        label = "Azul Eléctrico",
         darkCardColors = listOf(Color(0xFF14141C), Color(0xFF1A1A24)),
         lightCardColors = listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FB)),
-        swatchColors = listOf(VybVibeCoral, VybVibeMagenta, VybVibeViolet)
+        swatchColors = listOf(Color(0xFF2563EB), Color(0xFF1D4ED8))
     ),
     NEON_INDIGO(
         key = "neon_indigo",
@@ -673,33 +673,7 @@ fun ProfileMediaCoverBanner(
                 )
         )
 
-        // Layer 4: Soft atmospheric blur ribbon along the lower cover transition
-        if (posterBitmap != null && exoPlayer == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(height * 0.48f)
-                    .align(Alignment.BottomCenter)
-                    .alpha(0.68f)
-                    .then(
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(20.dp)
-                        } else {
-                            Modifier
-                        }
-                    )
-            ) {
-                Image(
-                    bitmap = posterBitmap!!,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.BottomCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // Layer 5: Balanced multi-stop dissolve keeping upper cover video prominent while blending smoothly below
+        // Layer 4: Balanced multi-stop dissolve keeping upper cover video prominent while blending smoothly below
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -832,7 +806,6 @@ fun ProfileMediaCoverBanner(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .vybCoachmarkTarget("profile_settings_button")
                             .testTag("profile_settings_menu_button")
                             .clickable(onClick = onSettingsClick),
                         contentAlignment = Alignment.Center

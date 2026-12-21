@@ -29,6 +29,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -2395,64 +2396,40 @@ class ChatRepository(
         val msgRef = chatRef.collection("messages").document()
         val baseCleanMsg = msgData.mapNotNull { (k, v) -> v?.let { k to it } }.toMap().toMutableMap()
 
-        db.runTransaction { tx ->
-            val chatSnap = tx.get(chatRef)
-            if (!chatSnap.exists()) {
-                throw IllegalStateException("La conversación ya no existe o fue eliminada.")
-            }
-            val liveParticipants = (chatSnap.get("participantUids") as? List<*>)
-                ?.mapNotNull { it as? String }
-                ?.takeIf { it.isNotEmpty() }
-                ?: (baseCleanMsg["participantUids"] as? List<*>)?.mapNotNull { it as? String }
-                ?: listOf(senderUid)
+        val rawParticipants = (baseCleanMsg["participantUids"] as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        val liveParticipants = buildList {
+            rawParticipants.forEach { if (it !in this) add(it) }
+            if (senderUid !in this) add(senderUid)
+        }
 
-            baseCleanMsg["participantUids"] = liveParticipants
-            baseCleanMsg["deliveredTo"] = listOf(senderUid)
-            baseCleanMsg["readBy"] = listOf(senderUid)
+        baseCleanMsg["participantUids"] = liveParticipants
+        baseCleanMsg["deliveredTo"] = listOf(senderUid)
+        baseCleanMsg["readBy"] = listOf(senderUid)
 
-            val rawCounts = (chatSnap.get("unreadCounts") as? Map<*, *>) ?: emptyMap<String, Any>()
-            val updatedCounts = liveParticipants.associateWith { participant ->
-                if (participant == senderUid) 0L
-                else ((rawCounts[participant] as? Number)?.toLong() ?: 0L) + 1L
-            }
+        val batch = db.batch()
+        batch.set(msgRef, baseCleanMsg)
 
-            val rawReadAt = (chatSnap.get("lastReadAt") as? Map<*, *>) ?: emptyMap<String, Any>()
-            val updatedReadAt = rawReadAt.entries
-                .mapNotNull { (k, v) ->
-                    val key = k as? String ?: return@mapNotNull null
-                    val value = v ?: return@mapNotNull null
-                    key to value
-                }
-                .toMap()
-                .toMutableMap()
-            updatedReadAt[senderUid] = FieldValue.serverTimestamp()
-
-            val rawDeliveredAt = (chatSnap.get("lastDeliveredAt") as? Map<*, *>) ?: emptyMap<String, Any>()
-            val updatedDeliveredAt = rawDeliveredAt.entries
-                .mapNotNull { (k, v) ->
-                    val key = k as? String ?: return@mapNotNull null
-                    val value = v ?: return@mapNotNull null
-                    key to value
-                }
-                .toMap()
-                .toMutableMap()
-            updatedDeliveredAt[senderUid] = FieldValue.serverTimestamp()
-
-            tx.set(msgRef, baseCleanMsg)
-            tx.update(
-                chatRef,
-                mapOf(
-                    "lastMessageText" to lastPreview.take(300),
-                    "lastMessageSenderId" to senderUid,
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "unreadCounts" to updatedCounts,
-                    "lastDeliveredAt" to updatedDeliveredAt,
-                    "lastReadAt" to updatedReadAt,
-                    "hiddenForUids" to emptyList<String>(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            null
-        }.await()
+        val moreChatUpdates = mutableListOf<Any>(
+            FieldPath.of("lastMessageSenderId"), senderUid,
+            FieldPath.of("lastMessageAt"), FieldValue.serverTimestamp(),
+            FieldPath.of("lastDeliveredAt", senderUid), FieldValue.serverTimestamp(),
+            FieldPath.of("lastReadAt", senderUid), FieldValue.serverTimestamp(),
+            FieldPath.of("hiddenForUids"), emptyList<String>(),
+            FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+        )
+        liveParticipants.forEach { participant ->
+            moreChatUpdates.add(FieldPath.of("unreadCounts", participant))
+            moreChatUpdates.add(if (participant == senderUid) 0L else FieldValue.increment(1L))
+        }
+        batch.update(
+            chatRef,
+            FieldPath.of("lastMessageText"),
+            lastPreview.take(300),
+            *moreChatUpdates.toTypedArray()
+        )
+        batch.commit().await()
     }
 }

@@ -464,16 +464,20 @@ fun VybRoundedSquareAvatar(
         ),
         label = "vyb_rounded_avatar_ring_color"
     )
-    val pulseTransition = rememberInfiniteTransition(label = "vyb_status_ring_pulse")
-    val ringAlpha by pulseTransition.animateFloat(
-        initialValue = 0.78f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "vyb_status_ring_alpha"
-    )
+    val ringAlpha = if (targetStatusColor != null) {
+        val pulseTransition = rememberInfiniteTransition(label = "vyb_status_ring_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.78f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "vyb_status_ring_alpha"
+        ).value
+    } else {
+        1f
+    }
 
     val outerShape = RoundedCornerShape(cornerRadius)
     val innerShape = RoundedCornerShape((cornerRadius - 4.dp).coerceAtLeast(10.dp))
@@ -640,6 +644,135 @@ fun VybPrimaryGradientButton(
 }
 
 @Composable
+fun VybGoogleGLogo(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outerRadius = size.minDimension * 0.45f
+        val strokeWidth = size.minDimension * 0.19f
+        val midRadius = outerRadius - strokeWidth / 2f
+        val arcTopLeft = Offset(cx - midRadius, cy - midRadius)
+        val arcSize = Size(midRadius * 2f, midRadius * 2f)
+        val ringStroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+
+        val outerCirclePath = Path().apply {
+            addOval(
+                Rect(
+                    offset = Offset(cx - outerRadius, cy - outerRadius),
+                    size = Size(outerRadius * 2f, outerRadius * 2f)
+                )
+            )
+        }
+
+        clipPath(outerCirclePath) {
+            // Top segment (Red)
+            drawArc(
+                color = Color(0xFFEA4335),
+                startAngle = -148f,
+                sweepAngle = 108f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = ringStroke
+            )
+            // Left segment (Yellow)
+            drawArc(
+                color = Color(0xFFFBBC05),
+                startAngle = 146f,
+                sweepAngle = 68f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = ringStroke
+            )
+            // Bottom segment (Green)
+            drawArc(
+                color = Color(0xFF34A853),
+                startAngle = 40f,
+                sweepAngle = 108f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = ringStroke
+            )
+            // Lower-right arc (Blue)
+            drawArc(
+                color = Color(0xFF4285F4),
+                startAngle = -2f,
+                sweepAngle = 44f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = ringStroke
+            )
+            // Crossbar (Blue)
+            drawRect(
+                color = Color(0xFF4285F4),
+                topLeft = Offset(cx - strokeWidth * 0.04f, cy - strokeWidth / 2f),
+                size = Size(outerRadius + strokeWidth * 0.04f, strokeWidth)
+            )
+        }
+    }
+}
+
+@Composable
+fun VybGoogleButton(
+    text: String = "Continuar con Google",
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    modifier: Modifier = Modifier,
+    testTag: String? = null
+) {
+    val vybColors = LocalVybColors.current
+    val baseMod = if (testTag != null) modifier.testTag(testTag) else modifier
+    Surface(
+        onClick = onClick,
+        enabled = enabled && !isLoading,
+        shape = RoundedCornerShape(16.dp),
+        color = if (vybColors.isDark) Color(0xFFF8FAFC) else Color.White,
+        contentColor = Color(0xFF0F172A),
+        shadowElevation = if (vybColors.isDark) 4.dp else 2.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (vybColors.isDark) Color.White.copy(alpha = 0.28f) else vybColors.hairlineBorder
+        ),
+        modifier = baseMod
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .semantics {
+                this.contentDescription = text
+                this.role = Role.Button
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MatteSteelBlue,
+                    strokeWidth = 2.2.dp
+                )
+            } else {
+                VybGoogleGLogo(modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF0F172A)
+            )
+        }
+    }
+}
+
+@Composable
 fun VybGoogleCircleButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
@@ -679,74 +812,7 @@ fun VybGoogleCircleButton(
                     strokeWidth = 2.2.dp
                 )
             } else {
-                Canvas(modifier = Modifier.size(24.dp)) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val outerRadius = size.minDimension * 0.45f
-                    val strokeWidth = size.minDimension * 0.19f
-                    val midRadius = outerRadius - strokeWidth / 2f
-                    val arcTopLeft = Offset(cx - midRadius, cy - midRadius)
-                    val arcSize = Size(midRadius * 2f, midRadius * 2f)
-                    val ringStroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
-
-                    val outerCirclePath = Path().apply {
-                        addOval(
-                            Rect(
-                                offset = Offset(cx - outerRadius, cy - outerRadius),
-                                size = Size(outerRadius * 2f, outerRadius * 2f)
-                            )
-                        )
-                    }
-
-                    clipPath(outerCirclePath) {
-                        // Top segment (Red)
-                        drawArc(
-                            color = Color(0xFFEA4335),
-                            startAngle = -148f,
-                            sweepAngle = 108f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = ringStroke
-                        )
-                        // Left segment (Yellow)
-                        drawArc(
-                            color = Color(0xFFFBBC05),
-                            startAngle = 146f,
-                            sweepAngle = 68f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = ringStroke
-                        )
-                        // Bottom segment (Green)
-                        drawArc(
-                            color = Color(0xFF34A853),
-                            startAngle = 40f,
-                            sweepAngle = 108f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = ringStroke
-                        )
-                        // Lower-right arc (Blue)
-                        drawArc(
-                            color = Color(0xFF4285F4),
-                            startAngle = -2f,
-                            sweepAngle = 44f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = ringStroke
-                        )
-                        // Crossbar (Blue)
-                        drawRect(
-                            color = Color(0xFF4285F4),
-                            topLeft = Offset(cx - strokeWidth * 0.04f, cy - strokeWidth / 2f),
-                            size = Size(outerRadius + strokeWidth * 0.04f, strokeWidth)
-                        )
-                    }
-                }
+                VybGoogleGLogo(modifier = Modifier.size(24.dp))
             }
         }
     }

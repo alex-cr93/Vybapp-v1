@@ -13,7 +13,6 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
-import com.example.data.model.ChatRequest
 import com.example.data.model.PrivateUser
 import com.example.data.repository.ChatRepository
 import com.example.ui.viewmodel.ChatViewModel
@@ -22,6 +21,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +47,6 @@ class VybInstantAlertsService : Service() {
     private var privateUserListener: ListenerRegistration? = null
     private var chatsListener: ListenerRegistration? = null
     private var callsListener: ListenerRegistration? = null
-    private var requestsListener: ListenerRegistration? = null
 
     @Volatile
     private var soundEnabled: Boolean = true
@@ -63,9 +62,6 @@ class VybInstantAlertsService : Service() {
 
     private var chatsHydrated: Boolean = false
     private val seenChatTimestamps = mutableMapOf<String, Long>()
-
-    private var requestsHydrated: Boolean = false
-    private val seenRequestIds = mutableSetOf<String>()
 
     private val activeRingingCallIds = mutableSetOf<String>()
 
@@ -155,15 +151,13 @@ class VybInstantAlertsService : Service() {
 
     @Synchronized
     private fun attachListenersIfNeeded(uid: String) {
-        if (activeUid == uid && chatsListener != null && callsListener != null && requestsListener != null) {
+        if (activeUid == uid && chatsListener != null && callsListener != null) {
             return
         }
         detachListeners()
         activeUid = uid
         chatsHydrated = false
         seenChatTimestamps.clear()
-        requestsHydrated = false
-        seenRequestIds.clear()
         activeRingingCallIds.clear()
 
         val db = runCatching {
@@ -287,6 +281,7 @@ class VybInstantAlertsService : Service() {
 
         callsListener = db.collection("calls")
             .whereArrayContains("participantUids", uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(10)
             .addSnapshotListener { snaps, error ->
                 if (error != null || snaps == null) return@addSnapshotListener
@@ -335,53 +330,6 @@ class VybInstantAlertsService : Service() {
                 activeRingingCallIds.clear()
                 activeRingingCallIds.addAll(currentlyRingingIds)
             }
-
-        requestsListener = db.collection("chat_requests")
-            .whereArrayContains("participantUids", uid)
-            .limit(20)
-            .addSnapshotListener { snaps, error ->
-                if (error != null || snaps == null) return@addSnapshotListener
-                val requests = snaps.documents.mapNotNull { doc ->
-                    runCatching {
-                        doc.toObject(ChatRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    }.getOrNull()
-                }
-                if (!requestsHydrated) {
-                    requests.forEach { seenRequestIds.add(it.id) }
-                    requestsHydrated = true
-                    return@addSnapshotListener
-                }
-                requests.forEach { req ->
-                    if (req.id !in seenRequestIds) {
-                        seenRequestIds.add(req.id)
-                        if (req.toUid == uid && req.status == "pending" && soundEnabled && req.fromUid !in blockedUids) {
-                            serviceScope.launch {
-                                val eventKey = "req_${req.id}"
-                                val isNew = runCatching { prefs.markEventNotifiedIfNew(eventKey) }.getOrDefault(true)
-                                if (isNew && !ActiveChatTracker.isAppForeground) {
-                                    val reqBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                                        context = applicationContext,
-                                        avatarUrl = req.fromAvatarUrl,
-                                        displayName = req.fromName,
-                                        senderUid = req.fromUid
-                                    )
-                                    NotificationHelper.showNotification(
-                                        context = applicationContext,
-                                        channelType = "request",
-                                        title = "Nueva solicitud de chat",
-                                        body = "${req.fromName} (@${req.fromUsername}) quiere chatear contigo",
-                                        notificationId = req.id.hashCode(),
-                                        openRequestsTab = true,
-                                        senderAvatarBitmap = reqBitmap,
-                                        senderName = req.fromName,
-                                        senderUid = req.fromUid
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
     }
 
     @Synchronized
@@ -389,11 +337,9 @@ class VybInstantAlertsService : Service() {
         runCatching { privateUserListener?.remove() }
         runCatching { chatsListener?.remove() }
         runCatching { callsListener?.remove() }
-        runCatching { requestsListener?.remove() }
         privateUserListener = null
         chatsListener = null
         callsListener = null
-        requestsListener = null
         activeUid = null
     }
 

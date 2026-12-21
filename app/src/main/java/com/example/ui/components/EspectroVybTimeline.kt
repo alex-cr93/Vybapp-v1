@@ -189,6 +189,7 @@ fun EspectroVybSection(
 ) {
     val vybColors = LocalVybColors.current
     val isDark = vybColors.isDark
+    val neutralDateInk = if (isDark) Color.White else Color(0xFF111827)
     val coroutineScope = rememberCoroutineScope()
     val monthBarListState = rememberLazyListState()
 
@@ -437,24 +438,18 @@ fun EspectroVybSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(animatedWaveColor)
-                        )
                         Text(
                             text = "$activeMonthName $selectedYear",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = animatedWaveColor,
+                            color = neutralDateInk,
                             maxLines = 1,
                             softWrap = false
                         )
                         Icon(
                             imageVector = Icons.Filled.KeyboardArrowDown,
                             contentDescription = "Cambiar año del Espectro VYB",
-                            tint = animatedWaveColor,
+                            tint = neutralDateInk,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -614,23 +609,21 @@ fun EspectroVybSection(
         ) {
             items(SpectrumFilter.entries, key = { it.name }) { filter ->
                 val selected = selectedFilter == filter
-                val dotColor = when (filter) {
-                    SpectrumFilter.ALL -> animatedWaveColor
-                    SpectrumFilter.PHOTO -> SpectrumPhotoViolet
-                    SpectrumFilter.MOMENT -> SpectrumMomentMagenta
-                    SpectrumFilter.AUDIO -> SpectrumAudioCyan
-                }
                 Surface(
                     onClick = { onSelectFilter(filter) },
                     shape = RoundedCornerShape(999.dp),
                     color = if (selected) {
-                        dotColor.copy(alpha = if (isDark) 0.24f else 0.14f)
+                        neutralDateInk.copy(alpha = if (isDark) 0.16f else 0.10f)
                     } else {
                         vybColors.nestedSurface
                     },
                     border = BorderStroke(
                         width = if (selected) 1.25.dp else 1.dp,
-                        color = if (selected) dotColor else vybColors.hairlineBorder
+                        color = if (selected) {
+                            neutralDateInk.copy(alpha = if (isDark) 0.55f else 0.40f)
+                        } else {
+                            vybColors.hairlineBorder
+                        }
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -638,24 +631,15 @@ fun EspectroVybSection(
                         .testTag("espectro_filter_${filter.name.lowercase()}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        if (filter != SpectrumFilter.ALL) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
                         Text(
                             text = filter.label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText,
+                            color = if (selected) neutralDateInk else vybColors.secondaryText,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -927,10 +911,10 @@ fun EspectroVybSection(
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = animatedWaveColor.copy(alpha = 0.16f + pullThresholdRatio * 0.18f),
+                            color = neutralDateInk.copy(alpha = if (isDark) 0.16f + pullThresholdRatio * 0.12f else 0.10f + pullThresholdRatio * 0.10f),
                             border = BorderStroke(
                                 1.dp,
-                                animatedWaveColor.copy(alpha = 0.45f + pullThresholdRatio * 0.45f)
+                                neutralDateInk.copy(alpha = 0.28f + pullThresholdRatio * 0.30f)
                             ),
                             modifier = Modifier
                                 .align(if (pullingToPrev) Alignment.CenterStart else Alignment.CenterEnd)
@@ -945,7 +929,7 @@ fun EspectroVybSection(
                                 text = previewLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = neutralDateInk,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -992,14 +976,14 @@ fun EspectroVybSection(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (isActive) {
-                                        animatedWaveColor.copy(alpha = if (isDark) 0.24f else 0.16f)
+                                        neutralDateInk.copy(alpha = if (isDark) 0.14f else 0.10f)
                                     } else {
                                         Color.Transparent
                                     }
                                 )
                                 .border(
                                     width = if (isActive) 1.dp else 0.dp,
-                                    color = if (isActive) animatedWaveColor.copy(alpha = 0.55f) else Color.Transparent,
+                                    color = if (isActive) neutralDateInk.copy(alpha = if (isDark) 0.34f else 0.24f) else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1009,7 +993,7 @@ fun EspectroVybSection(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                 color = when {
-                                    isActive -> animatedWaveColor
+                                    isActive -> neutralDateInk
                                     hasMemories -> MaterialTheme.colorScheme.onSurface
                                     else -> vybColors.secondaryText.copy(alpha = 0.65f)
                                 }
@@ -1021,9 +1005,9 @@ fun EspectroVybSection(
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            isActive && hasMemories -> animatedWaveColor
-                                            isActive -> animatedWaveColor.copy(alpha = 0.72f)
-                                            hasMemories -> animatedWaveColor.copy(alpha = 0.50f)
+                                            isActive && hasMemories -> neutralDateInk
+                                            isActive -> neutralDateInk.copy(alpha = 0.72f)
+                                            hasMemories -> neutralDateInk.copy(alpha = 0.42f)
                                             else -> Color.Transparent
                                         }
                                     )
@@ -1052,7 +1036,7 @@ fun EspectroVybSection(
                 Icon(
                     imageVector = Icons.Filled.CalendarMonth,
                     contentDescription = null,
-                    tint = animatedWaveColor
+                    tint = neutralDateInk
                 )
             },
             title = {
@@ -1092,13 +1076,13 @@ fun EspectroVybSection(
                             },
                             shape = RoundedCornerShape(14.dp),
                             color = if (isCurrent) {
-                                animatedWaveColor.copy(alpha = if (isDark) 0.24f else 0.16f)
+                                neutralDateInk.copy(alpha = if (isDark) 0.14f else 0.10f)
                             } else {
                                 vybColors.nestedSurface
                             },
                             border = BorderStroke(
                                 width = if (isCurrent) 1.5.dp else 1.dp,
-                                color = if (isCurrent) animatedWaveColor else vybColors.hairlineBorder
+                                color = if (isCurrent) neutralDateInk.copy(alpha = if (isDark) 0.55f else 0.40f) else vybColors.hairlineBorder
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1116,7 +1100,7 @@ fun EspectroVybSection(
                                     text = year.toString(),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (isCurrent) animatedWaveColor else MaterialTheme.colorScheme.onSurface
+                                    color = if (isCurrent) neutralDateInk else MaterialTheme.colorScheme.onSurface
                                 )
                                 if (isCurrent) {
                                     Row(
@@ -1126,13 +1110,13 @@ fun EspectroVybSection(
                                         Icon(
                                             imageVector = Icons.Filled.Check,
                                             contentDescription = "Año activo",
-                                            tint = animatedWaveColor,
+                                            tint = neutralDateInk,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = "Activo",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = animatedWaveColor,
+                                            color = neutralDateInk,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -1431,9 +1415,11 @@ private fun SpectrumWaveNodeColumn(
                     )
                 }
             } else {
+                val dateColors = LocalVybColors.current
+                val neutralDayInk = if (dateColors.isDark) Color.White else Color(0xFF111827)
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (isCentered) accent.copy(alpha = 0.14f) else Color.Transparent,
+                    color = if (isCentered) neutralDayInk.copy(alpha = if (dateColors.isDark) 0.14f else 0.10f) else Color.Transparent,
                     modifier = Modifier.padding(top = 6.dp)
                 ) {
                     Text(
@@ -1441,7 +1427,7 @@ private fun SpectrumWaveNodeColumn(
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isCentered) accent else LocalVybColors.current.secondaryText,
+                        color = if (isCentered) neutralDayInk else dateColors.secondaryText,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }

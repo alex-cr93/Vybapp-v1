@@ -212,19 +212,33 @@ class CallRepository(
         offerSdp: String
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (calleeUid.isBlank() || calleeUid == uid) {
+            return Result.failure(IllegalArgumentException("Destinatario de llamada inválido."))
+        }
+        val cleanOffer = offerSdp.trim().take(35000)
+        if (cleanOffer.isBlank()) {
+            return Result.failure(IllegalArgumentException("No se pudo generar la oferta de conexión."))
+        }
+        val sanitized = sanitizeOutgoingCallFields(
+            callerName = caller.displayName,
+            callerAvatar = caller.avatarUrl,
+            calleeName = calleeName,
+            calleeAvatar = calleeAvatar,
+            callType = callType
+        )
         return try {
             val docRef = db.collection("calls").document()
             val payload = mapOf<String, Any?>(
                 "callerId" to uid,
-                "callerName" to caller.displayName,
-                "callerAvatar" to caller.avatarUrl,
+                "callerName" to sanitized.callerName,
+                "callerAvatar" to sanitized.callerAvatar,
                 "calleeId" to calleeUid,
-                "calleeName" to calleeName,
-                "calleeAvatar" to calleeAvatar,
+                "calleeName" to sanitized.calleeName,
+                "calleeAvatar" to sanitized.calleeAvatar,
                 "participantUids" to listOf(uid, calleeUid),
-                "callType" to callType,
+                "callType" to sanitized.callType,
                 "status" to "ringing",
-                "offerSdp" to offerSdp.take(35000),
+                "offerSdp" to cleanOffer,
                 "durationSeconds" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -510,6 +524,31 @@ class CallRepository(
         const val MAX_CALLS_LIMIT = 50L
         const val MAX_SIGNALS_LIMIT = 50L
         const val MAX_ICE_CANDIDATES_LIMIT = 200L
+
+        const val MAX_CALL_NAME_LENGTH = 60
+        const val MAX_CALL_AVATAR_LENGTH = 200_000
+
+        data class SanitizedOutgoingCallFields(
+            val callerName: String,
+            val callerAvatar: String?,
+            val calleeName: String,
+            val calleeAvatar: String?,
+            val callType: String
+        )
+
+        fun sanitizeOutgoingCallFields(
+            callerName: String?,
+            callerAvatar: String?,
+            calleeName: String?,
+            calleeAvatar: String?,
+            callType: String?
+        ): SanitizedOutgoingCallFields = SanitizedOutgoingCallFields(
+            callerName = callerName?.trim().orEmpty().ifBlank { "Usuario VYB" }.take(MAX_CALL_NAME_LENGTH),
+            callerAvatar = callerAvatar?.trim()?.takeIf { it.isNotBlank() && it.length <= MAX_CALL_AVATAR_LENGTH },
+            calleeName = calleeName?.trim().orEmpty().ifBlank { "Contacto VYB" }.take(MAX_CALL_NAME_LENGTH),
+            calleeAvatar = calleeAvatar?.trim()?.takeIf { it.isNotBlank() && it.length <= MAX_CALL_AVATAR_LENGTH },
+            callType = if (callType?.trim().equals("video", ignoreCase = true)) "video" else "audio"
+        )
 
         fun sortIceCandidatesChronologically(
             candidates: List<IceCandidatePayload>

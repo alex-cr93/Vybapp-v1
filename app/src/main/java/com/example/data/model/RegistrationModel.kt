@@ -2,38 +2,6 @@ package com.example.data.model
 
 import com.example.data.repository.UserRepository
 
-enum class RegistrationStep(
-    val stepNumber: Int,
-    val totalSteps: Int,
-    val title: String,
-    val subtitle: String
-) {
-    CREDENTIAL(
-        stepNumber = 1,
-        totalSteps = 4,
-        title = "Acceso a VYB",
-        subtitle = "Regístrate con correo y clave, Google o SMS (+506)."
-    ),
-    IDENTITY(
-        stepNumber = 2,
-        totalSteps = 4,
-        title = "Tu identidad VYB",
-        subtitle = "Elige tu nombre visible y un @usuario único."
-    ),
-    SINPE_SETUP(
-        stepNumber = 3,
-        totalSteps = 4,
-        title = "Perfil y contacto",
-        subtitle = "Agrega tu teléfono opcional (+506), ciudad y presentación."
-    ),
-    PASSWORD_SETUP(
-        stepNumber = 4,
-        totalSteps = 4,
-        title = "Tu contraseña de acceso",
-        subtitle = "Define o confirma tu clave para entrar en otros dispositivos sin SMS."
-    )
-}
-
 enum class UsernameAvailability {
     IDLE,
     CHECKING,
@@ -43,20 +11,13 @@ enum class UsernameAvailability {
 }
 
 data class RegistrationUiModel(
-    val step: RegistrationStep = RegistrationStep.IDENTITY,
     val displayName: String = "",
     val username: String = "",
     val usernameAvailability: UsernameAvailability = UsernameAvailability.IDLE,
-    val sinpeBank: String = "",
-    val sinpeVisibility: String = SinpeVisibility.CONTACTS_ONLY.key,
     val phoneDigits: String = "",
     val email: String? = null,
     val quickStatus: String = VybConstants.QUICK_STATUSES.first(),
-    val bio: String = "",
-    val locationLabel: String = "",
     val avatarUrl: String? = null,
-    val password: String = "",
-    val confirmPassword: String = "",
     val hasExistingPasswordProvider: Boolean = false,
     val isSaving: Boolean = false,
     val errorMessage: String? = null
@@ -67,22 +28,15 @@ data class RegistrationUiModel(
     val normalizedPhone: String?
         get() = UserRepository.normalizeCrPhone(phoneDigits)
 
-    val isIdentityStepValid: Boolean
+    val isIdentityValid: Boolean
         get() = displayName.trim().isNotEmpty() &&
             cleanUsername.length in 3..30 &&
             usernameAvailability != UsernameAvailability.TAKEN &&
             usernameAvailability != UsernameAvailability.INVALID
 
-    val isSinpeStepValid: Boolean
+    val isPhoneValid: Boolean
         get() = phoneDigits.isBlank() || normalizedPhone != null
 
-    val isPasswordStepValid: Boolean
-        get() {
-            val cleanPass = password.trim()
-            val cleanConfirm = confirmPassword.trim()
-            if (hasExistingPasswordProvider && cleanPass.isEmpty() && cleanConfirm.isEmpty()) {
-                return true
-            }
-            return cleanPass.length >= 8 && cleanPass == cleanConfirm
-        }
+    val isFormValid: Boolean
+        get() = isIdentityValid && isPhoneValid && usernameAvailability != UsernameAvailability.CHECKING
 }

@@ -632,18 +632,11 @@ fun VybLiquidGlassMenu(
                     )
                     .testTag(contentTestTag)
             ) {
-                // Liquid Glass translucent frosted backing layer
+                // Liquid Glass translucent frosted backing layer (lightweight layered tint + sheen without RenderThread blur stall)
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .background(glassBaseColor)
-                        .then(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                Modifier.blur(18.dp)
-                            } else {
-                                Modifier
-                            }
-                        )
                         .background(specularSheenBrush)
                 )
 

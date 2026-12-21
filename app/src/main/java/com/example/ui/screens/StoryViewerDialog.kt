@@ -33,6 +33,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -78,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -86,6 +90,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -174,9 +179,25 @@ internal fun StoryViewerDialog(
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
 
+    val previewViewerUsers = remember(externalViewerUids, loadedViewers, authorProfiles) {
+        if (loadedViewers.isNotEmpty()) {
+            loadedViewers.take(3)
+        } else {
+            externalViewerUids.take(3).mapNotNull { authorProfiles[it] }
+        }
+    }
+
+    LaunchedEffect(story.id, externalViewerUids, isMyStory) {
+        if (isMyStory && externalViewerUids.isNotEmpty()) {
+            loadedViewers = loadViewers(story)
+        } else if (!isMyStory || externalViewerUids.isEmpty()) {
+            loadedViewers = emptyList()
+        }
+    }
+
     LaunchedEffect(showViewersSheet, story.id, externalViewerUids) {
         if (showViewersSheet && isMyStory) {
-            viewersLoading = true
+            viewersLoading = loadedViewers.isEmpty() && externalViewerUids.isNotEmpty()
             loadedViewers = loadViewers(story)
             viewersLoading = false
         }
@@ -201,7 +222,9 @@ internal fun StoryViewerDialog(
         videoFile = null
         isVideoReady = story.mediaType != "video"
         storyStepIncrement = 0.01f
-        onViewed(story)
+        if (!isMyStory && currentUserId.isNotBlank() && currentUserId !in story.viewerUids) {
+            onViewed(story)
+        }
         if (story.mediaType == "video" && !story.mediaId.isNullOrBlank()) {
             val loaded = loadFullMediaFile(story.mediaId)
             videoFile = loaded
@@ -508,35 +531,34 @@ internal fun StoryViewerDialog(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                onClick = { if (isMyStory) showViewersSheet = true },
-                                enabled = isMyStory,
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color.Black.copy(alpha = if (isMyStory) 0.56f else 0.36f),
-                                border = BorderStroke(
-                                    0.75.dp,
-                                    Color.White.copy(alpha = if (isMyStory) 0.32f else 0.18f)
-                                ),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("story_viewers_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            if (!isMyStory) {
+                                Surface(
+                                    onClick = {},
+                                    enabled = false,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Black.copy(alpha = 0.36f),
+                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("story_viewers_count_badge")
                                 ) {
-                                    Icon(
-                                        Icons.Filled.Visibility,
-                                        contentDescription = if (isMyStory) "Ver quién vio la historia" else "Vistas",
-                                        tint = Color.White.copy(alpha = 0.94f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "${externalViewerUids.size}",
-                                        style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
-                                        color = Color.White
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Visibility,
+                                            contentDescription = "Vistas",
+                                            tint = Color.White.copy(alpha = 0.94f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "${externalViewerUids.size}",
+                                            style = MaterialTheme.typography.labelMedium.merge(VybMonoTabularStyle),
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
                             if (isMyStory) {
@@ -609,8 +631,8 @@ internal fun StoryViewerDialog(
                         .navigationBarsPadding()
                         .imePadding()
                         .padding(
-                            top = 36.dp,
-                            bottom = if (isMyStory) 36.dp else 20.dp,
+                            top = 32.dp,
+                            bottom = 52.dp,
                             start = 16.dp,
                             end = 16.dp
                         )
@@ -701,9 +723,23 @@ internal fun StoryViewerDialog(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(if (isMyStory) 8.dp else 16.dp))
+                        Spacer(Modifier.height(if (isMyStory) 12.dp else 16.dp))
                     }
-                    if (!isMyStory) {
+                    if (isMyStory) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            com.example.ui.components.VybViewersPill(
+                                viewCount = externalViewerUids.size,
+                                previewViewers = previewViewerUsers,
+                                onClick = { showViewersSheet = true },
+                                emptyLabel = "Sin vistas aún",
+                                testTagName = "story_viewers_button"
+                            )
+                        }
+                    } else {
                         val quickPrivateReactions = remember {
                             listOf(
                                 Triple("pura_vida", "🤙", "Pura Vida"),
@@ -754,46 +790,90 @@ internal fun StoryViewerDialog(
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = replyText,
-                                onValueChange = { replyText = it },
-                                placeholder = {
-                                    Text(
-                                        "Responder por mensaje directo...",
-                                        color = Color.White.copy(alpha = 0.72f)
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(24.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    cursorColor = Color.White,
-                                    focusedBorderColor = Color.White.copy(alpha = 0.85f),
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
-                                    focusedContainerColor = Color.White.copy(alpha = 0.14f),
-                                    unfocusedContainerColor = Color.White.copy(alpha = 0.08f)
+                        val canSendReply = replyText.trim().isNotEmpty()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xD9141822),
+                                border = BorderStroke(
+                                    width = if (canSendReply) 1.15.dp else 0.9.dp,
+                                    color = if (canSendReply) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.28f)
+                                    }
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("story_reply_input")
-                            )
-                            Spacer(Modifier.width(8.dp))
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (replyText.isEmpty()) {
+                                        Text(
+                                            text = "Comentar historia...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.62f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = replyText,
+                                        onValueChange = { replyText = it.take(500) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                        keyboardActions = KeyboardActions(
+                                            onSend = {
+                                                val clean = replyText.trim()
+                                                if (clean.isNotEmpty()) {
+                                                    replyText = ""
+                                                    onReply(story, "💬 Sobre tu historia: $clean")
+                                                }
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("story_reply_input")
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
-                                    if (replyText.isNotBlank()) onReply(story, replyText)
+                                    val clean = replyText.trim()
+                                    if (clean.isNotEmpty()) {
+                                        replyText = ""
+                                        onReply(story, "💬 Sobre tu historia: $clean")
+                                    }
                                 },
-                                enabled = replyText.isNotBlank(),
+                                enabled = canSendReply,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .background(LocalVybColors.current.accentBrush, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canSendReply) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color(0xB3141822)
+                                        }
+                                    )
                                     .testTag("story_reply_send_button")
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Enviar respuesta",
-                                    tint = Color.White
+                                    contentDescription = "Enviar comentario al chat",
+                                    tint = if (canSendReply) Color.White else Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }

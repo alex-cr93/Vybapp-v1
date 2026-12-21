@@ -17,7 +17,6 @@ import com.example.core.OfflineMessageOutboxStore
 import com.example.core.QueuedTextMessage
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
-import com.example.data.model.ChatRequest
 import com.example.data.model.DirectoryEntry
 import com.example.data.model.LiveLocationShare
 import com.example.data.model.MessageUnlockConfig
@@ -60,8 +59,7 @@ private const val TAG = "ChatViewModel"
 enum class ChatFilter(val label: String) {
     ALL("Todos"),
     DIRECT("Directos"),
-    GROUP("Grupos"),
-    REQUESTS("Solicitudes")
+    GROUP("Grupos")
 }
 
 enum class MessageDeliveryStatus {
@@ -127,9 +125,6 @@ class ChatViewModel(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
-    private val _busyRequestIds = MutableStateFlow<Set<String>>(emptySet())
-    val busyRequestIds: StateFlow<Set<String>> = _busyRequestIds.asStateFlow()
-
     private val _isSendingAudio = MutableStateFlow(false)
     val isSendingAudio: StateFlow<Boolean> = _isSendingAudio.asStateFlow()
 
@@ -147,7 +142,6 @@ class ChatViewModel(
     private val _peerSinpeProfiles = MutableStateFlow<Map<String, SinpeProfile?>>(emptyMap())
     val peerSinpeProfiles: StateFlow<Map<String, SinpeProfile?>> = _peerSinpeProfiles.asStateFlow()
     private val peerSinpeObserverJobs = mutableMapOf<String, Job>()
-    private val handledAcceptedRequestIds = mutableSetOf<String>()
 
     private val triggeringBombIds = mutableSetOf<String>()
     private val explodingBombIds = mutableSetOf<String>()
@@ -304,31 +298,6 @@ class ChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val chatRequestsState: StateFlow<UiState<List<ChatRequest>>> = chatRepository.observeChatRequests(currentUserId)
-        .map<List<ChatRequest>, UiState<List<ChatRequest>>> { UiState.Success(it) }
-        .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            val root = fsError ?: error
-            Log.w(TAG, "Error observing chat requests", root)
-            emit(UiState.Error(formatFirestoreMessage(root, "No se pudieron cargar las solicitudes.")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val incomingPendingRequests: StateFlow<List<ChatRequest>> = chatRequestsState
-        .map { state ->
-            if (state is UiState.Success) {
-                state.data.filter { it.toUid == currentUserId && it.status == "pending" }
-            } else emptyList()
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-    val pendingIncomingCount: StateFlow<Int> = incomingPendingRequests
-        .map { it.size }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
-
     val contactsState: StateFlow<List<SavedContact>> = userRepository.observeContacts(currentUserId)
         .catch { error ->
             val fsError = generateSequence(error) { it.cause }
@@ -356,7 +325,6 @@ class ChatViewModel(
                         ChatFilter.ALL -> true
                         ChatFilter.DIRECT -> chat.chatType == "direct"
                         ChatFilter.GROUP -> chat.chatType == "group"
-                        ChatFilter.REQUESTS -> false
                     }
                     if (!matchesType) return@filter false
                     if (q.isBlank()) return@filter true
@@ -527,55 +495,6 @@ class ChatViewModel(
                 }
             }
         }
-        viewModelScope.launch {
-            combine(rawChatsState, contactsState) { state, contacts ->
-                val chatPeers = if (state is UiState.Success) {
-                    state.data
-                        .filter { it.chatType == "direct" }
-                        .mapNotNull { resolvePeerUid(it, currentUserId) }
-                } else {
-                    emptyList()
-                }
-                (chatPeers + contacts.map { it.contactUid })
-                    .filter { it.isNotBlank() && it != currentUserId }
-                    .toSet()
-            }.collect { peerIds ->
-                peerIds.forEach { peerUid ->
-                    if (peerSinpeObserverJobs[peerUid]?.isActive != true) {
-                        val job = viewModelScope.launch {
-                            try {
-                                userRepository.observeSinpeProfile(peerUid)
-                                    .catch { error ->
-                                        if (error is CancellationException) throw error
-                                        emit(null)
-                                    }
-                                    .collect { sinpe ->
-                                        _peerSinpeProfiles.update { it + (peerUid to sinpe) }
-                                    }
-                            } finally {
-                                peerSinpeObserverJobs.remove(peerUid)
-                            }
-                        }
-                        peerSinpeObserverJobs[peerUid] = job
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            chatRequestsState.collect { state ->
-                if (state is UiState.Success) {
-                    state.data
-                        .filter { it.fromUid == currentUserId && it.status == "accepted" }
-                        .forEach { req ->
-                            if (handledAcceptedRequestIds.add(req.id)) {
-                                viewModelScope.launch {
-                                    userRepository.authorizePeerForSinpe(req.toUid)
-                                }
-                            }
-                        }
-                }
-            }
-        }
     }
 
     override fun onCleared() {
@@ -687,9 +606,14 @@ class ChatViewModel(
     /**
      * Reads the complete device phonebook (no artificial 40-item limit), normalizes all
      * numbers across formats (+506, spaces, dashes, parentheses, international codes),
-     * and cross-references them in chunks against the VYB directory with session caching.
+     * cross-references them against the VYB directory, and automatically saves any newly
+     * matched VYB users into the user's persistent VYB agenda (`users/{uid}/contacts`).
      */
-    fun syncDeviceContacts(context: Context, forceRefresh: Boolean = false) {
+    fun syncDeviceContacts(
+        context: Context,
+        forceRefresh: Boolean = false,
+        blockedUids: Set<String> = emptySet()
+    ) {
         val current = _directoryState.value
         if (!forceRefresh && (current.hasLoadedDeviceContacts || current.isLoadingDeviceContacts)) {
             return
@@ -758,15 +682,68 @@ class ChatViewModel(
                 if (matchRes.isSuccess) {
                     checkedDevicePhoneKeys.addAll(keysToLookup)
                     val matched = matchRes.getOrNull().orEmpty()
+                    val deviceByLookupKey = buildMap<String, DevicePhoneContact> {
+                        loaded.forEach { contact ->
+                            putIfAbsent(contact.canonicalPhoneKey, contact)
+                            contact.lookupKeys.forEach { key -> putIfAbsent(key, contact) }
+                        }
+                    }
+
+                    // Auto-persist every newly discovered VYB user into users/{uid}/contacts
+                    val existingSavedUids = contactsState.value.map { it.contactUid }.toSet()
+                    val newlyDiscovered = linkedMapOf<String, DirectoryEntry>()
+                    matched.forEach { (phoneKey, entry) ->
+                        if (entry.uid.isBlank() ||
+                            entry.uid == currentUserId ||
+                            entry.uid in blockedUids ||
+                            entry.uid in existingSavedUids ||
+                            entry.uid in newlyDiscovered
+                        ) {
+                            return@forEach
+                        }
+                        val deviceContact = deviceByLookupKey[phoneKey]
+                        val enrichedPhone = entry.phone?.takeIf { it.isNotBlank() }
+                            ?: deviceContact?.displayPhone
+                            ?: deviceContact?.rawPhone
+                        val enrichedName = entry.displayName.takeIf { it.isNotBlank() }
+                            ?: deviceContact?.name
+                            ?: "Contacto VYB"
+                        newlyDiscovered[entry.uid] = entry.copy(
+                            displayName = enrichedName,
+                            phone = enrichedPhone
+                        )
+                    }
+
+                    var addedCount = 0
+                    for (entry in newlyDiscovered.values) {
+                        val saveRes = userRepository.saveContact(entry)
+                        if (saveRes.isSuccess) {
+                            addedCount += 1
+                        }
+                    }
+
                     _directoryState.update { state ->
                         state.copy(
                             matchedByPhoneKey = state.matchedByPhoneKey + matched,
                             isMatchingDirectory = false
                         )
                     }
+
+                    if (forceRefresh) {
+                        _actionMessage.value = when {
+                            addedCount == 1 -> "Agenda actualizada · 1 contacto nuevo en VYB."
+                            addedCount > 1 -> "Agenda actualizada · $addedCount contactos nuevos en VYB."
+                            else -> "Agenda actualizada · Tus contactos están al día."
+                        }
+                    }
                 } else {
                     _directoryState.update { it.copy(isMatchingDirectory = false) }
+                    if (forceRefresh) {
+                        _errorMessage.value = "No se pudo actualizar la agenda en este momento."
+                    }
                 }
+            } else if (forceRefresh) {
+                _actionMessage.value = "Agenda actualizada · No se encontraron números nuevos."
             }
         }
     }
@@ -826,11 +803,37 @@ class ChatViewModel(
         viewModelScope.launch {
             val res = userRepository.saveContact(entry)
             if (res.isSuccess) {
-                _actionMessage.value = "@${entry.username} guardado en tus contactos."
+                val label = entry.displayName.takeIf { it.isNotBlank() } ?: "@${entry.username}"
+                _actionMessage.value = "$label guardado en tu agenda."
             } else {
                 _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo guardar."
             }
         }
+    }
+
+    fun saveContactFromChatPeer(
+        peerUid: String,
+        displayName: String,
+        username: String?,
+        avatarUrl: String?
+    ) {
+        if (peerUid.isBlank() || peerUid == currentUserId) return
+        val livePeer = _peerProfiles.value[peerUid]
+        val resolvedName = livePeer?.displayName?.takeIf { it.isNotBlank() }
+            ?: displayName.takeIf { it.isNotBlank() }
+            ?: "Contacto VYB"
+        val resolvedUsername = livePeer?.username?.takeIf { it.isNotBlank() }
+            ?: username?.takeIf { it.isNotBlank() }
+            ?: "vyb_${peerUid.take(6)}"
+        val resolvedAvatar = livePeer?.avatarUrl?.takeIf { it.isNotBlank() } ?: avatarUrl
+        saveContact(
+            DirectoryEntry(
+                uid = peerUid,
+                displayName = resolvedName,
+                username = resolvedUsername,
+                avatarUrl = resolvedAvatar
+            )
+        )
     }
 
     fun removeContact(contactUid: String) {
@@ -838,67 +841,6 @@ class ChatViewModel(
             val res = userRepository.removeContact(contactUid)
             if (res.isFailure) {
                 _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo eliminar."
-            }
-        }
-    }
-
-    fun sendChatRequest(
-        currentUser: PublicUser,
-        target: DirectoryEntry,
-        note: String? = null,
-        onSent: () -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val res = chatRepository.sendChatRequest(currentUser, target, note)
-            if (res.isSuccess) {
-                _actionMessage.value = "Solicitud enviada a @${target.username}."
-                onSent()
-            } else {
-                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo enviar la solicitud."
-            }
-        }
-    }
-
-    fun acceptRequest(request: ChatRequest, currentUser: PublicUser, openAfterAccept: Boolean = true) {
-        viewModelScope.launch {
-            _busyRequestIds.value = _busyRequestIds.value + request.id
-            val res = chatRepository.acceptChatRequest(request, currentUser)
-            _busyRequestIds.value = _busyRequestIds.value - request.id
-            if (res.isSuccess) {
-                val chatId = res.getOrThrow()
-                _actionMessage.value = "Solicitud de ${request.fromName} aceptada."
-                if (openAfterAccept) {
-                    _chatFilter.value = ChatFilter.ALL
-                    _selectedChatId.value = chatId
-                }
-            } else {
-                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo aceptar la solicitud."
-            }
-        }
-    }
-
-    fun rejectRequest(request: ChatRequest) {
-        viewModelScope.launch {
-            _busyRequestIds.value = _busyRequestIds.value + request.id
-            val res = chatRepository.rejectChatRequest(request.id)
-            _busyRequestIds.value = _busyRequestIds.value - request.id
-            if (res.isSuccess) {
-                _actionMessage.value = "Solicitud rechazada."
-            } else {
-                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo rechazar la solicitud."
-            }
-        }
-    }
-
-    fun deleteRequest(request: ChatRequest) {
-        viewModelScope.launch {
-            _busyRequestIds.value = _busyRequestIds.value + request.id
-            val res = chatRepository.deleteChatRequest(request.id)
-            _busyRequestIds.value = _busyRequestIds.value - request.id
-            if (res.isSuccess) {
-                _actionMessage.value = "Solicitud eliminada."
-            } else {
-                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo eliminar la solicitud."
             }
         }
     }

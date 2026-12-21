@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.CloudflareTurnClient
 import com.example.core.WebRtcCallManager
 import com.example.data.repository.CallRepository
 import com.example.data.repository.IceCandidatePayload
@@ -122,5 +123,110 @@ class CallConnectivityTest {
         assertEquals(CallConnectionPhase.FAILED, exhaustedFail.nextPhase)
         assertFalse(exhaustedFail.shouldTriggerIceRestart)
         assertEquals(2, exhaustedFail.nextReconnectAttempt)
+    }
+
+    @Test
+    fun buildSdpMediaConstraints_matchesVoiceVsVideoAndIceRestart() {
+        val voiceConstraints = WebRtcCallManager.buildSdpMediaConstraints(enableVideo = false, iceRestart = false)
+        assertTrue(voiceConstraints.mandatory.any { it.key == "OfferToReceiveAudio" && it.value == "true" })
+        assertTrue(voiceConstraints.mandatory.any { it.key == "OfferToReceiveVideo" && it.value == "false" })
+        assertFalse(voiceConstraints.mandatory.any { it.key == "IceRestart" })
+
+        val videoRestartConstraints = WebRtcCallManager.buildSdpMediaConstraints(enableVideo = true, iceRestart = true)
+        assertTrue(videoRestartConstraints.mandatory.any { it.key == "OfferToReceiveAudio" && it.value == "true" })
+        assertTrue(videoRestartConstraints.mandatory.any { it.key == "OfferToReceiveVideo" && it.value == "true" })
+        assertTrue(videoRestartConstraints.mandatory.any { it.key == "IceRestart" && it.value == "true" })
+    }
+
+    @Test
+    fun hasTurnServerAndDefaultStunFallback_detectsRelayAvailability() {
+        val stunOnly = WebRtcCallManager.parseIceServerDescriptors("", "", "")
+        assertFalse(WebRtcCallManager.hasTurnServer(stunOnly))
+        assertTrue(stunOnly.any { it.uri == "stun:stun.cloudflare.com:3478" })
+
+        val withTurn = WebRtcCallManager.parseIceServerDescriptors(
+            turnUrlsRaw = "turns:relay.example.com:443?transport=tcp",
+            turnUsername = "u",
+            turnCredential = "p"
+        )
+        assertTrue(WebRtcCallManager.hasTurnServer(withTurn))
+
+        val noTurnMsg = CallViewModel.buildCallFailureMessage(hasTurnConfigured = false)
+        assertTrue(noTurnMsg.contains("TURN", ignoreCase = true))
+        val withTurnMsg = CallViewModel.buildCallFailureMessage(hasTurnConfigured = true)
+        assertFalse(withTurnMsg.contains("TURN", ignoreCase = true))
+    }
+
+    @Test
+    fun sanitizeOutgoingCallFields_enforcesFirestoreSchemaLimits() {
+        val longName = "A".repeat(90)
+        val oversizedAvatar = "data:image/jpeg;base64," + "x".repeat(CallRepository.MAX_CALL_AVATAR_LENGTH + 50)
+        val sanitized = CallRepository.sanitizeOutgoingCallFields(
+            callerName = "   ",
+            callerAvatar = oversizedAvatar,
+            calleeName = longName,
+            calleeAvatar = "  https://example.com/avatar.jpg  ",
+            callType = "voice"
+        )
+
+        assertEquals("Usuario VYB", sanitized.callerName)
+        assertNull(sanitized.callerAvatar)
+        assertEquals(CallRepository.MAX_CALL_NAME_LENGTH, sanitized.calleeName.length)
+        assertEquals("https://example.com/avatar.jpg", sanitized.calleeAvatar)
+        assertEquals("audio", sanitized.callType)
+
+        val videoSanitized = CallRepository.sanitizeOutgoingCallFields(
+            callerName = "Ana",
+            callerAvatar = "",
+            calleeName = "Luis",
+            calleeAvatar = null,
+            callType = "VIDEO"
+        )
+        assertEquals("Ana", videoSanitized.callerName)
+        assertNull(videoSanitized.callerAvatar)
+        assertEquals("video", videoSanitized.callType)
+    }
+
+    @Test
+    fun parseCloudflareIceServersJson_parsesRealtimeTurnResponseAndMergesCleanly() {
+        val sampleResponse = """
+            {
+              "iceServers": [
+                {
+                  "urls": [
+                    "stun:stun.cloudflare.com:3478",
+                    "stun:stun.cloudflare.com:53"
+                  ]
+                },
+                {
+                  "urls": [
+                    "turn:turn.cloudflare.com:3478?transport=udp",
+                    "turn:turn.cloudflare.com:3478?transport=tcp",
+                    "turns:turn.cloudflare.com:443?transport=tcp"
+                  ],
+                  "username": "cf_ephemeral_user",
+                  "credential": "cf_ephemeral_pass"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = CloudflareTurnClient.parseCloudflareIceServersJson(sampleResponse)
+        assertEquals(5, parsed.size)
+        assertTrue(WebRtcCallManager.hasTurnServer(parsed))
+        val turnRelays = parsed.filter { it.uri.startsWith("turn") }
+        assertEquals(3, turnRelays.size)
+        assertTrue(turnRelays.all { it.username == "cf_ephemeral_user" && it.credential == "cf_ephemeral_pass" })
+        assertTrue(parsed.filter { it.uri.startsWith("stun:") }.all { it.username == null && it.credential == null })
+
+        val base = WebRtcCallManager.parseIceServerDescriptors("", "", "")
+        val merged = WebRtcCallManager.mergeIceServerDescriptors(base, parsed)
+        assertTrue(WebRtcCallManager.hasTurnServer(merged))
+        assertEquals(1, merged.count { it.uri == "stun:stun.cloudflare.com:3478" })
+
+        assertTrue(CloudflareTurnClient.parseCloudflareIceServersJson("not-json").isEmpty())
+        assertTrue(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "", keyId = "key123", apiToken = "tok456"))
+        assertTrue(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "https://turn.example.workers.dev", keyId = "", apiToken = ""))
+        assertFalse(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "", keyId = "onlyKey", apiToken = ""))
     }
 }

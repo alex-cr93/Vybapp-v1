@@ -423,8 +423,11 @@ class FeedRepository(
         }
     }
 
-    suspend fun markStoryViewed(storyId: String): Result<Unit> {
+    suspend fun markStoryViewed(storyId: String, authorId: String? = null): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (!authorId.isNullOrBlank() && uid == authorId) {
+            return Result.success(Unit)
+        }
         return try {
             db.collection("stories").document(storyId)
                 .update(mapOf("viewerUids" to FieldValue.arrayUnion(uid)))

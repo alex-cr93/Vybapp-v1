@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.MediaUtils
 import com.example.core.VoicePlaybackManager
+import com.example.data.model.PublicUser
 import com.example.data.model.SpectrumDayStack
 import com.example.data.model.SpectrumFilter
 import com.example.data.model.SpectrumMemory
@@ -16,8 +17,10 @@ import com.example.data.model.SpectrumVisibility
 import com.example.data.model.SpectrumYearRecap
 import com.example.data.model.UiState
 import com.example.data.repository.SpectrumRepository
+import com.example.data.repository.UserRepository
 import java.io.File
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -52,6 +55,8 @@ class SpectrumViewModel(
 ) : AndroidViewModel(application) {
 
     private val repository = SpectrumRepository(application)
+    private val userRepository = UserRepository(application)
+    private val profileCache = ConcurrentHashMap<String, PublicUser>()
     private val voicePlayer = VoicePlaybackManager()
     private var progressJob: Job? = null
     private val countedViewIds = mutableSetOf<String>()
@@ -298,7 +303,7 @@ class SpectrumViewModel(
     }
 
     fun registerView(memory: SpectrumMemory) {
-        if (memory.id.isBlank()) return
+        if (memory.id.isBlank() || memory.ownerId == currentUid) return
         if (!countedViewIds.add(memory.id)) return
         viewModelScope.launch {
             repository.incrementViewCount(memory.id)
@@ -309,6 +314,32 @@ class SpectrumViewModel(
         viewModelScope.launch {
             repository.toggleReaction(memoryId, reactionKey)
         }
+    }
+
+    suspend fun loadUserProfiles(uids: List<String>): Map<String, PublicUser> {
+        val cleanUids = uids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanUids.isEmpty()) return emptyMap()
+        val result = linkedMapOf<String, PublicUser>()
+        for (uid in cleanUids) {
+            val cached = profileCache[uid]
+            if (cached != null) {
+                result[uid] = cached
+            } else {
+                val loaded = runCatching { userRepository.getPublicUser(uid) }.getOrNull()
+                if (loaded != null) {
+                    profileCache[uid] = loaded
+                    result[uid] = loaded
+                } else {
+                    result[uid] = PublicUser(
+                        id = uid,
+                        userId = uid,
+                        displayName = "Usuario VYB",
+                        username = "vyb"
+                    )
+                }
+            }
+        }
+        return result
     }
 
     fun toggleInlineAudio(memory: SpectrumMemory) {

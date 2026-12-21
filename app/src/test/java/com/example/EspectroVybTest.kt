@@ -19,6 +19,7 @@ class EspectroVybTest {
         month: Int,
         day: Int,
         viewCount: Long = 0L,
+        viewerUids: List<String> = emptyList(),
         chapterTitle: String? = null,
         visibility: SpectrumVisibility = SpectrumVisibility.PUBLIC
     ): SpectrumMemory = SpectrumMemory(
@@ -31,7 +32,8 @@ class EspectroVybTest {
         dateKey = SpectrumTimelineLogic.formatDateKey(year, month, day),
         visibility = visibility.key,
         chapterTitle = chapterTitle,
-        viewCount = viewCount
+        viewCount = viewCount,
+        viewerUids = viewerUids
     )
 
     @Test
@@ -90,17 +92,46 @@ class EspectroVybTest {
     @Test
     fun buildYearRecap_aggregatesViewsCountsAndHighlights() {
         val items = listOf(
-            sampleMemory("p1", SpectrumMemoryType.PHOTO, month = 4, day = 1, viewCount = 12),
-            sampleMemory("p2", SpectrumMemoryType.PHOTO, month = 4, day = 2, viewCount = 45),
-            sampleMemory("v1", SpectrumMemoryType.MOMENT, month = 4, day = 3, viewCount = 88),
-            sampleMemory("a1", SpectrumMemoryType.AUDIO, month = 9, day = 12, viewCount = 30)
+            sampleMemory(
+                "p1",
+                SpectrumMemoryType.PHOTO,
+                month = 4,
+                day = 1,
+                viewCount = 12,
+                viewerUids = listOf("owner_1", "u1", "u2")
+            ),
+            sampleMemory(
+                "p2",
+                SpectrumMemoryType.PHOTO,
+                month = 4,
+                day = 2,
+                viewCount = 45,
+                viewerUids = listOf("u1", "u2", "u3", "u4", "u4")
+            ),
+            sampleMemory(
+                "v1",
+                SpectrumMemoryType.MOMENT,
+                month = 4,
+                day = 3,
+                viewCount = 88,
+                viewerUids = listOf("u1", "u2", "u3", "u4", "u5")
+            ),
+            sampleMemory(
+                "a1",
+                SpectrumMemoryType.AUDIO,
+                month = 9,
+                day = 12,
+                viewCount = 30,
+                viewerUids = listOf("u1", "u2", "u3")
+            )
         )
 
         val recap = SpectrumTimelineLogic.buildYearRecap(2026, items)
 
         assertEquals(2026, recap.year)
         assertEquals(4, recap.totalMemories)
-        assertEquals(175L, recap.totalViews)
+        // Unique non-owner views: p1=2, p2=4, v1=5, a1=3 => 14
+        assertEquals(14L, recap.totalViews)
         assertEquals(2, recap.photoCount)
         assertEquals(1, recap.momentCount)
         assertEquals(1, recap.audioCount)
@@ -109,6 +140,29 @@ class EspectroVybTest {
         assertEquals("p2", recap.topPhoto?.id)
         assertEquals("v1", recap.topMoment?.id)
         assertEquals("a1", recap.topAudio?.id)
+    }
+
+    @Test
+    fun uniqueExternalViewCount_excludesOwnerAndDeduplicatesViewers() {
+        val ownerOnlyMemory = sampleMemory(
+            id = "self_only",
+            type = SpectrumMemoryType.PHOTO,
+            month = 12,
+            day = 14,
+            viewCount = 5L,
+            viewerUids = listOf("owner_1", "owner_1", "")
+        )
+        assertEquals(0, ownerOnlyMemory.uniqueExternalViewCount())
+
+        val repeatedExternalMemory = sampleMemory(
+            id = "ext_dup",
+            type = SpectrumMemoryType.PHOTO,
+            month = 12,
+            day = 14,
+            viewCount = 9L,
+            viewerUids = listOf("owner_1", "friend_a", "friend_a", "friend_b")
+        )
+        assertEquals(2, repeatedExternalMemory.uniqueExternalViewCount())
     }
 
     @Test

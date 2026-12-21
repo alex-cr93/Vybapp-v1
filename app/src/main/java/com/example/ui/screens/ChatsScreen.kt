@@ -166,7 +166,6 @@ import com.example.ui.components.SendLongPressQuickMenu
 import com.example.ui.components.VybEmojiPickerPanel
 import com.example.ui.components.VybLiquidGlassMenu
 import com.example.ui.components.computeSpotlightVerticalPlacement
-import com.example.ui.components.vybCoachmarkTarget
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -187,6 +186,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -280,7 +280,6 @@ import com.example.data.model.AiModelChoice
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
-import com.example.data.model.ChatRequest
 import com.example.data.model.MessageUnlockConfig
 import com.example.data.model.MessageUnlockType
 import com.example.data.model.PrivacyVisibility
@@ -472,6 +471,9 @@ fun ChatsScreen(
                         onOpenContactProfile = openContactProfile,
                         activeStoryAuthorIds = activeStoryAuthorIds,
                         onOpenAuthorStory = openAuthorStory,
+                        blockedUids = blockedUids,
+                        onBlockUser = onBlockUser,
+                        onUnblockUser = onUnblockUser,
                         showBackButton = false
                     )
                 } else {
@@ -546,6 +548,9 @@ fun ChatsScreen(
                     onOpenContactProfile = openContactProfile,
                     activeStoryAuthorIds = activeStoryAuthorIds,
                     onOpenAuthorStory = openAuthorStory,
+                    blockedUids = blockedUids,
+                    onBlockUser = onBlockUser,
+                    onUnblockUser = onUnblockUser,
                     showBackButton = true
                 )
             } else {
@@ -669,16 +674,12 @@ private fun ChatListView(
     val vybColors = LocalVybColors.current
     val haptic = LocalHapticFeedback.current
     val chatsState by chatViewModel.filteredChatsState.collectAsStateWithLifecycle()
-    val requestsState by chatViewModel.chatRequestsState.collectAsStateWithLifecycle()
-    val incomingPending by chatViewModel.incomingPendingRequests.collectAsStateWithLifecycle()
-    val busyRequestIds by chatViewModel.busyRequestIds.collectAsStateWithLifecycle()
     val searchQuery by chatViewModel.chatSearch.collectAsStateWithLifecycle()
     val chatFilter by chatViewModel.chatFilter.collectAsStateWithLifecycle()
     val contacts by chatViewModel.contactsState.collectAsStateWithLifecycle()
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
 
     var showContactsSheet by remember { mutableStateOf(false) }
-    var showAllPendingRequests by remember { mutableStateOf(false) }
     var contextMenuChat by remember { mutableStateOf<Chat?>(null) }
     var blockTargetChat by remember { mutableStateOf<Chat?>(null) }
     var deleteDirectConfirmChat by remember { mutableStateOf<Chat?>(null) }
@@ -747,7 +748,6 @@ private fun ChatListView(
                         onClick = { showContactsSheet = true },
                         modifier = Modifier
                             .size(48.dp)
-                            .vybCoachmarkTarget("chats_contacts_button")
                             .clip(CircleShape)
                             .background(searchBgColor)
                             .border(
@@ -759,7 +759,7 @@ private fun ChatListView(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Contacts,
-                            contentDescription = "Contactos, solicitudes y grupos",
+                            contentDescription = "Contactos y grupos",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -856,223 +856,7 @@ private fun ChatListView(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (chatFilter == ChatFilter.REQUESTS) {
-                when (val reqState = requestsState) {
-                    UiState.Loading -> {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(32.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
-                            }
-                        }
-                    }
-                    is UiState.Error -> {
-                        item {
-                            EmptyStateView(
-                                title = "No se pudieron cargar las solicitudes",
-                                subtitle = reqState.message
-                            )
-                        }
-                    }
-                    is UiState.Success -> {
-                        val q = searchQuery.trim().lowercase()
-                        val filteredReqs = reqState.data.filter { req ->
-                            q.isBlank() ||
-                                req.fromName.lowercase().contains(q) ||
-                                req.fromUsername.lowercase().contains(q) ||
-                                req.toName.lowercase().contains(q) ||
-                                req.toUsername.lowercase().contains(q)
-                        }
-                        val received = filteredReqs.filter { it.toUid == currentUser.userId }
-                        val sent = filteredReqs.filter { it.fromUid == currentUser.userId }
-
-                        if (filteredReqs.isEmpty()) {
-                            item {
-                                EmptyStateView(
-                                    title = "No tienes solicitudes pendientes",
-                                    subtitle = "Busca amigos por @usuario o teléfono +506 para enviarles una solicitud de chat.",
-                                    actionLabel = "Buscar contactos",
-                                    onAction = { showContactsSheet = true }
-                                )
-                            }
-                        } else {
-                            if (received.isNotEmpty()) {
-                                item(key = "header_received_requests") {
-                                    Text(
-                                        text = "Recibidas (${received.size})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = vybColors.secondaryText,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
-                                }
-                                items(received, key = { "in_${it.id}" }) { req ->
-                                    ChatRequestCard(
-                                        request = req,
-                                        currentUserId = currentUser.userId,
-                                        isBusy = req.id in busyRequestIds,
-                                        onAccept = { chatViewModel.acceptRequest(req, currentUser) },
-                                        onReject = { chatViewModel.rejectRequest(req) },
-                                        onDelete = { chatViewModel.deleteRequest(req) },
-                                        onOpenChat = { chatId -> chatViewModel.openChat(chatId, readReceiptsEnabled) },
-                                        modifier = Modifier.animateItem()
-                                    )
-                                }
-                            }
-                            if (sent.isNotEmpty()) {
-                                item(key = "header_sent_requests") {
-                                    Text(
-                                        text = "Enviadas (${sent.size})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = vybColors.secondaryText,
-                                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)
-                                    )
-                                }
-                                items(sent, key = { "out_${it.id}" }) { req ->
-                                    ChatRequestCard(
-                                        request = req,
-                                        currentUserId = currentUser.userId,
-                                        isBusy = req.id in busyRequestIds,
-                                        onAccept = {},
-                                        onReject = {},
-                                        onDelete = { chatViewModel.deleteRequest(req) },
-                                        onOpenChat = { chatId -> chatViewModel.openChat(chatId, readReceiptsEnabled) },
-                                        modifier = Modifier.animateItem()
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Quick incoming requests preview banner
-                if (incomingPending.isNotEmpty()) {
-                    item(key = "incoming_requests_banner") {
-                        val firstReq = incomingPending.first()
-                        Card(
-                            shape = RoundedCornerShape(22.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("incoming_requests_banner")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Filled.MarkChatUnread,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = if (incomingPending.size == 1) "1 solicitud de chat" else "${incomingPending.size} solicitudes de chat",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    if (incomingPending.size > 1) {
-                                        TextButton(
-                                            onClick = { showAllPendingRequests = !showAllPendingRequests },
-                                            modifier = Modifier.heightIn(min = 48.dp)
-                                        ) {
-                                            Text(if (showAllPendingRequests) "Ocultar" else "Ver todas")
-                                        }
-                                    }
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    VybAvatar(
-                                        avatarUrl = firstReq.fromAvatarUrl,
-                                        displayName = firstReq.fromName,
-                                        size = 40.dp
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(firstReq.fromName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "@${firstReq.fromUsername} quiere chatear contigo",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = vybColors.secondaryText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Button(
-                                        onClick = { chatViewModel.acceptRequest(firstReq, currentUser) },
-                                        enabled = firstReq.id !in busyRequestIds,
-                                        colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("banner_accept_request")
-                                    ) {
-                                        Text("Aceptar", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { chatViewModel.rejectRequest(firstReq) },
-                                        enabled = firstReq.id !in busyRequestIds,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("banner_reject_request")
-                                    ) {
-                                        Text("Rechazar")
-                                    }
-                                    IconButton(
-                                        onClick = { chatViewModel.deleteRequest(firstReq) },
-                                        enabled = firstReq.id !in busyRequestIds,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("banner_delete_request")
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.DeleteOutline,
-                                            contentDescription = "Eliminar solicitud",
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (showAllPendingRequests && incomingPending.size > 1) {
-                        items(incomingPending.drop(1), key = { "extra_in_${it.id}" }) { req ->
-                            ChatRequestCard(
-                                request = req,
-                                currentUserId = currentUser.userId,
-                                isBusy = req.id in busyRequestIds,
-                                onAccept = { chatViewModel.acceptRequest(req, currentUser) },
-                                onReject = { chatViewModel.rejectRequest(req) },
-                                onDelete = { chatViewModel.deleteRequest(req) },
-                                onOpenChat = { chatId -> chatViewModel.openChat(chatId, readReceiptsEnabled) },
-                                modifier = Modifier.animateItem()
-                            )
-                        }
-                    }
-                }
-
-                when (val state = chatsState) {
+            when (val state = chatsState) {
                     UiState.Loading -> {
                         item {
                             ChatListShimmerSkeleton()
@@ -1337,7 +1121,6 @@ private fun ChatListView(
                 }
             }
         }
-        }
     }
 
         FloatingActionButton(
@@ -1380,6 +1163,7 @@ private fun ChatListView(
             chatViewModel = chatViewModel,
             currentUser = currentUser,
             contacts = contacts,
+            blockedUids = blockedUids,
             onOpenContactProfile = onOpenContactProfile,
             onDismiss = {
                 chatViewModel.clearLookup()
@@ -1509,155 +1293,6 @@ private fun ChatListView(
     }
 }
 
-@Composable
-private fun ChatRequestCard(
-    request: ChatRequest,
-    currentUserId: String,
-    isBusy: Boolean,
-    onAccept: () -> Unit,
-    onReject: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenChat: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val vybColors = LocalVybColors.current
-    val isIncoming = request.toUid == currentUserId
-    val peerName = if (isIncoming) request.fromName else request.toName
-    val peerUsername = if (isIncoming) request.fromUsername else request.toUsername
-    val peerAvatar = if (isIncoming) request.fromAvatarUrl else request.toAvatarUrl
-
-    val statusText = when (request.status) {
-        "accepted" -> "Aceptada"
-        "rejected" -> "Rechazada"
-        else -> if (isIncoming) "Pendiente" else "Enviada"
-    }
-    val statusColor = when (request.status) {
-        "accepted" -> vybColors.sinpeEmerald
-        "rejected" -> MaterialTheme.colorScheme.error
-        else -> vybColors.linkAccent
-    }
-
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("chat_request_card_${request.id}")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                VybAvatar(avatarUrl = peerAvatar, displayName = peerName, size = 46.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = peerName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "@$peerUsername · ${formatRelativeTime(request.updatedAt ?: request.createdAt)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = vybColors.secondaryText
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = statusColor.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusColor,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            request.note?.takeIf { it.isNotBlank() }?.let { note ->
-                Text(
-                    text = "“$note”",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vybColors.secondaryText
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isIncoming && request.status == "pending") {
-                    Button(
-                        onClick = onAccept,
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = vybColors.sinpeEmerald),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("accept_request_${request.id}")
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Aceptar", color = Color.White)
-                    }
-                    OutlinedButton(
-                        onClick = onReject,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("reject_request_${request.id}")
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Rechazar")
-                    }
-                } else if (request.status == "accepted" && !request.chatId.isNullOrBlank()) {
-                    Button(
-                        onClick = { onOpenChat(request.chatId) },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Text("Abrir chat")
-                    }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-
-                OutlinedButton(
-                    onClick = onDelete,
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("delete_request_${request.id}")
-                ) {
-                    Icon(
-                        Icons.Filled.DeleteOutline,
-                        contentDescription = "Eliminar solicitud",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("Eliminar", color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-    }
-}
-
 private enum class VoiceDraftStage {
     IDLE,
     RECORDING,
@@ -1739,6 +1374,9 @@ private fun ChatRoomScreen(
     onOpenContactProfile: (uid: String, name: String, username: String?, avatar: String?) -> Unit = { _, _, _, _ -> },
     activeStoryAuthorIds: Set<String> = emptySet(),
     onOpenAuthorStory: (String) -> Unit = {},
+    blockedUids: List<String> = emptyList(),
+    onBlockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
+    onUnblockUser: (uid: String) -> Unit = {},
     showBackButton: Boolean = true
 ) {
     val context = LocalContext.current
@@ -1761,6 +1399,14 @@ private fun ChatRoomScreen(
         ?: ChatViewModel.resolveChatDisplayTitle(chat, currentUser.userId)
     val peerAvatar = livePeer?.avatarUrl?.takeIf { it.isNotBlank() }
         ?: ChatViewModel.resolvePeerAvatar(chat, currentUser.userId)
+    val isPeerBlocked = chat.chatType == "direct" && peerUid != null && peerUid in blockedUids
+    val isPeerInSavedAgenda = remember(chat.chatType, peerUid, savedContacts) {
+        chat.chatType == "direct" && peerUid != null && savedContacts.any { it.contactUid == peerUid }
+    }
+    val showUnknownSenderBanner = chat.chatType == "direct" &&
+        peerUid != null &&
+        !isPeerBlocked &&
+        !isPeerInSavedAgenda
 
     val roomPrefsStore = remember(context) { PreferencesStore(context) }
     val hiddenMessageIds by roomPrefsStore.hiddenMessageIds.collectAsStateWithLifecycle(initialValue = emptySet())
@@ -1796,6 +1442,7 @@ private fun ChatRoomScreen(
     var showChatOptionsMenu by remember { mutableStateOf(false) }
     var showChatWallpaperSheet by remember { mutableStateOf(false) }
     var showDeleteChatDialog by remember { mutableStateOf(false) }
+    var showBlockPeerConfirmDialog by remember(chat.id) { mutableStateOf(false) }
     val chatWallpaperPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -2880,29 +2527,8 @@ private fun ChatRoomScreen(
                         )
 
                         com.example.ui.components.VybSheetSectionDivider()
-                        com.example.ui.components.VybSheetCategoryLabel(title = "Pagos e inteligencia")
+                        com.example.ui.components.VybSheetCategoryLabel(title = "Inteligencia")
 
-                        com.example.ui.components.VybSheetActionRow(
-                            icon = Icons.AutoMirrored.Filled.CallSplit,
-                            label = "Dividir cuenta",
-                            iconTint = vybColors.sageGreen,
-                            modifier = Modifier.testTag("chat_menu_bill_split"),
-                            onClick = {
-                                dismissAnimated { showBillSplitterSheet = true }
-                            }
-                        )
-                        com.example.ui.components.VybSheetActionRow(
-                            icon = Icons.Filled.DocumentScanner,
-                            label = "Escanear factura",
-                            iconTint = Color(0xFFF59E0B),
-                            modifier = Modifier.testTag("chat_menu_receipt"),
-                            onClick = {
-                                dismissAnimated {
-                                    assistantViewModel.clearTools()
-                                    inChatAiState = InChatAiLaunchState(mode = InChatAiMode.RECEIPT)
-                                }
-                            }
-                        )
                         com.example.ui.components.VybSheetActionRow(
                             icon = Icons.Filled.Tune,
                             label = "Tono IA",
@@ -2944,6 +2570,30 @@ private fun ChatRoomScreen(
                             }
                         )
 
+                        if (chat.chatType == "direct" && peerUid != null) {
+                            com.example.ui.components.VybSheetSectionDivider()
+                            com.example.ui.components.VybSheetCategoryLabel(
+                                title = "Privacidad",
+                                isDanger = false
+                            )
+                            com.example.ui.components.VybSheetActionRow(
+                                icon = Icons.Filled.Block,
+                                label = if (isPeerBlocked) "Desbloquear contacto" else "Bloquear contacto",
+                                iconTint = if (isPeerBlocked) vybColors.sageGreen else MaterialTheme.colorScheme.error,
+                                isDestructive = !isPeerBlocked,
+                                modifier = Modifier.testTag("chat_menu_block_toggle"),
+                                onClick = {
+                                    dismissAnimated {
+                                        if (isPeerBlocked) {
+                                            onUnblockUser(peerUid)
+                                        } else {
+                                            showBlockPeerConfirmDialog = true
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
                         if (canDeleteChat) {
                             com.example.ui.components.VybSheetSectionDivider()
                             com.example.ui.components.VybSheetCategoryLabel(
@@ -2966,6 +2616,153 @@ private fun ChatRoomScreen(
             }
         }
         HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+        // Unknown-sender safety bar: allows instant direct chat with one-tap Save or Block
+        AnimatedVisibility(
+            visible = showUnknownSenderBanner && peerUid != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            if (peerUid != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("unknown_sender_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PersonAdd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Este usuario no está en tu agenda",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    chatViewModel.saveContactFromChatPeer(
+                                        peerUid = peerUid,
+                                        displayName = title,
+                                        username = livePeer?.username,
+                                        avatarUrl = peerAvatar
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("unknown_sender_save_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Guardar", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { showBlockPeerConfirmDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("unknown_sender_block_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Bloquear", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Blocked peer notice banner
+        AnimatedVisibility(
+            visible = isPeerBlocked && peerUid != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            if (peerUid != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = if (vybColors.isDark) 0.35f else 0.75f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.40f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("blocked_peer_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Block,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Bloqueaste a $title",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { onUnblockUser(peerUid) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("blocked_peer_unblock_button")
+                        ) {
+                            Text(
+                                text = "Desbloquear",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         // Active joinable group call banner
         AnimatedVisibility(
@@ -3733,6 +3530,34 @@ private fun ChatRoomScreen(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
+            if (isPeerBlocked && peerUid != null) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 780.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("blocked_composer_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Desbloquea a $title para enviar mensajes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vybColors.secondaryText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = { onUnblockUser(peerUid) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("blocked_composer_unblock_button")
+                    ) {
+                        Text("Desbloquear", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
             AnimatedContent(
                 targetState = voiceStage,
                 transitionSpec = {
@@ -4291,6 +4116,7 @@ private fun ChatRoomScreen(
                         }
                     }
                 }
+            }
             }
             }
         }
@@ -4885,6 +4711,21 @@ private fun ChatRoomScreen(
                 showStrategistSheet = false
                 assistantViewModel.clearStrategist()
             }
+        )
+    }
+
+    if (showBlockPeerConfirmDialog && peerUid != null) {
+        com.example.ui.components.VybConfirmDialog(
+            title = "Bloquear a $title",
+            message = "No recibirás mensajes ni llamadas de esta persona. Puedes desbloquearla en cualquier momento.",
+            confirmText = "Bloquear",
+            icon = Icons.Filled.Block,
+            isDestructive = true,
+            onConfirm = {
+                showBlockPeerConfirmDialog = false
+                onBlockUser(peerUid, title)
+            },
+            onDismiss = { showBlockPeerConfirmDialog = false }
         )
     }
 

@@ -1278,6 +1278,7 @@ service cloud.firestore {
              (!('caption' in data) || (data.caption is string && data.caption.size() <= 220)) &&
              (!('chapterTitle' in data) || (data.chapterTitle is string && data.chapterTitle.size() <= 60)) &&
              data.viewCount is int && data.viewCount >= 0 &&
+             (!('viewerUids' in data) || isBoundedStringList(data.viewerUids, 500)) &&
              (!('reactions' in data) || isValidReactionsMap(data.reactions)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -1289,6 +1290,15 @@ service cloud.firestore {
              (data.visibility == 'close_circle' && request.auth.uid in data.allowedUids);
     }
 
+    function isValidSpectrumViewerAppend(oldList, newList, uid) {
+      return newList is list &&
+             newList.size() <= 500 &&
+             newList.hasAll(oldList) &&
+             uid in newList &&
+             newList.size() <= oldList.size() + 1 &&
+             newList.toSet().difference(oldList.toSet()).hasOnly([uid]);
+    }
+
     match /spectrum_memories/{memoryId} {
       allow get: if isSignedIn() && isValidId(memoryId) && (resource == null || canReadSpectrumMemory(existing()));
       allow list: if isSignedIn() && request.query.limit <= 200 && canReadSpectrumMemory(resource.data);
@@ -1296,8 +1306,9 @@ service cloud.firestore {
                        isValidId(memoryId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().viewCount == 0 &&
+                       (!('viewerUids' in incoming()) || incoming().viewerUids == []) &&
                        incoming().keys().hasAll(['ownerId', 'year', 'month', 'day', 'dateKey', 'type', 'visibility', 'allowedUids', 'viewCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'year', 'month', 'day', 'dateKey', 'type', 'visibility', 'allowedUids', 'mediaId', 'previewDataUri', 'dominantColorHex', 'durationSec', 'caption', 'chapterTitle', 'viewCount', 'reactions', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'year', 'month', 'day', 'dateKey', 'type', 'visibility', 'allowedUids', 'mediaId', 'previewDataUri', 'dominantColorHex', 'durationSec', 'caption', 'chapterTitle', 'viewCount', 'viewerUids', 'reactions', 'createdAt', 'updatedAt']) &&
                        isValidSpectrumMemory(incoming());
       allow update: if isSignedIn() &&
                        isValidId(memoryId) &&
@@ -1309,8 +1320,14 @@ service cloud.firestore {
                          (existing().ownerId == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'allowedUids', 'caption', 'chapterTitle', 'year', 'month', 'day', 'dateKey', 'updatedAt'])) ||
                          (canReadSpectrumMemory(existing()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt']) &&
-                          incoming().viewCount == existing().viewCount + 1) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'viewerUids', 'updatedAt']) &&
+                          incoming().viewCount == existing().viewCount + 1 &&
+                          (!('viewerUids' in incoming().diff(existing()).affectedKeys()) ||
+                           isValidSpectrumViewerAppend(
+                             ('viewerUids' in existing() && existing().viewerUids is list) ? existing().viewerUids : [],
+                             ('viewerUids' in incoming() && incoming().viewerUids is list) ? incoming().viewerUids : [],
+                             request.auth.uid
+                           ))) ||
                          (canReadSpectrumMemory(existing()) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
                           ('reactions' in incoming()) &&
