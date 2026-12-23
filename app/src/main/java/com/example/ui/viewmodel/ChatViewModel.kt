@@ -1308,6 +1308,166 @@ class ChatViewModel(
         }
     }
 
+    fun sendGifAttachment(
+        chat: Chat,
+        sender: PublicUser,
+        gif: com.example.core.GiphyGifItem,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = chatRepository.sendGifMessage(
+                chat = chat,
+                sender = sender,
+                gifUrl = gif.fullUrl,
+                aspectRatio = gif.aspectRatio.toDouble(),
+                title = gif.title
+            )
+            if (res.isFailure) {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Error al enviar GIF."
+                onResult(false)
+            } else {
+                onResult(true)
+            }
+        }
+    }
+
+    fun sendCustomSticker(
+        chat: Chat,
+        sender: PublicUser,
+        record: com.example.core.CustomStickerRecord,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val payload = com.example.core.StickerCreatorEngine.prepareStickerUploadPayload(record)
+            if (payload == null) {
+                _errorMessage.value = "No se pudo preparar el sticker para enviar."
+                onResult(false)
+                return@launch
+            }
+            val res = chatRepository.sendStickerMessage(
+                chat = chat,
+                sender = sender,
+                payload = payload,
+                isVideo = record.isVideo,
+                hasSound = record.hasSound,
+                durationSec = record.durationSec,
+                label = record.label
+            )
+            if (res.isFailure) {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Error al enviar sticker."
+                onResult(false)
+            } else {
+                onResult(true)
+            }
+        }
+    }
+
+    /**
+     * Handles GIFs and static/animated transparent stickers inserted directly from external keyboards
+     * such as Gboard and Samsung Keyboard via Android Rich Content APIs.
+     */
+    fun sendExternalRichMediaUri(
+        context: Context,
+        chat: Chat,
+        sender: PublicUser,
+        uri: Uri,
+        declaredMimeType: String? = null,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val rawBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
+            }
+            if (rawBytes == null || rawBytes.isEmpty() || rawBytes.size > MediaUtils.MAX_MEDIA_BYTES) {
+                _errorMessage.value = "No se pudo leer el contenido del teclado externo."
+                onResult(false)
+                return@launch
+            }
+
+            val detectedMime = (
+                MediaUtils.inferMimeFromSignature(rawBytes)
+                    ?: declaredMimeType
+                    ?: context.contentResolver.getType(uri)
+                    ?: "image/png"
+                ).lowercase(java.util.Locale.ROOT)
+
+            val res = when {
+                detectedMime == "image/gif" -> {
+                    val preview = com.example.core.StickerCreatorEngine.encodeSmallImageToDataUri(rawBytes, "image/gif")
+                        ?: com.example.core.StickerCreatorEngine.buildTransparentThumbnailDataUri(rawBytes)
+                    val payload = com.example.core.EncodedMediaPayload(
+                        mimeType = "image/gif",
+                        previewDataUri = preview,
+                        fullBytes = rawBytes,
+                        aspectRatio = 1.2,
+                        isVideo = false
+                    )
+                    chatRepository.sendLocalGifMessage(chat, sender, payload)
+                }
+
+                detectedMime == "image/webp" || detectedMime == "image/png" -> {
+                    val preview = com.example.core.StickerCreatorEngine.encodeSmallImageToDataUri(rawBytes, detectedMime)
+                        ?: com.example.core.StickerCreatorEngine.buildTransparentThumbnailDataUri(rawBytes)
+                    val payload = com.example.core.EncodedMediaPayload(
+                        mimeType = detectedMime,
+                        previewDataUri = preview,
+                        fullBytes = rawBytes,
+                        aspectRatio = 1.0,
+                        isVideo = false
+                    )
+                    chatRepository.sendStickerMessage(
+                        chat = chat,
+                        sender = sender,
+                        payload = payload,
+                        isVideo = false,
+                        hasSound = false,
+                        label = "Sticker"
+                    )
+                }
+
+                detectedMime.startsWith("video/") -> {
+                    val durationSec = (kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        MediaUtils.readVideoDurationMs(context, uri)
+                    } / 1000L).toInt().coerceIn(1, 300)
+                    val payload = com.example.core.EncodedMediaPayload(
+                        mimeType = detectedMime,
+                        previewDataUri = null,
+                        fullBytes = rawBytes,
+                        aspectRatio = 1.0,
+                        isVideo = true
+                    )
+                    chatRepository.sendStickerMessage(
+                        chat = chat,
+                        sender = sender,
+                        payload = payload,
+                        isVideo = true,
+                        hasSound = true,
+                        durationSec = durationSec,
+                        label = "Sticker con sonido"
+                    )
+                }
+
+                else -> {
+                    val prep = MediaUtils.prepareMediaPayload(context, uri, isHd = false)
+                    if (prep.isFailure) {
+                        Result.failure(prep.exceptionOrNull() ?: IllegalStateException("Formato no compatible"))
+                    } else {
+                        chatRepository.sendMediaMessage(chat, sender, prep.getOrThrow(), caption = null)
+                    }
+                }
+            }
+
+            if (res.isFailure) {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo enviar el sticker o GIF."
+                onResult(false)
+            } else {
+                onResult(true)
+            }
+        }
+    }
+
     fun sendVoiceMessage(
         chat: Chat,
         sender: PublicUser,

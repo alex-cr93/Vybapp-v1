@@ -8,15 +8,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ThemeMode
 import com.example.ui.components.ChatUnicodeEmojiPanel
+import com.example.ui.components.EmojiSearchCatalog
 import com.example.ui.components.SendLongPressQuickMenu
 import com.example.ui.components.deleteLastGraphemeCluster
 import com.example.ui.screens.AudioMessageContent
 import com.example.ui.theme.VYBTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -73,14 +77,30 @@ class ChatComposerAndAudioRedesignTest : BaseRobolectricTest() {
     }
 
     @Test
-    fun `chatUnicodeEmojiPanel renders keyboard switch and backspace actions in light and dark themes`() {
+    fun `emojiSearchCatalog matches Spanish English accented and multi-word queries`() {
+        assertTrue("🔥" in EmojiSearchCatalog.search("fuego"))
+        assertTrue("🔥" in EmojiSearchCatalog.search("fire"))
+        assertTrue("❤️" in EmojiSearchCatalog.search("corazón"))
+        assertTrue("❤️" in EmojiSearchCatalog.search("corazon"))
+        assertTrue("💙" in EmojiSearchCatalog.search("corazon azul"))
+        assertTrue("🇨🇷" in EmojiSearchCatalog.search("costa rica"))
+        assertTrue("😂" in EmojiSearchCatalog.search("risa"))
+        assertTrue("☕" in EmojiSearchCatalog.search("café"))
+        assertTrue("🍕" in EmojiSearchCatalog.search("pizza"))
+        assertTrue(EmojiSearchCatalog.search("").isEmpty())
+        assertTrue(EmojiSearchCatalog.search("zzzzzznotanemoji").isEmpty())
+    }
+
+    @Test
+    fun `chatUnicodeEmojiPanel removes Unicode text and supports instant bilingual search with bottom controls`() {
         var switchedToKeyboard = false
         var backspaced = false
+        var pickedEmoji: String? = null
 
         composeRule.setContent {
             VYBTheme(themeMode = ThemeMode.LIGHT) {
                 ChatUnicodeEmojiPanel(
-                    onEmojiSelected = {},
+                    onEmojiSelected = { pickedEmoji = it },
                     onBackspace = { backspaced = true },
                     onSwitchToKeyboard = { switchedToKeyboard = true }
                 )
@@ -88,6 +108,38 @@ class ChatComposerAndAudioRedesignTest : BaseRobolectricTest() {
         }
 
         composeRule.onNodeWithTag("chat_unicode_emoji_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Emojis Unicode").assertDoesNotExist()
+
+        val searchBounds = composeRule.onNodeWithTag("emoji_panel_search_input")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val bottomBarBounds = composeRule.onNodeWithTag("emoji_panel_bottom_bar")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Search bar should sit above the bottom utility bar",
+            searchBounds.bottom < bottomBarBounds.top
+        )
+
+        // Type Spanish query -> filtered grid appears and tapping inserts emoji
+        composeRule.onNodeWithTag("emoji_panel_search_input").performTextInput("fuego")
+        composeRule.onNodeWithTag("emoji_search_results_grid").assertIsDisplayed()
+        composeRule.onNodeWithTag("emoji_search_item_🔥")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals("🔥", pickedEmoji)
+
+        // Clear search button has accessible 48dp target and restores full picker
+        composeRule.onNodeWithTag("emoji_search_clear_button")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.onNodeWithTag("chat_emoji_picker_view").assertIsDisplayed()
+        assertFalse(EmojiSearchCatalog.search("heart").isEmpty())
+
         composeRule.onNodeWithTag("emoji_panel_keyboard_button")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)

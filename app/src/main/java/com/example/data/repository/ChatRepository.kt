@@ -1386,6 +1386,137 @@ class ChatRepository(
         }
     }
 
+    suspend fun sendGifMessage(
+        chat: Chat,
+        sender: PublicUser,
+        gifUrl: String,
+        aspectRatio: Double = 1.0,
+        title: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val cleanUrl = gifUrl.trim()
+        if (cleanUrl.isBlank() || cleanUrl.length > 300_000) {
+            return Result.failure(IllegalArgumentException("URL de GIF no válida"))
+        }
+        return try {
+            val safeAspect = aspectRatio.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.4, 3.0) ?: 1.0
+            val label = title?.trim()?.takeIf { it.isNotBlank() }?.take(120) ?: "GIF"
+            val msgData = mapOf<String, Any?>(
+                "chatId" to chat.id,
+                "participantUids" to chat.participantUids,
+                "senderId" to uid,
+                "senderName" to sender.displayName.trim().ifBlank { "Usuario VYB" }.take(60),
+                "messageType" to "media",
+                "text" to label,
+                "mediaType" to "image",
+                "mediaPreviewData" to cleanUrl,
+                "mediaAspectRatio" to safeAspect,
+                "documentName" to com.example.core.StickerCreatorEngine.TAG_GIF,
+                "documentMimeType" to "image/gif",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            commitMessageAndUpdateChat(chat.id, uid, "GIF", msgData)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/${chat.id}/messages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendLocalGifMessage(
+        chat: Chat,
+        sender: PublicUser,
+        payload: EncodedMediaPayload
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val mediaId = feedRepository.uploadChunkedMedia(
+                payload = payload,
+                scope = "chat",
+                allowedUids = chat.participantUids
+            ).getOrThrow()
+            val safeAspect = payload.aspectRatio.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.4, 3.0) ?: 1.0
+            val msgData = mapOf<String, Any?>(
+                "chatId" to chat.id,
+                "participantUids" to chat.participantUids,
+                "senderId" to uid,
+                "senderName" to sender.displayName.trim().ifBlank { "Usuario VYB" }.take(60),
+                "messageType" to "media",
+                "text" to "GIF",
+                "mediaId" to mediaId,
+                "mediaType" to "image",
+                "mediaPreviewData" to payload.previewDataUri?.takeIf { it.length <= 300_000 },
+                "mediaAspectRatio" to safeAspect,
+                "documentName" to com.example.core.StickerCreatorEngine.TAG_GIF,
+                "documentMimeType" to payload.mimeType.take(100),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            commitMessageAndUpdateChat(chat.id, uid, "GIF", msgData)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/${chat.id}/messages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendStickerMessage(
+        chat: Chat,
+        sender: PublicUser,
+        payload: EncodedMediaPayload,
+        isVideo: Boolean,
+        hasSound: Boolean,
+        durationSec: Int = 1,
+        label: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val mediaId = feedRepository.uploadChunkedMedia(
+                payload = payload,
+                scope = "chat",
+                allowedUids = chat.participantUids
+            ).getOrThrow()
+            val subtypeTag = when {
+                isVideo && hasSound -> com.example.core.StickerCreatorEngine.TAG_STICKER_VIDEO_SOUND
+                isVideo -> com.example.core.StickerCreatorEngine.TAG_STICKER_VIDEO_MUTED
+                else -> com.example.core.StickerCreatorEngine.TAG_STICKER_IMAGE
+            }
+            val cleanLabel = label?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+                ?: if (isVideo && hasSound) "Sticker con sonido" else "Sticker"
+            val safeAspect = payload.aspectRatio.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.4, 3.0) ?: 1.0
+            val msgData = mapOf<String, Any?>(
+                "chatId" to chat.id,
+                "participantUids" to chat.participantUids,
+                "senderId" to uid,
+                "senderName" to sender.displayName.trim().ifBlank { "Usuario VYB" }.take(60),
+                "messageType" to "media",
+                "text" to cleanLabel,
+                "mediaId" to mediaId,
+                "mediaType" to if (isVideo) "video" else "image",
+                "mediaPreviewData" to payload.previewDataUri?.takeIf { it.length <= 300_000 },
+                "mediaAspectRatio" to safeAspect,
+                "audioDurationSec" to if (isVideo) durationSec.coerceIn(1, 300).toLong() else null,
+                "documentName" to subtypeTag,
+                "documentMimeType" to payload.mimeType.take(100),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            val preview = if (isVideo && hasSound) "🔊 Sticker con sonido" else "Sticker"
+            commitMessageAndUpdateChat(chat.id, uid, preview, msgData)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/${chat.id}/messages")
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendAudioMessage(
         chat: Chat,
         sender: PublicUser,

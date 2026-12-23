@@ -80,6 +80,15 @@ val resolvedTurnCredential = resolveEnvSecret(
   defaultValue = ""
 )
 
+val resolvedGiphyApiKey = resolveEnvSecret(
+  root = rootDir,
+  key = "GIPHY_API_KEY",
+  gradleProp = providers.gradleProperty("GIPHY_API_KEY").orNull,
+  envVar = providers.environmentVariable("GIPHY_API_KEY").orNull,
+  placeholders = setOf("YOUR_GIPHY_API_KEY", "MY_GIPHY_API_KEY", "GIPHY_API_KEY_DEFAULT_VALUE"),
+  defaultValue = ""
+)
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -114,6 +123,7 @@ android {
     val escapedTurnUrls = resolvedTurnServerUrls.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedTurnUsername = resolvedTurnUsername.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedTurnCredential = resolvedTurnCredential.replace("\\", "\\\\").replace("\"", "\\\"")
+    val escapedGiphyApiKey = resolvedGiphyApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
     manifestPlaceholders["MAPS_API_KEY"] = resolvedMapsApiKey
     buildConfigField("String", "MAPS_API_KEY", "\"$escapedMapsKey\"")
     buildConfigField("String", "FIREBASE_APPCHECK_DEBUG_TOKEN", "\"$escapedDebugToken\"")
@@ -121,6 +131,7 @@ android {
     buildConfigField("String", "TURN_SERVER_URLS", "\"$escapedTurnUrls\"")
     buildConfigField("String", "TURN_USERNAME", "\"$escapedTurnUsername\"")
     buildConfigField("String", "TURN_CREDENTIAL", "\"$escapedTurnCredential\"")
+    buildConfigField("String", "GIPHY_API_KEY", "\"$escapedGiphyApiKey\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -185,6 +196,7 @@ secrets {
   ignoreList.add("TURN_SERVER_URLS")
   ignoreList.add("TURN_USERNAME")
   ignoreList.add("TURN_CREDENTIAL")
+  ignoreList.add("GIPHY_API_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -209,7 +221,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  implementation(libs.androidx.emoji2.emojipicker)
+  // implementation(libs.androidx.emoji2.emojipicker)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -218,6 +230,7 @@ dependencies {
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
+  implementation(libs.coil.gif)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

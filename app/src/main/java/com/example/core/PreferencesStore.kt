@@ -18,7 +18,25 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.IOException
+
+@Serializable
+data class CustomStickerRecord(
+    val id: String,
+    val label: String,
+    val filePath: String,
+    val previewPath: String? = null,
+    val mimeType: String = "video/mp4",
+    val isVideo: Boolean = true,
+    val hasSound: Boolean = true,
+    val durationSec: Int = 3,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+private val stickerPrefsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 private val Context.vybDataStore: DataStore<Preferences> by preferencesDataStore(name = "vyb_preferences")
 
@@ -48,6 +66,9 @@ class PreferencesStore(private val context: Context) {
         val INSTANT_BG_ALERTS_ENABLED = booleanPreferencesKey("instant_bg_alerts_enabled")
         val VOICE_PLAYBACK_SPEED = floatPreferencesKey("voice_playback_speed")
         val SELECTED_VOICE_EFFECT = stringPreferencesKey("selected_voice_effect")
+        val RECENT_EMOJIS = stringPreferencesKey("recent_emojis")
+        val CUSTOM_STICKERS_JSON = stringPreferencesKey("custom_stickers_json")
+        val USE_VYB_INTEGRATED_KEYBOARD = booleanPreferencesKey("use_vyb_integrated_keyboard")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -114,6 +135,24 @@ class PreferencesStore(private val context: Context) {
 
     val selectedVoiceEffect: Flow<VoiceEffectId> = safeData.map { prefs ->
         VoiceEffectId.fromId(prefs[Keys.SELECTED_VOICE_EFFECT])
+    }
+
+    val recentEmojis: Flow<List<String>> = safeData.map { prefs ->
+        prefs[Keys.RECENT_EMOJIS]
+            ?.split("\u001F")
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+    }
+
+    val customStickers: Flow<List<CustomStickerRecord>> = safeData.map { prefs ->
+        val raw = prefs[Keys.CUSTOM_STICKERS_JSON] ?: return@map emptyList()
+        runCatching {
+            stickerPrefsJson.decodeFromString<List<CustomStickerRecord>>(raw)
+        }.getOrElse { emptyList() }
+    }
+
+    val useVybIntegratedKeyboard: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.USE_VYB_INTEGRATED_KEYBOARD] ?: true
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -380,6 +419,51 @@ class PreferencesStore(private val context: Context) {
     suspend fun setSelectedVoiceEffect(effect: VoiceEffectId) {
         context.vybDataStore.edit { prefs ->
             prefs[Keys.SELECTED_VOICE_EFFECT] = effect.id
+        }
+    }
+
+    suspend fun recordRecentEmoji(emoji: String) {
+        val clean = emoji.trim()
+        if (clean.isEmpty()) return
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_EMOJIS]
+                ?.split("\u001F")
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val updated = (listOf(clean) + current.filterNot { it == clean }).take(32)
+            prefs[Keys.RECENT_EMOJIS] = updated.joinToString("\u001F")
+        }
+    }
+
+    suspend fun saveCustomSticker(record: CustomStickerRecord) {
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_STICKERS_JSON]
+                ?.let { raw ->
+                    runCatching { stickerPrefsJson.decodeFromString<List<CustomStickerRecord>>(raw) }
+                        .getOrNull()
+                }
+                .orEmpty()
+            val updated = (listOf(record) + current.filterNot { it.id == record.id }).take(48)
+            prefs[Keys.CUSTOM_STICKERS_JSON] = stickerPrefsJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun deleteCustomSticker(stickerId: String) {
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_STICKERS_JSON]
+                ?.let { raw ->
+                    runCatching { stickerPrefsJson.decodeFromString<List<CustomStickerRecord>>(raw) }
+                        .getOrNull()
+                }
+                .orEmpty()
+            val updated = current.filterNot { it.id == stickerId }
+            prefs[Keys.CUSTOM_STICKERS_JSON] = stickerPrefsJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun setUseVybIntegratedKeyboard(enabled: Boolean) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.USE_VYB_INTEGRATED_KEYBOARD] = enabled
         }
     }
 }

@@ -25,9 +25,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -870,6 +872,26 @@ private fun StrategistResultContent(
     }
 }
 
+internal fun resolveStrategistOptionAccent(
+    tipo: String,
+    index: Int,
+    isDark: Boolean
+): Color {
+    val normalized = tipo.trim().lowercase()
+    return when (normalized) {
+        "desapego" -> if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)   // Luminous Teal
+        "inversion" -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)  // Warm Amber
+        "limite" -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)     // Soft Amethyst
+        else -> when (index % 5) {
+            0 -> if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)        // Luminous Teal
+            1 -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)        // Warm Amber
+            2 -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)        // Soft Amethyst
+            3 -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)        // Vibrant Emerald
+            else -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)     // Soft Coral
+        }
+    }
+}
+
 @Composable
 private fun StrategistOptionCard(
     option: StrategistOption,
@@ -877,13 +899,11 @@ private fun StrategistOptionCard(
     onSelect: () -> Unit
 ) {
     val vybColors = LocalVybColors.current
-    val optionAccent = when (option.tipo) {
-        "desapego" -> MaterialTheme.colorScheme.primary
-        "inversion" -> MaterialTheme.colorScheme.secondary
-        else -> MaterialTheme.colorScheme.tertiary
+    val optionAccent = remember(option.tipo, index, vybColors.isDark) {
+        resolveStrategistOptionAccent(option.tipo, index, vybColors.isDark)
     }
     val cardBg = if (vybColors.isDark) {
-        vybColors.tileSurface.copy(alpha = 0.84f)
+        vybColors.tileSurface.copy(alpha = 0.88f)
     } else {
         MaterialTheme.colorScheme.surface
     }
@@ -892,8 +912,8 @@ private fun StrategistOptionCard(
         shape = RoundedCornerShape(20.dp),
         color = cardBg,
         border = BorderStroke(
-            width = 0.9.dp,
-            color = optionAccent.copy(alpha = if (vybColors.isDark) 0.34f else 0.26f)
+            width = 1.dp,
+            color = optionAccent.copy(alpha = if (vybColors.isDark) 0.42f else 0.30f)
         ),
         tonalElevation = if (vybColors.isDark) 1.dp else 2.dp,
         modifier = Modifier
@@ -902,122 +922,139 @@ private fun StrategistOptionCard(
             .clickable(onClick = onSelect)
             .testTag("strategist_option_card_${option.tipo}_$index")
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            // Top row: Tactical pill badge (left) + "Usar" action pill (right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = optionAccent.copy(alpha = if (vybColors.isDark) 0.18f else 0.11f),
-                    border = BorderStroke(0.75.dp, optionAccent.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        when (option.tipo) {
-                            "desapego" -> ChessKnightIcon(
-                                strokeColor = optionAccent,
-                                strokeWidthDp = 1.6f,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            "inversion" -> TacticalCrosshairIcon(
-                                tint = optionAccent,
-                                strokeWidthDp = 1.6f,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            else -> TacticalShieldIcon(
-                                tint = optionAccent,
-                                strokeWidthDp = 1.6f,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = option.enfoque,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.75.sp
-                            ),
-                            color = optionAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // Explicit "Usar" button with >= 48.dp touch area
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .widthIn(min = 64.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onSelect)
-                        .testTag("strategist_use_button_${option.tipo}"),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(vybColors.accentBrush)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = stringResource(R.string.strategist_use_button),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-
-            // Suggested human reply text
-            Text(
-                text = option.respuesta,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 21.5.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = MaterialTheme.colorScheme.onSurface
+            // Left vertical unique color accent bar for instant visual distinction
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(optionAccent.copy(alpha = if (vybColors.isDark) 0.92f else 0.85f))
             )
 
-            // 1-line strategy note
-            if (option.estrategia.isNotBlank()) {
-                val strategyPrefix = stringResource(R.string.strategist_strategy_prefix)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                // Top row: Unique colored Tactical pill badge (left) + "Usar" action pill (right)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = optionAccent.copy(alpha = if (vybColors.isDark) 0.16f else 0.11f),
+                        border = BorderStroke(0.8.dp, optionAccent.copy(alpha = if (vybColors.isDark) 0.44f else 0.36f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when (option.tipo) {
+                                "desapego" -> ChessKnightIcon(
+                                    strokeColor = optionAccent,
+                                    strokeWidthDp = 1.6f,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                "inversion" -> TacticalCrosshairIcon(
+                                    tint = optionAccent,
+                                    strokeWidthDp = 1.6f,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                else -> TacticalShieldIcon(
+                                    tint = optionAccent,
+                                    strokeWidthDp = 1.6f,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = option.enfoque,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.75.sp
+                                ),
+                                color = optionAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Explicit "Usar" button with >= 48.dp touch area and subtle strategy color identity
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .widthIn(min = 64.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onSelect)
+                            .testTag("strategist_use_button_${option.tipo}"),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = optionAccent.copy(alpha = if (vybColors.isDark) 0.22f else 0.14f),
+                            border = BorderStroke(0.9.dp, optionAccent.copy(alpha = if (vybColors.isDark) 0.58f else 0.45f))
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.strategist_use_button),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (vybColors.isDark) optionAccent else optionAccent
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Suggested human reply text
                 Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                fontWeight = FontWeight.Bold,
-                                color = optionAccent
-                            )
-                        ) {
-                            append("$strategyPrefix ")
-                        }
-                        withStyle(
-                            SpanStyle(
-                                color = vybColors.secondaryText
-                            )
-                        ) {
-                            append(option.estrategia)
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        lineHeight = 17.5.sp
-                    )
+                    text = option.respuesta,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 21.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+
+                // 1-line strategy note
+                if (option.estrategia.isNotBlank()) {
+                    val strategyPrefix = stringResource(R.string.strategist_strategy_prefix)
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    fontWeight = FontWeight.Bold,
+                                    color = optionAccent
+                                )
+                            ) {
+                                append("$strategyPrefix ")
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    color = vybColors.secondaryText
+                                )
+                            ) {
+                                append(option.estrategia)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            lineHeight = 17.5.sp
+                        )
+                    )
+                }
             }
         }
     }
