@@ -71,15 +71,15 @@ val SinpeEmeraldBright = VybSageGreen
 val SinpeEmeraldTintLight = VybSageTintLight
 val SinpeEmeraldTintDark = VybSageTintDark
 
-// Light Mode Cool-Tinted Editorial Surfaces & High-Contrast Ink (#F1F5FC canvas, #FAFCFF surface, #0F172A ink)
-val LightCanvas = Color(0xFFF1F5FC)
-val LightChatCanvas = Color(0xFFEDF2FA)
-val LightSurface = Color(0xFFFAFCFF)
-val LightSubtleSurface = Color(0xFFF5F8FE)
-val LightNestedSurface = Color(0xFFEAF0FA)
-val LightSurfaceVariant = Color(0xFFE6EEFA)
-val LightBorder = Color(0xFFC8D5EC)
-val LightIncomingBubbleBorder = Color(0xFFC8D5EC)
+// Light Mode Clean Editorial Surfaces & High-Contrast Ink (#F6F7FB canvas, #FFFFFF cards, #111827 ink)
+val LightCanvas = Color(0xFFF6F7FB)
+val LightChatCanvas = Color(0xFFF2F4F9)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSubtleSurface = Color(0xFFF8F9FC)
+val LightNestedSurface = Color(0xFFEEF0F6)
+val LightSurfaceVariant = Color(0xFFE4E8F1)
+val LightBorder = Color(0xFFD8DEE9)
+val LightIncomingBubbleBorder = Color(0xFFD5DCE8)
 val LightTextPrimary = Color(0xFF0F172A)
 val LightTextSecondary = Color(0xFF475569)
 

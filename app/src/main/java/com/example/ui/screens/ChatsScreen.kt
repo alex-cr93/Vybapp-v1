@@ -277,13 +277,11 @@ import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.MessageUnlockEvaluator
 import com.example.core.PermissionDenialBottomSheet
-import com.example.core.PcmVoiceRecorderSession
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
 import com.example.core.PreferencesStore
-import com.example.core.VoiceEffectProfile
-import com.example.core.VoiceModulatorEngine
 import com.example.core.VoicePlaybackManager
+import com.example.core.VoiceRecorderSession
 import com.example.core.formatVoiceDuration
 import com.example.core.nextVoicePlaybackSpeed
 import com.example.reactions.ReactionBadgesView
@@ -314,8 +312,6 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.StarredMessagesSheet
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.resolveVisibleUserStatus
-import com.example.ui.components.VoiceEffectLiquidGlassPicker
-import com.example.ui.components.VoiceEffectToggleButton
 import com.example.ui.components.VoiceNoteWaveform
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
@@ -930,24 +926,24 @@ private fun ChatListView(
                 .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(
-                start = if (vybColors.isDark) 0.dp else 12.dp,
-                end = if (vybColors.isDark) 0.dp else 12.dp,
-                top = 8.dp,
+                start = 0.dp,
+                end = 0.dp,
+                top = 6.dp,
                 bottom = 156.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(if (vybColors.isDark) 0.dp else 8.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             when (val state = chatsState) {
                     UiState.Loading -> {
                         item {
-                            Box(modifier = Modifier.padding(horizontal = if (vybColors.isDark) 16.dp else 4.dp, vertical = 8.dp)) {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 ChatListShimmerSkeleton()
                             }
                         }
                     }
                     is UiState.Error -> {
                         item {
-                            Box(modifier = Modifier.padding(horizontal = if (vybColors.isDark) 16.dp else 4.dp, vertical = 12.dp)) {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                 EmptyStateView(
                                     title = "Error al cargar chats",
                                     subtitle = state.message
@@ -958,7 +954,7 @@ private fun ChatListView(
                     is UiState.Success -> {
                         if (state.data.isEmpty()) {
                             item {
-                                Box(modifier = Modifier.padding(horizontal = if (vybColors.isDark) 16.dp else 4.dp, vertical = 12.dp)) {
+                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                     EmptyStateView(
                                         title = if (searchQuery.isNotBlank()) {
                                             "Sin coincidencias"
@@ -1026,43 +1022,16 @@ private fun ChatListView(
 
                                 val rowContainerColor = when {
                                     isSelected -> MaterialTheme.colorScheme.primary.copy(
-                                        alpha = if (vybColors.isDark) 0.16f else 0.12f
+                                        alpha = if (vybColors.isDark) 0.16f else 0.10f
                                     )
-                                    !vybColors.isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
                                     else -> Color.Transparent
                                 }
-                                val lightGlassCardShape = RoundedCornerShape(20.dp)
 
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .then(
-                                                if (!vybColors.isDark) {
-                                                    Modifier
-                                                        .clip(lightGlassCardShape)
-                                                        .background(rowContainerColor)
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                colors = listOf(
-                                                                    Color.White.copy(alpha = 0.62f),
-                                                                    Color.Transparent
-                                                                )
-                                                            )
-                                                        )
-                                                        .border(
-                                                            width = 1.dp,
-                                                            color = if (isSelected) {
-                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
-                                                            } else {
-                                                                MaterialTheme.colorScheme.outlineVariant
-                                                            },
-                                                            shape = lightGlassCardShape
-                                                        )
-                                                } else {
-                                                    Modifier.background(rowContainerColor)
-                                                }
-                                            )
+                                            .background(rowContainerColor)
                                             .combinedClickable(
                                                 onClick = { chatViewModel.openChat(chat.id, readReceiptsEnabled) },
                                                 onLongClick = {
@@ -1075,10 +1044,7 @@ private fun ChatListView(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(
-                                                    horizontal = if (vybColors.isDark) 16.dp else 14.dp,
-                                                    vertical = 12.dp
-                                                ),
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             val peerHasActiveStory = peerUid != null && peerUid in activeStoryAuthorIds
@@ -1252,11 +1218,13 @@ private fun ChatListView(
                                         }
                                     }
                                     }
-                                    if (vybColors.isDark && index < orderedChats.lastIndex) {
+                                    if (index < orderedChats.lastIndex) {
                                         HorizontalDivider(
                                             modifier = Modifier.padding(start = 82.dp, end = 16.dp),
                                             thickness = 0.75.dp,
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                                alpha = if (vybColors.isDark) 0.30f else 0.62f
+                                            )
                                         )
                                     }
                                 }
@@ -1701,14 +1669,9 @@ private fun ChatRoomScreen(
 
     var voiceStage by remember { mutableStateOf(VoiceDraftStage.IDLE) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
-    var rawVoiceWavFile by remember(chat.id) { mutableStateOf<File?>(null) }
-    var previewAudioFile by remember(chat.id) { mutableStateOf<File?>(null) }
-    var previewDurationSec by remember(chat.id) { mutableIntStateOf(0) }
-    var selectedVoiceEffect by remember(chat.id) { mutableStateOf(VoiceEffectProfile.NORMAL) }
-    var showVoiceEffectPicker by remember(chat.id) { mutableStateOf(false) }
-    var isProcessingVoiceEffect by remember(chat.id) { mutableStateOf(false) }
-    var voiceEffectJob by remember(chat.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val recorderSession = remember(context) { PcmVoiceRecorderSession(context.applicationContext) }
+    var previewAudioFile by remember { mutableStateOf<File?>(null) }
+    var previewDurationSec by remember { mutableIntStateOf(0) }
+    val recorderSession = remember(context) { VoiceRecorderSession(context.applicationContext) }
     val playbackManager = remember { VoicePlaybackManager() }
     var activePlaybackKey by remember { mutableStateOf<String?>(null) }
     var playbackProgress by remember { mutableFloatStateOf(0f) }
@@ -1718,36 +1681,9 @@ private fun ChatRoomScreen(
 
     val canDeleteChat = currentUser.userId in chat.participantUids
 
-    fun cleanupVoiceDraftFiles(resetEffect: Boolean = true) {
-        voiceEffectJob?.cancel()
-        voiceEffectJob = null
-        isProcessingVoiceEffect = false
-        if (activePlaybackKey == "__preview__") {
-            playbackManager.stop()
-            activePlaybackKey = null
-            playbackProgress = 0f
-            playbackPositionSec = 0
-        }
-        val oldPreview = previewAudioFile
-        val oldRaw = rawVoiceWavFile
-        previewAudioFile = null
-        rawVoiceWavFile = null
-        previewDurationSec = 0
-        showVoiceEffectPicker = false
-        if (resetEffect) {
-            selectedVoiceEffect = VoiceEffectProfile.NORMAL
-        }
-        runCatching { oldPreview?.delete() }
-        if (oldRaw != null && oldRaw.absolutePath != oldPreview?.absolutePath) {
-            runCatching { oldRaw.delete() }
-        }
-    }
-
     fun startRecordingSession() {
-        cleanupVoiceDraftFiles(resetEffect = false)
         playbackManager.stop()
         activePlaybackKey = null
-        showVoiceEffectPicker = false
         if (recorderSession.start().isSuccess) {
             recordingSeconds = 0
             voiceStage = VoiceDraftStage.RECORDING
@@ -1756,89 +1692,12 @@ private fun ChatRoomScreen(
         }
     }
 
-    fun applyVoiceEffectToDraft(
-        profile: VoiceEffectProfile,
-        autoPlayAfter: Boolean
-    ) {
-        val baseWav = rawVoiceWavFile ?: return
-        selectedVoiceEffect = profile
-        if (activePlaybackKey == "__preview__") {
-            playbackManager.stop()
-            activePlaybackKey = null
-            playbackProgress = 0f
-            playbackPositionSec = 0
-        }
-        voiceEffectJob?.cancel()
-        voiceEffectJob = scope.launch {
-            isProcessingVoiceEffect = true
-            try {
-                val voiceDir = File(context.cacheDir, "voice").apply { mkdirs() }
-                val targetFile = File(voiceDir, "vyb_voice_${profile.id}_${System.currentTimeMillis()}.m4a")
-                val result = VoiceModulatorEngine.processWavToM4a(
-                    sourceWavFile = baseWav,
-                    outputM4aFile = targetFile,
-                    profile = profile
-                )
-                if (result.isSuccess) {
-                    val rendered = result.getOrThrow()
-                    val previousPreview = previewAudioFile
-                    previewAudioFile = rendered
-                    if (previousPreview != null &&
-                        previousPreview.absolutePath != rendered.absolutePath &&
-                        previousPreview.absolutePath != baseWav.absolutePath
-                    ) {
-                        runCatching { previousPreview.delete() }
-                    }
-                    if (autoPlayAfter && voiceStage == VoiceDraftStage.PREVIEW) {
-                        playbackManager.play(
-                            key = "__preview__",
-                            file = rendered,
-                            initialSeekFraction = 0f,
-                            playbackSpeed = voicePlaybackSpeed,
-                            onPreparedDurationMs = { _ ->
-                                playbackPositionSec = 0
-                            },
-                            onCompleted = {
-                                activePlaybackKey = null
-                                playbackProgress = 0f
-                                playbackPositionSec = 0
-                            },
-                            onError = { msg ->
-                                activePlaybackKey = null
-                                playbackProgress = 0f
-                                playbackPositionSec = 0
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                        if (playbackManager.activeKey == "__preview__") {
-                            activePlaybackKey = "__preview__"
-                            playbackProgress = 0f
-                        }
-                    }
-                } else {
-                    Toast.makeText(
-                        context,
-                        result.exceptionOrNull()?.localizedMessage ?: "No se pudo aplicar el efecto de voz.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } finally {
-                isProcessingVoiceEffect = false
-            }
-        }
-    }
-
     fun finishRecordingToPreview() {
         val result = recorderSession.stopAndFinalize()
         if (result != null) {
-            rawVoiceWavFile = result.first
             previewAudioFile = result.first
             previewDurationSec = result.second
             voiceStage = VoiceDraftStage.PREVIEW
-            applyVoiceEffectToDraft(
-                profile = selectedVoiceEffect,
-                autoPlayAfter = selectedVoiceEffect != VoiceEffectProfile.NORMAL
-            )
         } else {
             voiceStage = VoiceDraftStage.IDLE
             Toast.makeText(context, "La grabación fue muy corta o no se guardó.", Toast.LENGTH_SHORT).show()
@@ -1949,11 +1808,9 @@ private fun ChatRoomScreen(
     DisposableEffect(chat.id) {
         onDispose {
             reactionBarController.dismiss()
-            voiceEffectJob?.cancel()
             recorderSession.cancel()
             playbackManager.stop()
             runCatching { previewAudioFile?.delete() }
-            runCatching { rawVoiceWavFile?.delete() }
         }
     }
 
@@ -4086,34 +3943,6 @@ private fun ChatRoomScreen(
             )
         }
 
-        // Compact Liquid Glass 9-profile Voice Modulator picker above composer or voice preview bar
-        AnimatedVisibility(
-            visible = showVoiceEffectPicker &&
-                pendingMediaUri == null &&
-                editingMessage == null &&
-                voiceStage != VoiceDraftStage.RECORDING,
-            enter = fadeIn(tween(160)) + slideInVertically { it / 3 } + expandVertically(
-                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
-            ),
-            exit = fadeOut(tween(120)) + shrinkVertically()
-        ) {
-            VoiceEffectLiquidGlassPicker(
-                selectedProfile = selectedVoiceEffect,
-                isProcessing = isProcessingVoiceEffect,
-                isPreviewMode = voiceStage == VoiceDraftStage.PREVIEW,
-                onSelectProfile = { profile ->
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (voiceStage == VoiceDraftStage.PREVIEW && rawVoiceWavFile != null) {
-                        applyVoiceEffectToDraft(profile = profile, autoPlayAfter = true)
-                    } else {
-                        selectedVoiceEffect = profile
-                        showVoiceEffectPicker = false
-                    }
-                },
-                onClose = { showVoiceEffectPicker = false }
-            )
-        }
-
         // Active pre-typing mode banner (Mensaje con llave armed before typing)
         AnimatedVisibility(
             visible = armedComposeUnlockConfig != null && editingMessage == null && pendingMediaUri == null && voiceStage == VoiceDraftStage.IDLE,
@@ -4422,7 +4251,6 @@ private fun ChatRoomScreen(
                             showAttachmentSheet = false
                             showBombTimerPicker = false
                             showSendQuickMenu = false
-                            showVoiceEffectPicker = false
                             val granted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
@@ -4436,9 +4264,6 @@ private fun ChatRoomScreen(
                         LaunchedEffect(messageDraft.isBlank()) {
                             if (messageDraft.isBlank() && showSendQuickMenu) {
                                 showSendQuickMenu = false
-                            }
-                            if (messageDraft.isNotBlank() && showVoiceEffectPicker) {
-                                showVoiceEffectPicker = false
                             }
                         }
                         Box(contentAlignment = Alignment.Center) {
@@ -4490,45 +4315,26 @@ private fun ChatRoomScreen(
                                             )
                                         }
                                     } else {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            VoiceEffectToggleButton(
-                                                selectedProfile = selectedVoiceEffect,
-                                                isExpanded = showVoiceEffectPicker,
-                                                isProcessing = false,
-                                                enabled = true,
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    showBombTimerPicker = false
-                                                    showAttachmentSheet = false
-                                                    showSendQuickMenu = false
-                                                    showVoiceEffectPicker = !showVoiceEffectPicker
-                                                },
-                                                testTagName = "chat_voice_effect_pre_button"
-                                            )
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .clip(CircleShape)
-                                                    .background(vybColors.accentBrush)
-                                                    .combinedClickable(
-                                                        onClick = startVoiceNoteWithPermission,
-                                                        onLongClick = {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            startVoiceNoteWithPermission()
-                                                        }
-                                                    )
-                                                    .testTag("chat_mic_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.Mic,
-                                                    contentDescription = "Grabar nota de voz",
-                                                    tint = Color.White
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(vybColors.accentBrush)
+                                                .combinedClickable(
+                                                    onClick = startVoiceNoteWithPermission,
+                                                    onLongClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        startVoiceNoteWithPermission()
+                                                    }
                                                 )
-                                            }
+                                                .testTag("chat_mic_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Mic,
+                                                contentDescription = "Grabar nota de voz",
+                                                tint = Color.White
+                                            )
                                         }
                                     }
                                 }
@@ -4583,15 +4389,9 @@ private fun ChatRoomScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (selectedVoiceEffect != VoiceEffectProfile.NORMAL) {
-                                        "Grabando · ${selectedVoiceEffect.shortLabel}"
-                                    } else {
-                                        "Grabando nota de voz..."
-                                    },
+                                    text = "Grabando nota de voz...",
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = "${formatVoiceDuration(recordingSeconds)} / 2:00",
@@ -4602,7 +4402,6 @@ private fun ChatRoomScreen(
                             IconButton(
                                 onClick = {
                                     recorderSession.cancel()
-                                    cleanupVoiceDraftFiles(resetEffect = false)
                                     voiceStage = VoiceDraftStage.IDLE
                                 },
                                 modifier = Modifier
@@ -4658,24 +4457,16 @@ private fun ChatRoomScreen(
                                         toggleAudioPlayback("__preview__", previewFile)
                                     }
                                 },
-                                enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
+                                enabled = previewFile != null && !isSendingAudio,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("voice_preview_play_button")
                             ) {
-                                if (isProcessingVoiceEffect) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                        contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -4683,23 +4474,11 @@ private fun ChatRoomScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val previewHeaderText = when {
-                                        isProcessingVoiceEffect -> "Aplicando ${selectedVoiceEffect.shortLabel}..."
-                                        selectedBombSec != null && selectedVoiceEffect != VoiceEffectProfile.NORMAL ->
-                                            "${selectedVoiceEffect.shortLabel} · Bomba ${selectedBombSec}s"
-                                        selectedBombSec != null -> "Vista previa · Bomba ${selectedBombSec}s"
-                                        selectedVoiceEffect != VoiceEffectProfile.NORMAL -> "Voz: ${selectedVoiceEffect.shortLabel}"
-                                        else -> "Vista previa"
-                                    }
                                     Text(
-                                        text = previewHeaderText,
+                                        text = if (selectedBombSec != null) "Vista previa · Bomba ${selectedBombSec}s" else "Vista previa",
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = if (isPreviewPlaying) {
                                             "${formatVoiceDuration(playbackPositionSec)} / ${formatVoiceDuration(previewDurationSec)}"
@@ -4721,31 +4500,26 @@ private fun ChatRoomScreen(
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                                     },
                                     onSeek = { fraction ->
-                                        if (previewFile != null && !isProcessingVoiceEffect) {
+                                        if (previewFile != null) {
                                             seekAudioPlayback("__preview__", previewFile, fraction)
                                         }
                                     },
-                                    barCount = 24,
+                                    barCount = 28,
                                     touchHeight = 48.dp,
                                     visualHeight = 22.dp,
-                                    enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
+                                    enabled = previewFile != null && !isSendingAudio,
                                     modifier = Modifier.testTag("voice_preview_waveform")
                                 )
                             }
-                            VoiceEffectToggleButton(
-                                selectedProfile = selectedVoiceEffect,
-                                isExpanded = showVoiceEffectPicker,
-                                isProcessing = isProcessingVoiceEffect,
-                                enabled = !isSendingAudio,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showVoiceEffectPicker = !showVoiceEffectPicker
-                                },
-                                testTagName = "voice_preview_effect_button"
-                            )
                             IconButton(
                                 onClick = {
-                                    cleanupVoiceDraftFiles(resetEffect = true)
+                                    if (isPreviewPlaying) {
+                                        playbackManager.stop()
+                                        activePlaybackKey = null
+                                    }
+                                    runCatching { previewAudioFile?.delete() }
+                                    previewAudioFile = null
+                                    previewDurationSec = 0
                                     voiceStage = VoiceDraftStage.IDLE
                                 },
                                 enabled = !isSendingAudio,
@@ -4761,14 +4535,12 @@ private fun ChatRoomScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    if (previewFile != null && !isSendingAudio && !isProcessingVoiceEffect) {
+                                    if (previewFile != null && !isSendingAudio) {
                                         if (isPreviewPlaying) {
                                             playbackManager.stop()
                                             activePlaybackKey = null
                                         }
-                                        showVoiceEffectPicker = false
                                         val bomb = selectedBombSec
-                                        val rawToClean = rawVoiceWavFile
                                         requestScrollToBottomAfterSend()
                                         chatViewModel.sendVoiceMessage(
                                             chat = chat,
@@ -4778,14 +4550,14 @@ private fun ChatRoomScreen(
                                             bombDurationSec = bomb,
                                             onSent = {
                                                 selectedBombSec = null
-                                                runCatching { rawToClean?.delete() }
-                                                cleanupVoiceDraftFiles(resetEffect = true)
+                                                previewAudioFile = null
+                                                previewDurationSec = 0
                                                 voiceStage = VoiceDraftStage.IDLE
                                             }
                                         )
                                     }
                                 },
-                                enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
+                                enabled = previewFile != null && !isSendingAudio,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)

@@ -2,9 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -90,7 +88,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -161,10 +158,6 @@ fun AuthScreen(
         }
     }
 
-    val backdropPrimary = MaterialTheme.colorScheme.primary
-    val backdropTertiary = MaterialTheme.colorScheme.tertiary
-    val backdropIsDark = vybColors.isDark
-
     Surface(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -173,20 +166,17 @@ fun AuthScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithCache {
-                    val glowBrush = Brush.radialGradient(
+                .background(
+                    Brush.radialGradient(
                         colors = listOf(
-                            backdropPrimary.copy(alpha = if (backdropIsDark) 0.16f else 0.09f),
-                            backdropTertiary.copy(alpha = if (backdropIsDark) 0.08f else 0.045f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.16f else 0.10f),
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = if (vybColors.isDark) 0.08f else 0.05f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.5f, size.height * 0.16f),
-                        radius = maxOf(size.width, size.height) * 0.72f
+                        center = Offset(540f, 260f),
+                        radius = 960f
                     )
-                    onDrawBehind {
-                        drawRect(brush = glowBrush)
-                    }
-                }
+                )
                 .safeDrawingPadding()
                 .imePadding(),
             contentAlignment = Alignment.Center
@@ -231,9 +221,9 @@ fun AuthScreen(
                 // Translucent glass capsule tabs: Iniciar sesión | Crear cuenta
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = if (vybColors.isDark) vybColors.glassSurface else MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (vybColors.isDark) vybColors.glassSurface else Color(0xFFE7ECF5),
                     border = BorderStroke(
-                        1.dp,
+                        0.9.dp,
                         if (vybColors.isDark) vybColors.glassBorderBrush
                         else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant)
                     ),
@@ -248,44 +238,31 @@ fun AuthScreen(
                             val pillColor by animateColorAsState(
                                 targetValue = when {
                                     active && vybColors.isDark -> vybColors.glassNavActivePill
-                                    active -> MaterialTheme.colorScheme.surface
+                                    active -> Color.White
                                     else -> Color.Transparent
                                 },
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                 label = "auth_tab_pill_$idx"
-                            )
-                            val pillBorderColor by animateColorAsState(
-                                targetValue = when {
-                                    active && vybColors.isDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                    active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
-                                    else -> Color.Transparent
-                                },
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                label = "auth_tab_border_$idx"
-                            )
-                            val tabTextColor by animateColorAsState(
-                                targetValue = when {
-                                    active && vybColors.isDark -> MaterialTheme.colorScheme.primary
-                                    active -> vybColors.linkAccent
-                                    else -> vybColors.secondaryText
-                                },
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                label = "auth_tab_text_$idx"
                             )
                             Surface(
                                 shape = RoundedCornerShape(17.dp),
                                 color = pillColor,
-                                shadowElevation = 0.dp,
-                                border = BorderStroke(1.dp, pillBorderColor),
+                                shadowElevation = if (active && !vybColors.isDark) 2.dp else 0.dp,
+                                border = if (active) {
+                                    BorderStroke(
+                                        0.9.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.45f else 0.30f)
+                                    )
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(17.dp))
                                     .clickable {
-                                        if (selectedTab != idx) {
-                                            selectedTab = idx
-                                            authViewModel.clearMessages()
-                                        }
+                                        selectedTab = idx
+                                        authViewModel.clearMessages()
                                     }
                                     .testTag("auth_tab_$idx")
                             ) {
@@ -297,7 +274,11 @@ fun AuthScreen(
                                         text = label,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                        color = tabTextColor
+                                        color = if (active) {
+                                            if (vybColors.isDark) MaterialTheme.colorScheme.primary else vybColors.linkAccent
+                                        } else {
+                                            vybColors.secondaryText
+                                        }
                                     )
                                 }
                             }
@@ -309,64 +290,43 @@ fun AuthScreen(
 
                 Card(
                     shape = RoundedCornerShape(26.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (vybColors.isDark) vybColors.glassCardSurface else MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = if (vybColors.isDark) vybColors.cardElevationDp else 0.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (vybColors.isDark) vybColors.glassBorderBrush
-                        else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant)
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = vybColors.glassCardSurface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
+                    border = BorderStroke(0.9.dp, vybColors.glassBorderBrush),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize(
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                            )
-                            .padding(20.dp)
-                    ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = if (selectedTab == 0) "Bienvenido de nuevo" else "Crea tu cuenta VYB",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (selectedTab == 0) {
+                                "Entra con tu correo, @usuario o teléfono (+506) y tu contraseña."
+                            } else {
+                                "Empieza en segundos con Google o crea tu acceso con correo y contraseña."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = vybColors.secondaryText
+                        )
+
+                        Spacer(Modifier.height(18.dp))
+
                         AnimatedContent(
                             targetState = selectedTab,
                             transitionSpec = {
-                                fadeIn(
-                                    animationSpec = tween(
-                                        durationMillis = 180,
-                                        delayMillis = 40,
-                                        easing = FastOutSlowInEasing
-                                    )
-                                ) togetherWith fadeOut(
-                                    animationSpec = tween(
-                                        durationMillis = 120,
-                                        easing = FastOutSlowInEasing
-                                    )
-                                ) using SizeTransform(clip = false)
+                                val direction = if (targetState > initialState) 1 else -1
+                                (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { direction * it / 14 } +
+                                    scaleIn(initialScale = 0.985f, animationSpec = tween(200))) togetherWith
+                                    (fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                        slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -direction * it / 18 })
                             },
                             label = "auth_tab_content"
                         ) { tab ->
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = if (tab == 0) "Bienvenido de nuevo" else "Crea tu cuenta VYB",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = if (tab == 0) {
-                                        "Entra con tu correo, @usuario o teléfono (+506) y tu contraseña."
-                                    } else {
-                                        "Empieza en segundos con Google o crea tu acceso con correo y contraseña."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText
-                                )
-
-                                Spacer(Modifier.height(18.dp))
-
-                                if (tab == 0) {
+                            if (tab == 0) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     OutlinedTextField(
                                         value = uiState.identifierInput,
@@ -914,7 +874,6 @@ fun AuthScreen(
                                         testTag = "register_email_submit_button"
                                     )
                                 }
-                            }
                             }
                         }
 
