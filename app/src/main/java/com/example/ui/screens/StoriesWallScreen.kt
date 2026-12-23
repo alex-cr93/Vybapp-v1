@@ -97,6 +97,7 @@ import com.example.data.model.Story
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.StoriesWallShimmerSkeleton
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.formatRelativeTime
 import com.example.ui.theme.LocalVybColors
@@ -327,8 +328,8 @@ fun StoriesWallScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(vybColors.tileSurface)
-                                    .border(1.dp, vybColors.hairlineBorder, CircleShape)
+                                    .background(vybColors.glassSurface)
+                                    .border(0.9.dp, vybColors.glassBorderBrush, CircleShape)
                                     .testTag("stories_wall_search_toggle")
                             ) {
                                 Icon(
@@ -382,13 +383,9 @@ fun StoriesWallScreen(
                             shape = RoundedCornerShape(16.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = vybColors.hairlineBorder,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface.copy(
-                                    alpha = if (vybColors.isDark) 0.92f else 0.98f
-                                ),
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(
-                                    alpha = if (vybColors.isDark) 0.86f else 0.94f
-                                )
+                                unfocusedBorderColor = vybColors.glassBorderHighlight,
+                                focusedContainerColor = vybColors.glassSurface,
+                                unfocusedContainerColor = vybColors.glassSurface
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -420,11 +417,12 @@ fun StoriesWallScreen(
                     UiState.Loading -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                            contentAlignment = Alignment.TopCenter
                         ) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
+                            StoriesWallShimmerSkeleton(
+                                modifier = Modifier
+                                    .widthIn(max = if (isExpanded) 1080.dp else 720.dp)
+                                    .fillMaxWidth()
                             )
                         }
                     }
@@ -452,7 +450,7 @@ fun StoriesWallScreen(
                                 start = 14.dp,
                                 end = 14.dp,
                                 top = 12.dp,
-                                bottom = 112.dp
+                                bottom = 136.dp
                             ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalItemSpacing = 12.dp,
@@ -503,11 +501,9 @@ fun StoriesWallScreen(
                                     span = StaggeredGridItemSpan.FullLine
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surface.copy(
-                                            alpha = if (vybColors.isDark) 0.90f else 0.96f
-                                        ),
-                                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = vybColors.glassCardSurface,
+                                        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(top = 8.dp)
@@ -553,11 +549,9 @@ fun StoriesWallScreen(
                                     span = StaggeredGridItemSpan.FullLine
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surface.copy(
-                                            alpha = if (vybColors.isDark) 0.88f else 0.95f
-                                        ),
-                                        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = vybColors.glassCardSurface,
+                                        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(top = 6.dp)
@@ -697,12 +691,10 @@ private fun YourStoryMasonryCard(
 
     Surface(
         shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = vybColors.glassCardSurface,
         border = BorderStroke(
-            width = if (hasActiveStory) 1.5.dp else 1.dp,
-            brush = if (hasActiveStory) vybColors.horizontalAccentBrush else Brush.linearGradient(
-                listOf(vybColors.hairlineBorder, vybColors.hairlineBorder)
-            )
+            width = if (hasActiveStory) 1.5.dp else 0.9.dp,
+            brush = if (hasActiveStory) vybColors.horizontalAccentBrush else vybColors.glassBorderBrush
         ),
         tonalElevation = if (vybColors.isDark) 0.dp else 2.dp,
         shadowElevation = if (vybColors.isDark) 0.dp else 3.dp,
@@ -880,14 +872,10 @@ private fun ContactStoryMasonryCard(
 
     Surface(
         shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = vybColors.glassCardSurface,
         border = BorderStroke(
-            width = 1.dp,
-            color = if (vybColors.isDark) {
-                Color.White.copy(alpha = 0.10f)
-            } else {
-                vybColors.hairlineBorder
-            }
+            width = 0.9.dp,
+            brush = vybColors.glassBorderBrush
         ),
         tonalElevation = if (vybColors.isDark) 0.dp else 2.dp,
         shadowElevation = if (vybColors.isDark) 0.dp else 3.dp,
@@ -1016,6 +1004,22 @@ private fun ContactStoryMasonryCard(
                     )
                 }
             }
+
+            // Subtle bottom gradient scrim so quick-comment action stays legible on bright photos
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.42f)
+                            )
+                        )
+                    )
+            )
 
             // Quick comment button bottom-left (48dp touch target, sends straight to direct chat)
             IconButton(

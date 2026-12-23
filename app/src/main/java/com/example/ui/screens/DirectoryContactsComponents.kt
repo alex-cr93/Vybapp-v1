@@ -274,9 +274,9 @@ internal fun DeviceSyncBannerCard(
 ) {
     val vybColors = LocalVybColors.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = vybColors.nestedSurface,
-        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+        shape = RoundedCornerShape(20.dp),
+        color = vybColors.glassSurface,
+        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -376,13 +376,13 @@ internal fun VybRegisteredContactRow(
         UserRepository.stripAccents(item.agendaName) != UserRepository.stripAccents(item.displayName)
 
     Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = vybColors.glassCardSurface),
+        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+        elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onOpenChat)
             .testTag("vyb_contact_row_${item.uid}")
     ) {
@@ -467,9 +467,9 @@ internal fun DeviceInviteContactRow(
     val initial = contact.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = vybColors.nestedSurface,
-        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+        shape = RoundedCornerShape(18.dp),
+        color = vybColors.glassCardSurface,
+        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
         modifier = modifier
             .fillMaxWidth()
             .testTag("device_invite_row_${contact.canonicalPhoneKey}")
@@ -552,9 +552,9 @@ internal fun GlobalDirectoryResultCard(
 ) {
     val vybColors = LocalVybColors.current
     Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = vybColors.glassCardSurface),
+        border = BorderStroke(1.dp, vybColors.horizontalAccentBrush),
         modifier = modifier
             .fillMaxWidth()
             .testTag("global_directory_result_${entry.uid}")

@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -557,7 +556,7 @@ fun EspectroMemoryViewerDialog(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Eliminar recuerdo", fontWeight = FontWeight.Bold) },
             text = { Text("¿Deseas eliminar este recuerdo de tu Espectro VYB? Esta acción no se puede deshacer.") },
@@ -996,7 +995,7 @@ private fun EditSpectrumMemoryDialog(
     var visibility by remember(memory.id) { mutableStateOf(memory.resolvedVisibility()) }
     var chapter by remember(memory.id) { mutableStateOf(memory.chapterTitle.orEmpty()) }
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Editar recuerdo", fontWeight = FontWeight.Bold) },
         text = {

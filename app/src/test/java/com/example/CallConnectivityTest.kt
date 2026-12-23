@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.core.CloudflareTurnClient
 import com.example.core.WebRtcCallManager
 import com.example.data.repository.CallRepository
 import com.example.data.repository.IceCandidatePayload
@@ -142,7 +141,8 @@ class CallConnectivityTest {
     fun hasTurnServerAndDefaultStunFallback_detectsRelayAvailability() {
         val stunOnly = WebRtcCallManager.parseIceServerDescriptors("", "", "")
         assertFalse(WebRtcCallManager.hasTurnServer(stunOnly))
-        assertTrue(stunOnly.any { it.uri == "stun:stun.cloudflare.com:3478" })
+        assertTrue(stunOnly.any { it.uri == "stun:stun.l.google.com:19302" })
+        assertTrue(stunOnly.none { it.uri.contains("cloudflare", ignoreCase = true) })
 
         val withTurn = WebRtcCallManager.parseIceServerDescriptors(
             turnUrlsRaw = "turns:relay.example.com:443?transport=tcp",
@@ -188,157 +188,7 @@ class CallConnectivityTest {
     }
 
     @Test
-    fun parseCloudflareIceServersJson_parsesRealtimeTurnResponseAndMergesCleanly() {
-        val sampleResponse = """
-            {
-              "iceServers": [
-                {
-                  "urls": [
-                    "stun:stun.cloudflare.com:3478",
-                    "stun:stun.cloudflare.com:53"
-                  ]
-                },
-                {
-                  "urls": [
-                    "turn:turn.cloudflare.com:3478?transport=udp",
-                    "turn:turn.cloudflare.com:3478?transport=tcp",
-                    "turns:turn.cloudflare.com:443?transport=tcp"
-                  ],
-                  "username": "cf_ephemeral_user",
-                  "credential": "cf_ephemeral_pass"
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val parsed = CloudflareTurnClient.parseCloudflareIceServersJson(sampleResponse)
-        assertEquals(5, parsed.size)
-        assertTrue(WebRtcCallManager.hasTurnServer(parsed))
-        val turnRelays = parsed.filter { it.uri.startsWith("turn") }
-        assertEquals(3, turnRelays.size)
-        assertTrue(turnRelays.all { it.username == "cf_ephemeral_user" && it.credential == "cf_ephemeral_pass" })
-        assertTrue(parsed.filter { it.uri.startsWith("stun:") }.all { it.username == null && it.credential == null })
-
-        val base = WebRtcCallManager.parseIceServerDescriptors("", "", "")
-        val merged = WebRtcCallManager.mergeIceServerDescriptors(base, parsed)
-        assertTrue(WebRtcCallManager.hasTurnServer(merged))
-        assertEquals(1, merged.count { it.uri == "stun:stun.cloudflare.com:3478" })
-
-        assertTrue(CloudflareTurnClient.parseCloudflareIceServersJson("not-json").isEmpty())
-        assertTrue(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "", keyId = "key123", apiToken = "tok456"))
-        assertTrue(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "https://turn.example.workers.dev", keyId = "", apiToken = ""))
-        assertFalse(CloudflareTurnClient.isDynamicTurnConfigured(proxyUrl = "", keyId = "onlyKey", apiToken = ""))
-    }
-
-    @Test
-    fun cloudflareTurnHardening_buildsUserAgentPrioritizesDynamicTurnAndFiltersStaleStaticTurn() {
-        assertEquals("VYB-Android/1.3.1", CloudflareTurnClient.buildUserAgent("1.3.1"))
-        assertEquals("VYB-Android/1.3.1", CloudflareTurnClient.buildUserAgent("   "))
-
-        val baseWithStaleCloudflare = WebRtcCallManager.parseIceServerDescriptors(
-            turnUrlsRaw = "turn:turn.cloudflare.com:3478?transport=udp, turns:turn.cloudflare.com:443?transport=tcp",
-            turnUsername = "expired_static_user",
-            turnCredential = "expired_static_pass"
-        )
-        val freshDynamic = CloudflareTurnClient.parseCloudflareIceServersJson(
-            """
-            {
-              "iceServers": [
-                {
-                  "urls": [
-                    "turn:turn.cloudflare.com:3478?transport=udp",
-                    "turns:turn.cloudflare.com:443?transport=tcp"
-                  ],
-                  "username": "fresh_ephemeral_user",
-                  "credential": "fresh_ephemeral_pass"
-                }
-              ]
-            }
-            """.trimIndent()
-        )
-
-        val mergedSuccess = WebRtcCallManager.mergeIceServerDescriptors(
-            baseDescriptors = baseWithStaleCloudflare,
-            dynamicDescriptors = freshDynamic,
-            skipStaticCloudflareTurn = false
-        )
-        assertTrue(mergedSuccess.first().uri.startsWith("turn"))
-        assertEquals("fresh_ephemeral_user", mergedSuccess.first().username)
-        assertTrue(mergedSuccess.none { it.username == "expired_static_user" })
-        assertTrue(WebRtcCallManager.hasTurnServer(mergedSuccess))
-
-        val mergedOnAuthError = WebRtcCallManager.mergeIceServerDescriptors(
-            baseDescriptors = baseWithStaleCloudflare,
-            dynamicDescriptors = emptyList(),
-            skipStaticCloudflareTurn = true
-        )
-        assertTrue(mergedOnAuthError.none { it.uri.contains("turn.cloudflare.com", ignoreCase = true) })
-        assertFalse(WebRtcCallManager.hasTurnServer(mergedOnAuthError))
-
-        val authErrorMsg = CallViewModel.buildCallFailureMessage(
-            hasTurnConfigured = false,
-            turnAuthFailed = true
-        )
-        assertTrue(authErrorMsg.contains("Cloudflare", ignoreCase = true))
-        assertTrue(authErrorMsg.contains("token", ignoreCase = true))
-    }
-
-    @Test
-    fun meteredTurnSupport_detectsGetMethodParsesMeteredJsonAndPrioritizesStaticMetered() {
-        assertEquals(
-            "GET",
-            CloudflareTurnClient.resolveHttpMethod("https://vybapp.metered.live/api/v1/turn/credentials?apiKey=test123")
-        )
-        assertEquals(
-            "POST",
-            CloudflareTurnClient.resolveHttpMethod("https://rtc.live.cloudflare.com/v1/turn/keys/abc/credentials/generate-ice-servers")
-        )
-
-        val meteredJson = """
-            [
-              { "urls": "stun:stun.relay.metered.ca:80" },
-              { "urls": "turn:global.relay.metered.ca:80", "username": "m_user", "credential": "m_pass" },
-              { "urls": "turn:global.relay.metered.ca:80?transport=tcp", "username": "m_user", "credential": "m_pass" },
-              { "urls": "turn:global.relay.metered.ca:443", "username": "m_user", "credential": "m_pass" },
-              { "urls": "turns:global.relay.metered.ca:443?transport=tcp", "username": "m_user", "credential": "m_pass" }
-            ]
-        """.trimIndent()
-        val parsed = CloudflareTurnClient.parseCloudflareIceServersJson(meteredJson)
-        assertEquals(5, parsed.size)
-        assertTrue(WebRtcCallManager.hasTurnServer(parsed))
-        assertNull(parsed.first { it.uri.startsWith("stun:") }.username)
-        val turnRelays = parsed.filter { it.uri.startsWith("turn") }
-        assertEquals(4, turnRelays.size)
-        assertTrue(turnRelays.all { it.username == "m_user" && it.credential == "m_pass" })
-
-        assertTrue(
-            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
-                proxyUrl = "",
-                staticTurnUrls = "turn:global.relay.metered.ca:80,turns:global.relay.metered.ca:443?transport=tcp",
-                staticUsername = "m_user",
-                staticCredential = "m_pass"
-            )
-        )
-        assertFalse(
-            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
-                proxyUrl = "https://vybapp.metered.live/api/v1/turn/credentials?apiKey=test123",
-                staticTurnUrls = "turn:global.relay.metered.ca:80",
-                staticUsername = "m_user",
-                staticCredential = "m_pass"
-            )
-        )
-        assertFalse(
-            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
-                proxyUrl = "",
-                staticTurnUrls = "turn:turn.cloudflare.com:3478",
-                staticUsername = "cf_old",
-                staticCredential = "cf_old"
-            )
-        )
-    }
-
-    @Test
-    fun expressTurnSupport_normalizesBareHostPortAddsTcpFallbackAndSkipsCloudflare() {
+    fun expressTurnSupport_normalizesBareHostPortAndAddsTcpFallback() {
         val descriptors = WebRtcCallManager.parseIceServerDescriptors(
             turnUrlsRaw = "free.expressturn.com:3478",
             turnUsername = "et_user",
@@ -353,16 +203,205 @@ class CallConnectivityTest {
             turnEntries.map { it.uri }
         )
         assertTrue(turnEntries.all { it.username == "et_user" && it.credential == "et_pass" })
-        assertTrue(
-            CloudflareTurnClient.shouldPreferStaticNonCloudflareTurn(
-                proxyUrl = "",
-                staticTurnUrls = "free.expressturn.com:3478",
-                staticUsername = "et_user",
-                staticCredential = "et_pass"
+        assertTrue(WebRtcCallManager.hasTurnServer(descriptors))
+
+        val prioritized = WebRtcCallManager.prioritizeIceServers(descriptors)
+        assertEquals("turn:free.expressturn.com:3478?transport=tcp", prioritized[0].uri)
+        assertEquals("turn:free.expressturn.com:3478", prioritized[1].uri)
+        assertTrue(prioritized.drop(2).all { it.uri.startsWith("stun:") })
+    }
+
+    @Test
+    fun connectivitySwitchAndSignalingBackoff_handleWifiToCellularHandoffsCleanly() {
+        val wifi = com.example.core.NetworkStatusSnapshot(
+            isOnline = true,
+            transport = com.example.core.NetworkTransport.WIFI,
+            networkHandle = 101L
+        )
+        val lte = com.example.core.NetworkStatusSnapshot(
+            isOnline = true,
+            transport = com.example.core.NetworkTransport.CELLULAR,
+            networkHandle = 202L
+        )
+        val offline = com.example.core.NetworkStatusSnapshot(
+            isOnline = false,
+            transport = com.example.core.NetworkTransport.NONE,
+            networkHandle = 0L
+        )
+
+        assertFalse(com.example.core.ConnectivityObserver.didActiveNetworkSwitch(null, wifi))
+        assertFalse(com.example.core.ConnectivityObserver.didActiveNetworkSwitch(wifi, wifi))
+        assertFalse(com.example.core.ConnectivityObserver.didActiveNetworkSwitch(wifi, offline))
+        assertTrue(com.example.core.ConnectivityObserver.didActiveNetworkSwitch(wifi, lte))
+        assertTrue(com.example.core.ConnectivityObserver.didActiveNetworkSwitch(offline, lte))
+
+        assertEquals(
+            com.example.core.NetworkTransport.CELLULAR,
+            com.example.core.ConnectivityObserver.resolveTransport(
+                hasWifi = false,
+                hasCellular = true,
+                hasEthernet = false,
+                hasVpn = false,
+                hasInternet = true
             )
         )
+
+        var attempts = 0
+        val retryResult = kotlinx.coroutines.runBlocking {
+            CallViewModel.retrySignalingWithBackoff(maxAttempts = 3, initialDelayMs = 1L) {
+                attempts += 1
+                if (attempts < 3) Result.failure(IllegalStateException("transient handoff"))
+                else Result.success("ok")
+            }
+        }
+        assertTrue(retryResult.isSuccess)
+        assertEquals("ok", retryResult.getOrNull())
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun adaptiveMediaQualityProfile_balancesSharpHdOnWifiAndSmoothStabilityOnCellular() {
+        val wifiDirect = WebRtcCallManager.resolveMediaQualityProfile(
+            transport = com.example.core.NetworkTransport.WIFI,
+            isGroupCall = false
+        )
+        assertEquals(2_000_000, wifiDirect.videoMaxBitrateBps)
+        assertEquals(30, wifiDirect.videoMaxFramerate)
+        assertFalse(wifiDirect.preferMaintainFramerate)
+        assertEquals(48_000, wifiDirect.audioMaxBitrateBps)
+
+        val lteDirect = WebRtcCallManager.resolveMediaQualityProfile(
+            transport = com.example.core.NetworkTransport.CELLULAR,
+            isGroupCall = false
+        )
+        assertEquals(900_000, lteDirect.videoMaxBitrateBps)
+        assertEquals(30, lteDirect.videoMaxFramerate)
+        assertTrue(lteDirect.preferMaintainFramerate)
+        assertEquals(32_000, lteDirect.audioMaxBitrateBps)
+
+        val wifiGroup = WebRtcCallManager.resolveMediaQualityProfile(
+            transport = com.example.core.NetworkTransport.WIFI,
+            isGroupCall = true
+        )
+        val lteGroup = WebRtcCallManager.resolveMediaQualityProfile(
+            transport = com.example.core.NetworkTransport.CELLULAR,
+            isGroupCall = true
+        )
+        assertTrue(wifiGroup.videoMaxBitrateBps < wifiDirect.videoMaxBitrateBps)
+        assertTrue(lteGroup.videoMaxBitrateBps < lteDirect.videoMaxBitrateBps)
+        assertTrue(lteGroup.videoScaleResolutionDownBy >= wifiGroup.videoScaleResolutionDownBy)
+    }
+
+    @Test
+    fun selectBestHdCaptureResolution_picksNativeLandscape720pOverLowResAndClampsFps() {
+        val formats = listOf(
+            com.example.core.CaptureResolutionChoice(640, 480, 30),
+            com.example.core.CaptureResolutionChoice(720, 1280, 30),
+            com.example.core.CaptureResolutionChoice(1280, 720, 60),
+            com.example.core.CaptureResolutionChoice(1920, 1080, 30)
+        )
+        val chosen = WebRtcCallManager.selectBestHdCaptureResolution(formats)
+        assertEquals(1280, chosen.width)
+        assertEquals(720, chosen.height)
+        assertEquals(30, chosen.fps)
+
+        val fallback = WebRtcCallManager.selectBestHdCaptureResolution(emptyList())
+        assertEquals(1280, fallback.width)
+        assertEquals(720, fallback.height)
+        assertEquals(30, fallback.fps)
+    }
+
+    @Test
+    fun enhanceSdpForMediaQuality_enablesOpusFecAndAdaptiveVoiceBitrateWithoutDuplicates() {
+        val wifiProfile = WebRtcCallManager.resolveMediaQualityProfile(
+            transport = com.example.core.NetworkTransport.WIFI,
+            isGroupCall = false
+        )
+        val lteProfile = WebRtcCallManager.resolveMediaQualityProfile(
+            transport = com.example.core.NetworkTransport.CELLULAR,
+            isGroupCall = false
+        )
+        val sampleSdp = listOf(
+            "v=0",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+            "a=rtpmap:111 opus/48000/2",
+            "a=fmtp:111 minptime=10;useinbandfec=0;stereo=0",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96"
+        ).joinToString("\r\n")
+
+        val tunedWifi = WebRtcCallManager.enhanceSdpForMediaQuality(sampleSdp, wifiProfile)
+        assertTrue(tunedWifi.contains("a=fmtp:111 "))
+        assertTrue(tunedWifi.contains("useinbandfec=1"))
+        assertTrue(tunedWifi.contains("usedtx=0"))
+        assertTrue(tunedWifi.contains("maxaveragebitrate=48000"))
+        assertTrue(tunedWifi.contains("stereo=0"))
+        assertEquals(1, Regex("useinbandfec=").findAll(tunedWifi).count())
+
+        val sdpWithoutFmtp = listOf(
+            "v=0",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+            "a=rtpmap:111 opus/48000/2"
+        ).joinToString("\r\n")
+        val tunedLte = WebRtcCallManager.enhanceSdpForMediaQuality(sdpWithoutFmtp, lteProfile)
+        assertTrue(tunedLte.contains("a=fmtp:111 minptime=10;useinbandfec=1;usedtx=0;maxaveragebitrate=32000"))
+    }
+
+    @Test
+    fun chatScrollToBottomHelpers_showWhenScrolledUpCountOnlyNewIncomingAndFormatBadge() {
+        assertFalse(com.example.ui.screens.shouldShowScrollToBottomButton(totalItemsCount = 20, lastVisibleItemIndex = 19, visibleMessagesCount = 19))
+        assertFalse(com.example.ui.screens.shouldShowScrollToBottomButton(totalItemsCount = 20, lastVisibleItemIndex = 17, visibleMessagesCount = 19))
+        assertTrue(com.example.ui.screens.shouldShowScrollToBottomButton(totalItemsCount = 20, lastVisibleItemIndex = 12, visibleMessagesCount = 19))
+        assertFalse(com.example.ui.screens.shouldShowScrollToBottomButton(totalItemsCount = 1, lastVisibleItemIndex = 0, visibleMessagesCount = 0))
+
+        val olderAndCurrent = listOf(
+            com.example.data.model.ChatMessage(id = "m_old", senderId = "peer"),
+            com.example.data.model.ChatMessage(id = "m1", senderId = "peer"),
+            com.example.data.model.ChatMessage(id = "m2", senderId = "me")
+        )
+        // Prepended older messages must NOT increment unread counter
+        assertEquals(
+            0,
+            com.example.ui.screens.countNewIncomingMessagesWhileScrolledUp(
+                previousLastMessageId = "m2",
+                currentMessages = olderAndCurrent,
+                currentUserId = "me",
+                isNearBottom = false
+            )
+        )
+
+        val withNewIncoming = olderAndCurrent + listOf(
+            com.example.data.model.ChatMessage(id = "m3", senderId = "peer"),
+            com.example.data.model.ChatMessage(id = "m4", senderId = "me"),
+            com.example.data.model.ChatMessage(id = "m5", senderId = "peer", deletedForEveryone = true),
+            com.example.data.model.ChatMessage(id = "m6", senderId = "peer")
+        )
+        assertEquals(
+            2,
+            com.example.ui.screens.countNewIncomingMessagesWhileScrolledUp(
+                previousLastMessageId = "m2",
+                currentMessages = withNewIncoming,
+                currentUserId = "me",
+                isNearBottom = false
+            )
+        )
+        assertEquals(
+            0,
+            com.example.ui.screens.countNewIncomingMessagesWhileScrolledUp(
+                previousLastMessageId = "m2",
+                currentMessages = withNewIncoming,
+                currentUserId = "me",
+                isNearBottom = true
+            )
+        )
+
+        assertNull(com.example.ui.screens.formatScrollToBottomBadgeCount(0))
+        assertEquals("3", com.example.ui.screens.formatScrollToBottomBadgeCount(3))
+        assertEquals("99", com.example.ui.screens.formatScrollToBottomBadgeCount(99))
+        assertEquals("99+", com.example.ui.screens.formatScrollToBottomBadgeCount(120))
     }
 }
+
+
 
 
 

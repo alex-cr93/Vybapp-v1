@@ -350,6 +350,33 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(contactUid) && request.auth.uid == userId;
     }
 
+    // 4b. /users/{userId}/starred_messages/{messageId}
+    function isValidStarredMessage(data) {
+      return data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 128 &&
+             data.chatId is string && data.chatId.size() >= 1 && data.chatId.size() <= 128 &&
+             data.chatTitle is string && data.chatTitle.size() >= 1 && data.chatTitle.size() <= 80 &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.previewText is string && data.previewText.size() >= 1 && data.previewText.size() <= 300 &&
+             data.messageType in ['text', 'media', 'document', 'location', 'contact', 'poll', 'sinpe', 'bill_split', 'ai_summary', 'buzz'] &&
+             data.messageCreatedAtMs is int && data.messageCreatedAtMs >= 0 && data.messageCreatedAtMs <= 9999999999999 &&
+             isValidTimestamp(data.starredAt);
+    }
+
+    match /users/{userId}/starred_messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId && request.query.limit <= 200;
+      allow create: if isSignedIn() &&
+                       isValidId(messageId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['messageId', 'chatId', 'chatTitle', 'senderId', 'senderName', 'previewText', 'messageType', 'messageCreatedAtMs', 'starredAt']) &&
+                       incoming().keys().hasOnly(['messageId', 'chatId', 'chatTitle', 'senderId', 'senderName', 'previewText', 'messageType', 'messageCreatedAtMs', 'starredAt']) &&
+                       incoming().messageId == messageId &&
+                       isValidStarredMessage(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(messageId) && request.auth.uid == userId;
+    }
+
     // 5. /stories/{storyId}
     function isValidStory(data) {
       return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
@@ -532,6 +559,8 @@ service cloud.firestore {
              (!('hiddenForUids' in data) || isBoundedStringList(data.hiddenForUids, 50)) &&
              (!('clearedBeforeAt' in data) || data.clearedBeforeAt is map) &&
              (!('liveLocationUids' in data) || isBoundedStringList(data.liveLocationUids, 15)) &&
+             (!('typingStatus' in data) || data.typingStatus is map) &&
+             (!('typingUpdatedAt' in data) || data.typingUpdatedAt is map) &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
              isValidTimestamp(data.lastMessageAt) &&
              isValidTimestamp(data.createdAt) &&
@@ -605,10 +634,17 @@ service cloud.firestore {
              isValidTimestamp(request.resource.data[fieldName][request.auth.uid]);
     }
 
+    function isValidSelfTypingStatusUpdate() {
+      return ('typingStatus' in request.resource.data) &&
+             request.resource.data.typingStatus is map &&
+             request.resource.data.typingStatus.diff(resource.data.get('typingStatus', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+             request.resource.data.typingStatus[request.auth.uid] in ['idle', 'typing', 'recording'];
+    }
+
     function canUpdateChat() {
       let cur = request.resource.data;
       let changed = cur.diff(resource.data).affectedKeys();
-      return changed.hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'title', 'participantUids', 'participantNames', 'participantAvatars', 'updatedAt']) &&
+      return changed.hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'typingStatus', 'typingUpdatedAt', 'title', 'participantUids', 'participantNames', 'participantAvatars', 'updatedAt']) &&
              isValidTimestamp(cur.updatedAt) &&
              (!('lastMessageText' in changed) || (cur.lastMessageText is string && cur.lastMessageText.size() <= 300)) &&
              (!('lastMessageSenderId' in changed) || (cur.lastMessageSenderId is string && cur.lastMessageSenderId.size() <= 128)) &&
@@ -623,7 +659,9 @@ service cloud.firestore {
              (!('participantUids' in changed) || isValidChatParticipantsUpdate()) &&
              (!('lastDeliveredAt' in changed) || isValidSelfChatTimestampMap('lastDeliveredAt')) &&
              (!('lastReadAt' in changed) || isValidSelfChatTimestampMap('lastReadAt')) &&
-             (!('clearedBeforeAt' in changed) || isValidSelfChatTimestampMap('clearedBeforeAt'));
+             (!('clearedBeforeAt' in changed) || isValidSelfChatTimestampMap('clearedBeforeAt')) &&
+             (!('typingStatus' in changed) || isValidSelfTypingStatusUpdate()) &&
+             (!('typingUpdatedAt' in changed) || isValidSelfChatTimestampMap('typingUpdatedAt'));
     }
 
     match /chats/{chatId} {
@@ -635,7 +673,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().participantUids &&
                        incoming().participantUids.size() >= 2 &&
                        incoming().keys().hasAll(['participantUids', 'participantNames', 'chatType', 'lastMessageText', 'unreadCounts', 'createdBy', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['participantUids', 'participantNames', 'participantAvatars', 'chatType', 'title', 'lastMessageText', 'lastMessageSenderId', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'createdBy', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantUids', 'participantNames', 'participantAvatars', 'chatType', 'title', 'lastMessageText', 'lastMessageSenderId', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'typingStatus', 'typingUpdatedAt', 'createdBy', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
                        (!('buzzCounts' in incoming()) || incoming().buzzCounts.size() == 0) &&
                        (!('buzzDates' in incoming()) || incoming().buzzDates.size() == 0) &&
                        (!('hiddenForUids' in incoming()) || incoming().hiddenForUids.size() == 0) &&
@@ -750,6 +788,7 @@ service cloud.firestore {
              (!('aiSummaryTasks' in data) || isBoundedStringList(data.aiSummaryTasks, 30)) &&
              (!('editedAt' in data) || isValidTimestamp(data.editedAt)) &&
              (!('deletedForEveryone' in data) || data.deletedForEveryone is bool) &&
+             (!('forwarded' in data) || data.forwarded is bool) &&
              (!('bombDurationSec' in data) || (data.bombDurationSec is int && data.bombDurationSec >= 1 && data.bombDurationSec <= 3600)) &&
              (!('bombTriggeredAt' in data) || isValidTimestamp(data.bombTriggeredAt)) &&
              (!('unlockConfig' in data) || isValidUnlockConfig(data.unlockConfig)) &&
@@ -920,7 +959,7 @@ service cloud.firestore {
                        incoming().chatId == chatId &&
                        request.auth.uid in incoming().participantUids &&
                        incoming().keys().hasAll(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'unlockConfig', 'reactions', 'deliveredTo', 'readBy', 'buzzProcessedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'forwarded', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'unlockConfig', 'reactions', 'deliveredTo', 'readBy', 'buzzProcessedBy', 'createdAt', 'updatedAt']) &&
                        (!('unlockConfig' in incoming()) || incoming().unlockConfig.isUnlocked == false) &&
                        (!('reactions' in incoming()) || isValidReactionsMap(incoming().reactions)) &&
                        (!('deliveredTo' in incoming()) || incoming().deliveredTo.hasOnly([request.auth.uid])) &&

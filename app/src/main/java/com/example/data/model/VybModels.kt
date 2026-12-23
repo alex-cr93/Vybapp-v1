@@ -349,6 +349,8 @@ data class Chat(
     val hiddenForUids: List<String> = emptyList(),
     val clearedBeforeAt: Map<String, Timestamp> = emptyMap(),
     val liveLocationUids: List<String> = emptyList(),
+    val typingStatus: Map<String, String> = emptyMap(),
+    val typingUpdatedAt: Map<String, Timestamp> = emptyMap(),
     val createdBy: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -428,6 +430,7 @@ data class ChatMessage(
     val pollVotes: Map<String, List<String>>? = null,
     val editedAt: Timestamp? = null,
     val deletedForEveryone: Boolean? = null,
+    val forwarded: Boolean? = null,
     val bombDurationSec: Long? = null,
     val bombTriggeredAt: Timestamp? = null,
     val unlockConfig: MessageUnlockConfig? = null,
@@ -591,4 +594,21 @@ data class StrategistAnalysis(
     val analisis: String,
     val opciones: List<StrategistOption>
 )
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class StarredMessage(
+    @DocumentId val id: String = "",
+    val messageId: String = "",
+    val chatId: String = "",
+    val chatTitle: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val previewText: String = "",
+    val messageType: String = "text",
+    val messageCreatedAtMs: Long = 0L,
+    @ServerTimestamp val starredAt: Timestamp? = null
+)
+
 

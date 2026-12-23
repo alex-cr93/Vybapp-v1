@@ -44,7 +44,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -536,8 +536,8 @@ internal fun StoryViewerDialog(
                                     onClick = {},
                                     enabled = false,
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color.Black.copy(alpha = 0.36f),
-                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
+                                    color = vybColors.callGlassDockSurface,
+                                    border = BorderStroke(0.9.dp, vybColors.callGlassBorder),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("story_viewers_count_badge")
@@ -642,9 +642,9 @@ internal fun StoryViewerDialog(
                         val captionScrollState = rememberScrollState()
                         val canToggleExpand = captionHasOverflow || isCaptionExpanded
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.22f)),
+                            shape = RoundedCornerShape(20.dp),
+                            color = vybColors.callGlassDockSurface,
+                            border = BorderStroke(0.9.dp, vybColors.callGlassBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateContentSize(
@@ -653,15 +653,7 @@ internal fun StoryViewerDialog(
                                         stiffness = Spring.StiffnessMediumLow
                                     )
                                 )
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xB80E1018),
-                                            Color(0xCC0A0B12)
-                                        )
-                                    )
-                                )
+                                .clip(RoundedCornerShape(20.dp))
                                 .then(
                                     if (canToggleExpand) {
                                         Modifier.clickable { isCaptionExpanded = !isCaptionExpanded }
@@ -763,8 +755,8 @@ internal fun StoryViewerDialog(
                                         onReply(story, "$emoji $label")
                                     },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color.Black.copy(alpha = 0.50f),
-                                    border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.28f)),
+                                    color = vybColors.callGlassDockSurface,
+                                    border = BorderStroke(0.9.dp, vybColors.callGlassBorder),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("story_quick_reaction_$key")
@@ -798,13 +790,13 @@ internal fun StoryViewerDialog(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = Color(0xD9141822),
+                                color = vybColors.callGlassDockSurface,
                                 border = BorderStroke(
                                     width = if (canSendReply) 1.15.dp else 0.9.dp,
                                     color = if (canSendReply) {
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                                     } else {
-                                        Color.White.copy(alpha = 0.28f)
+                                        vybColors.callGlassBorder
                                     }
                                 ),
                                 modifier = Modifier
@@ -1054,9 +1046,8 @@ internal fun StoryViewerDialog(
     }
 
     if (showEditCaptionDialog && canEditCaption) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { if (!isSavingCaption) showEditCaptionDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Editar comentario de historia") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

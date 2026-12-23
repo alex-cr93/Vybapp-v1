@@ -58,9 +58,6 @@ jobs:
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
           FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
           RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
-          CLOUDFLARE_TURN_KEY_ID: ${{ secrets.CLOUDFLARE_TURN_KEY_ID }}
-          CLOUDFLARE_TURN_API_TOKEN: ${{ secrets.CLOUDFLARE_TURN_API_TOKEN }}
-          TURN_CREDENTIALS_URL: ${{ secrets.TURN_CREDENTIALS_URL }}
           TURN_SERVER_URLS: ${{ secrets.TURN_SERVER_URLS }}
           TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
           TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
@@ -78,15 +75,6 @@ jobs:
           if [ -n "$RECAPTCHA_SITE_KEY" ]; then
             printf 'RECAPTCHA_SITE_KEY=%s\n' "$RECAPTCHA_SITE_KEY" >> .env
           fi
-          if [ -n "$CLOUDFLARE_TURN_KEY_ID" ]; then
-            printf 'CLOUDFLARE_TURN_KEY_ID=%s\n' "$CLOUDFLARE_TURN_KEY_ID" >> .env
-          fi
-          if [ -n "$CLOUDFLARE_TURN_API_TOKEN" ]; then
-            printf 'CLOUDFLARE_TURN_API_TOKEN=%s\n' "$CLOUDFLARE_TURN_API_TOKEN" >> .env
-          fi
-          if [ -n "$TURN_CREDENTIALS_URL" ]; then
-            printf 'TURN_CREDENTIALS_URL=%s\n' "$TURN_CREDENTIALS_URL" >> .env
-          fi
           if [ -n "$TURN_SERVER_URLS" ]; then
             printf 'TURN_SERVER_URLS=%s\n' "$TURN_SERVER_URLS" >> .env
           fi
@@ -96,14 +84,10 @@ jobs:
           if [ -n "$TURN_CREDENTIAL" ]; then
             printf 'TURN_CREDENTIAL=%s\n' "$TURN_CREDENTIAL" >> .env
           fi
-          if [ -n "$TURN_CREDENTIALS_URL" ]; then
-            echo "TURN_RELAY_STATUS=Metered.ca / API TURN configurado (TURN_CREDENTIALS_URL)" >> "$GITHUB_ENV"
-          elif [ -n "$TURN_SERVER_URLS" ] && [ -n "$TURN_USERNAME" ] && [ -n "$TURN_CREDENTIAL" ]; then
-            echo "TURN_RELAY_STATUS=Metered.ca / TURN estático configurado (TURN_SERVER_URLS)" >> "$GITHUB_ENV"
-          elif [ -n "$CLOUDFLARE_TURN_KEY_ID" ] && [ -n "$CLOUDFLARE_TURN_API_TOKEN" ]; then
-            echo "TURN_RELAY_STATUS=Cloudflare Realtime TURN configurado (llave dinámica)" >> "$GITHUB_ENV"
+          if [ -n "$TURN_SERVER_URLS" ] && [ -n "$TURN_USERNAME" ] && [ -n "$TURN_CREDENTIAL" ]; then
+            echo "TURN_RELAY_STATUS=ExpressTURN / TURN configurado (TURN_SERVER_URLS)" >> "$GITHUB_ENV"
           else
-            echo "TURN_RELAY_STATUS=⚠️ Solo STUN (agrega TURN_CREDENTIALS_URL de Metered.ca o TURN_SERVER_URLS/TURN_USERNAME/TURN_CREDENTIAL en GitHub Secrets para llamadas en 4G/5G)" >> "$GITHUB_ENV"
+            echo "TURN_RELAY_STATUS=⚠️ Solo STUN (agrega TURN_SERVER_URLS, TURN_USERNAME y TURN_CREDENTIAL en GitHub Secrets para llamadas en 4G/5G)" >> "$GITHUB_ENV"
           fi
 
       - name: Restore Firebase google-services.json (Secret or Repo)

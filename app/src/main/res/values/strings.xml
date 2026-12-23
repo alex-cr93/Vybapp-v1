@@ -11,5 +11,18 @@
     <string name="strategist_use_button">Usar</string>
     <string name="strategist_regenerate_button">Regenerar alternativas</string>
     <string name="strategist_retry_button">Reintentar análisis</string>
+    <string name="chat_scroll_to_bottom_cd">Ir al último mensaje</string>
+    <string name="chat_scroll_to_bottom_unread_cd">Ir al último mensaje (%1$d nuevos)</string>
+    <string name="chat_search_placeholder">Buscar en este chat…</string>
+    <string name="chat_search_prev_cd">Coincidencia anterior</string>
+    <string name="chat_search_next_cd">Coincidencia siguiente</string>
+    <string name="chat_search_close_cd">Cerrar búsqueda</string>
+    <string name="chat_forward_title">Reenviar mensaje</string>
+    <string name="chat_forward_search_placeholder">Buscar chat o grupo…</string>
+    <string name="chat_gallery_title">Galería y enlaces del chat</string>
+    <string name="chat_menu_search_in_chat">Buscar en el chat</string>
+    <string name="chat_menu_media_gallery">Galería y enlaces</string>
+    <string name="chat_forwarded_label">Reenviado</string>
+    <string name="call_quality_cd">Calidad de señal de llamada: %1$s</string>
 
 </resources>

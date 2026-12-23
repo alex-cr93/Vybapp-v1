@@ -22,6 +22,7 @@ import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
 import com.example.data.model.SinpeProfile
 import com.example.data.model.SinpeVisibility
+import com.example.data.model.StarredMessage
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.VybConstants
 import com.google.firebase.Firebase
@@ -2417,6 +2418,8 @@ class ChatRepository(
             FieldPath.of("lastMessageAt"), FieldValue.serverTimestamp(),
             FieldPath.of("lastDeliveredAt", senderUid), FieldValue.serverTimestamp(),
             FieldPath.of("lastReadAt", senderUid), FieldValue.serverTimestamp(),
+            FieldPath.of("typingStatus", senderUid), "idle",
+            FieldPath.of("typingUpdatedAt", senderUid), FieldValue.serverTimestamp(),
             FieldPath.of("hiddenForUids"), emptyList<String>(),
             FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
         )
@@ -2431,5 +2434,222 @@ class ChatRepository(
             *moreChatUpdates.toTypedArray()
         )
         batch.commit().await()
+    }
+
+    suspend fun updateTypingStatus(chatId: String, status: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (chatId.isBlank()) return Result.failure(IllegalArgumentException("Chat inválido"))
+        val safeStatus = when (status) {
+            "typing", "recording", "idle" -> status
+            else -> "idle"
+        }
+        return try {
+            db.collection("chats").document(chatId).update(
+                FieldPath.of("typingStatus", uid), safeStatus,
+                FieldPath.of("typingUpdatedAt", uid), FieldValue.serverTimestamp(),
+                FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun forwardMessage(
+        sourceMessage: ChatMessage,
+        targetChat: Chat,
+        sender: PublicUser
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (sourceMessage.deletedForEveryone == true) {
+            return Result.failure(IllegalArgumentException("No se puede reenviar un mensaje eliminado."))
+        }
+        if (sourceMessage.bombDurationSec != null || sourceMessage.unlockConfig?.isActiveLocked() == true) {
+            return Result.failure(IllegalArgumentException("No se pueden reenviar mensajes temporales o bloqueados."))
+        }
+        val senderName = sender.displayName.trim().ifBlank { "Usuario VYB" }.take(60)
+        return try {
+            val targetParticipants = targetChat.participantUids.ifEmpty { listOf(uid) }
+            val reuploadedMediaId: String? = sourceMessage.mediaId?.takeIf { it.isNotBlank() }?.let { srcId ->
+                val downloaded = feedRepository.downloadChunkedMedia(srcId).getOrThrow()
+                val payload = EncodedMediaPayload(
+                    mimeType = downloaded.first,
+                    previewDataUri = sourceMessage.mediaPreviewData,
+                    fullBytes = downloaded.second,
+                    aspectRatio = sourceMessage.mediaAspectRatio ?: 1.0,
+                    isVideo = sourceMessage.mediaType == "video",
+                    isAudio = sourceMessage.mediaType == "audio"
+                )
+                feedRepository.uploadChunkedMedia(
+                    payload = payload,
+                    scope = "chat",
+                    allowedUids = targetParticipants
+                ).getOrThrow()
+            }
+
+            val baseData = mutableMapOf<String, Any?>(
+                "chatId" to targetChat.id,
+                "participantUids" to targetParticipants,
+                "senderId" to uid,
+                "senderName" to senderName,
+                "forwarded" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            val preview: String = when (sourceMessage.messageType) {
+                "media" -> {
+                    val mType = sourceMessage.mediaType?.takeIf { it in setOf("image", "video", "audio") } ?: "image"
+                    val label = sourceMessage.text.ifBlank {
+                        when (mType) {
+                            "video" -> "Video adjunto"
+                            "audio" -> "Nota de voz"
+                            else -> "Foto adjunta"
+                        }
+                    }.take(4000)
+                    baseData["messageType"] = "media"
+                    baseData["text"] = label
+                    baseData["mediaId"] = reuploadedMediaId
+                    baseData["mediaType"] = mType
+                    baseData["mediaPreviewData"] = sourceMessage.mediaPreviewData?.takeIf { it.length <= 300000 }
+                    baseData["mediaAspectRatio"] = sourceMessage.mediaAspectRatio?.takeIf { it > 0.0 && it <= 5.0 }
+                    baseData["audioDurationSec"] = sourceMessage.audioDurationSec?.coerceIn(1L, 300L)
+                    "↪ $label"
+                }
+                "document" -> {
+                    val docName = (sourceMessage.documentName ?: "Documento").take(200)
+                    baseData["messageType"] = "document"
+                    baseData["text"] = sourceMessage.text.ifBlank { docName }.take(4000)
+                    baseData["mediaId"] = reuploadedMediaId
+                    baseData["documentName"] = docName
+                    baseData["documentMimeType"] = (sourceMessage.documentMimeType ?: "application/octet-stream").take(100)
+                    baseData["documentSizeBytes"] = sourceMessage.documentSizeBytes?.coerceIn(1L, 15728640L)
+                    "↪ Documento: $docName"
+                }
+                "location" -> {
+                    val lat = sourceMessage.locationLat ?: return Result.failure(IllegalArgumentException("Ubicación inválida."))
+                    val lng = sourceMessage.locationLng ?: return Result.failure(IllegalArgumentException("Ubicación inválida."))
+                    val label = (sourceMessage.locationLabel ?: "Ubicación compartida").take(140)
+                    baseData["messageType"] = "location"
+                    baseData["text"] = sourceMessage.text.ifBlank { label }.take(4000)
+                    baseData["locationLat"] = lat
+                    baseData["locationLng"] = lng
+                    baseData["locationLabel"] = label
+                    "↪ Ubicación: $label"
+                }
+                "contact" -> {
+                    val cUid = sourceMessage.sharedContactUid?.takeIf { it.isNotBlank() }
+                        ?: return Result.failure(IllegalArgumentException("Contacto inválido."))
+                    val cName = (sourceMessage.sharedContactName ?: "Contacto VYB").take(60)
+                    val cUser = (sourceMessage.sharedContactUsername ?: "usuario").take(30)
+                    baseData["messageType"] = "contact"
+                    baseData["text"] = sourceMessage.text.ifBlank { "Contacto: $cName" }.take(4000)
+                    baseData["sharedContactUid"] = cUid
+                    baseData["sharedContactName"] = cName
+                    baseData["sharedContactUsername"] = cUser
+                    baseData["sharedContactAvatarUrl"] = sourceMessage.sharedContactAvatarUrl?.takeIf { it.length <= 200000 }
+                    "↪ Contacto: $cName"
+                }
+                "poll" -> {
+                    val q = sourceMessage.pollQuestion?.takeIf { it.isNotBlank() }?.take(240)
+                        ?: return Result.failure(IllegalArgumentException("Encuesta inválida."))
+                    val opts = sourceMessage.pollOptions?.take(6)?.takeIf { it.size >= 2 }
+                        ?: return Result.failure(IllegalArgumentException("Encuesta sin opciones."))
+                    baseData["messageType"] = "poll"
+                    baseData["text"] = q
+                    baseData["pollQuestion"] = q
+                    baseData["pollOptions"] = opts
+                    baseData["pollVotes"] = emptyMap<String, List<String>>()
+                    "↪ Encuesta: $q"
+                }
+                else -> {
+                    val plainText = sourceMessage.text.trim().take(4000)
+                    if (plainText.isBlank()) {
+                        return Result.failure(IllegalArgumentException("Este mensaje no se puede reenviar."))
+                    }
+                    baseData["messageType"] = "text"
+                    baseData["text"] = plainText
+                    "↪ $plainText"
+                }
+            }
+
+            commitMessageAndUpdateChat(targetChat.id, uid, preview.take(300), baseData)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "chats/${targetChat.id}/messages")
+            Result.failure(e)
+        }
+    }
+
+    fun observeStarredMessages(uid: String, pageSize: Long = 200L): Flow<List<StarredMessage>> =
+        db.collection("users").document(uid).collection("starred_messages")
+            .orderBy("starredAt", Query.Direction.DESCENDING)
+            .limit(pageSize.coerceIn(1L, 200L))
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(StarredMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.starredAt ?: Timestamp(0, 0) }
+            }
+
+    suspend fun starMessage(uid: String, item: StarredMessage): Result<Unit> {
+        val cleanUid = uid.trim()
+        val cleanMsgId = item.messageId.trim()
+        val cleanChatId = item.chatId.trim()
+        if (cleanUid.isBlank() || cleanMsgId.isBlank() || cleanChatId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Datos del mensaje inválidos."))
+        }
+        val allowedTypes = setOf(
+            "text", "media", "document", "location", "contact",
+            "poll", "sinpe", "bill_split", "ai_summary", "buzz"
+        )
+        val safeType = item.messageType.trim().lowercase(Locale.ROOT).takeIf { it in allowedTypes } ?: "text"
+        val payload = hashMapOf<String, Any>(
+            "messageId" to cleanMsgId.take(128),
+            "chatId" to cleanChatId.take(128),
+            "chatTitle" to item.chatTitle.trim().ifBlank { "Chat" }.take(80),
+            "senderId" to item.senderId.trim().ifBlank { cleanUid }.take(128),
+            "senderName" to item.senderName.trim().ifBlank { "Usuario" }.take(60),
+            "previewText" to item.previewText.trim().ifBlank { "Mensaje" }.take(300),
+            "messageType" to safeType,
+            "messageCreatedAtMs" to item.messageCreatedAtMs.coerceIn(0L, 9_999_999_999_999L),
+            "starredAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            db.collection("users").document(cleanUid)
+                .collection("starred_messages").document(cleanMsgId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "users/$cleanUid/starred_messages/$cleanMsgId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unstarMessage(uid: String, messageId: String): Result<Unit> {
+        val cleanUid = uid.trim()
+        val cleanMsgId = messageId.trim()
+        if (cleanUid.isBlank() || cleanMsgId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Identificador inválido."))
+        }
+        return try {
+            db.collection("users").document(cleanUid)
+                .collection("starred_messages").document(cleanMsgId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$cleanUid/starred_messages/$cleanMsgId")
+            Result.failure(e)
+        }
     }
 }

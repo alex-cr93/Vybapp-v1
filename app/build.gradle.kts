@@ -80,33 +80,6 @@ val resolvedTurnCredential = resolveEnvSecret(
   defaultValue = ""
 )
 
-val resolvedCloudflareTurnKeyId = resolveEnvSecret(
-  root = rootDir,
-  key = "CLOUDFLARE_TURN_KEY_ID",
-  gradleProp = providers.gradleProperty("CLOUDFLARE_TURN_KEY_ID").orNull,
-  envVar = providers.environmentVariable("CLOUDFLARE_TURN_KEY_ID").orNull,
-  placeholders = setOf("YOUR_CLOUDFLARE_TURN_KEY_ID", "MY_CLOUDFLARE_TURN_KEY_ID"),
-  defaultValue = ""
-)
-
-val resolvedCloudflareTurnApiToken = resolveEnvSecret(
-  root = rootDir,
-  key = "CLOUDFLARE_TURN_API_TOKEN",
-  gradleProp = providers.gradleProperty("CLOUDFLARE_TURN_API_TOKEN").orNull,
-  envVar = providers.environmentVariable("CLOUDFLARE_TURN_API_TOKEN").orNull,
-  placeholders = setOf("YOUR_CLOUDFLARE_TURN_API_TOKEN", "MY_CLOUDFLARE_TURN_API_TOKEN"),
-  defaultValue = ""
-)
-
-val resolvedTurnCredentialsUrl = resolveEnvSecret(
-  root = rootDir,
-  key = "TURN_CREDENTIALS_URL",
-  gradleProp = providers.gradleProperty("TURN_CREDENTIALS_URL").orNull,
-  envVar = providers.environmentVariable("TURN_CREDENTIALS_URL").orNull,
-  placeholders = setOf("YOUR_TURN_CREDENTIALS_URL", "MY_TURN_CREDENTIALS_URL"),
-  defaultValue = ""
-)
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -141,9 +114,6 @@ android {
     val escapedTurnUrls = resolvedTurnServerUrls.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedTurnUsername = resolvedTurnUsername.replace("\\", "\\\\").replace("\"", "\\\"")
     val escapedTurnCredential = resolvedTurnCredential.replace("\\", "\\\\").replace("\"", "\\\"")
-    val escapedCfTurnKeyId = resolvedCloudflareTurnKeyId.replace("\\", "\\\\").replace("\"", "\\\"")
-    val escapedCfTurnApiToken = resolvedCloudflareTurnApiToken.replace("\\", "\\\\").replace("\"", "\\\"")
-    val escapedTurnCredentialsUrl = resolvedTurnCredentialsUrl.replace("\\", "\\\\").replace("\"", "\\\"")
     manifestPlaceholders["MAPS_API_KEY"] = resolvedMapsApiKey
     buildConfigField("String", "MAPS_API_KEY", "\"$escapedMapsKey\"")
     buildConfigField("String", "FIREBASE_APPCHECK_DEBUG_TOKEN", "\"$escapedDebugToken\"")
@@ -151,9 +121,6 @@ android {
     buildConfigField("String", "TURN_SERVER_URLS", "\"$escapedTurnUrls\"")
     buildConfigField("String", "TURN_USERNAME", "\"$escapedTurnUsername\"")
     buildConfigField("String", "TURN_CREDENTIAL", "\"$escapedTurnCredential\"")
-    buildConfigField("String", "CLOUDFLARE_TURN_KEY_ID", "\"$escapedCfTurnKeyId\"")
-    buildConfigField("String", "CLOUDFLARE_TURN_API_TOKEN", "\"$escapedCfTurnApiToken\"")
-    buildConfigField("String", "TURN_CREDENTIALS_URL", "\"$escapedTurnCredentialsUrl\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -218,9 +185,6 @@ secrets {
   ignoreList.add("TURN_SERVER_URLS")
   ignoreList.add("TURN_USERNAME")
   ignoreList.add("TURN_CREDENTIAL")
-  ignoreList.add("CLOUDFLARE_TURN_KEY_ID")
-  ignoreList.add("CLOUDFLARE_TURN_API_TOKEN")
-  ignoreList.add("TURN_CREDENTIALS_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

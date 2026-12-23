@@ -2,10 +2,20 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -33,6 +43,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,18 +51,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,8 +90,12 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +113,6 @@ import com.example.core.vybAutofill
 import com.example.data.model.ThemeMode
 import com.example.data.model.UsernameAvailability
 import com.example.ui.components.CostaRicaPhoneVisualTransformation
-import com.example.ui.components.ThemeSelectorRow
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybGoogleButton
 import com.example.ui.components.VybLogoBadge
@@ -144,6 +161,10 @@ fun AuthScreen(
         }
     }
 
+    val backdropPrimary = MaterialTheme.colorScheme.primary
+    val backdropTertiary = MaterialTheme.colorScheme.tertiary
+    val backdropIsDark = vybColors.isDark
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -152,6 +173,20 @@ fun AuthScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .drawWithCache {
+                    val glowBrush = Brush.radialGradient(
+                        colors = listOf(
+                            backdropPrimary.copy(alpha = if (backdropIsDark) 0.16f else 0.09f),
+                            backdropTertiary.copy(alpha = if (backdropIsDark) 0.08f else 0.045f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.16f),
+                        radius = maxOf(size.width, size.height) * 0.72f
+                    )
+                    onDrawBehind {
+                        drawRect(brush = glowBrush)
+                    }
+                }
                 .safeDrawingPadding()
                 .imePadding(),
             contentAlignment = Alignment.Center
@@ -165,12 +200,17 @@ fun AuthScreen(
                     .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                ThemeSelectorRow(
-                    currentMode = themeMode,
-                    onSelect = onSelectTheme
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    CompactAuthThemeCapsule(
+                        currentMode = themeMode,
+                        onSelect = onSelectTheme
+                    )
+                }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
 
                 VybLogoBadge(size = 74.dp)
                 Spacer(Modifier.height(12.dp))
@@ -188,35 +228,64 @@ fun AuthScreen(
 
                 Spacer(Modifier.height(22.dp))
 
-                // Tabs: Iniciar sesión | Crear cuenta
+                // Translucent glass capsule tabs: Iniciar sesión | Crear cuenta
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = vybColors.nestedSurface,
-                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (vybColors.isDark) vybColors.glassSurface else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (vybColors.isDark) vybColors.glassBorderBrush
+                        else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         listOf("Iniciar sesión", "Crear cuenta").forEachIndexed { idx, label ->
                             val active = selectedTab == idx
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                shadowElevation = if (active && !vybColors.isDark) 1.dp else 0.dp,
-                                border = if (active && vybColors.isDark) {
-                                    BorderStroke(0.75.dp, vybColors.hairlineBorder)
-                                } else {
-                                    null
+                            val pillColor by animateColorAsState(
+                                targetValue = when {
+                                    active && vybColors.isDark -> vybColors.glassNavActivePill
+                                    active -> MaterialTheme.colorScheme.surface
+                                    else -> Color.Transparent
                                 },
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                label = "auth_tab_pill_$idx"
+                            )
+                            val pillBorderColor by animateColorAsState(
+                                targetValue = when {
+                                    active && vybColors.isDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                                    else -> Color.Transparent
+                                },
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                label = "auth_tab_border_$idx"
+                            )
+                            val tabTextColor by animateColorAsState(
+                                targetValue = when {
+                                    active && vybColors.isDark -> MaterialTheme.colorScheme.primary
+                                    active -> vybColors.linkAccent
+                                    else -> vybColors.secondaryText
+                                },
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                label = "auth_tab_text_$idx"
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(17.dp),
+                                color = pillColor,
+                                shadowElevation = 0.dp,
+                                border = BorderStroke(1.dp, pillBorderColor),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(17.dp))
                                     .clickable {
-                                        selectedTab = idx
-                                        authViewModel.clearMessages()
+                                        if (selectedTab != idx) {
+                                            selectedTab = idx
+                                            authViewModel.clearMessages()
+                                        }
                                     }
                                     .testTag("auth_tab_$idx")
                             ) {
@@ -227,8 +296,8 @@ fun AuthScreen(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (active) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = tabTextColor
                                     )
                                 }
                             }
@@ -239,40 +308,65 @@ fun AuthScreen(
                 Spacer(Modifier.height(18.dp))
 
                 Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-                    border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (vybColors.isDark) vybColors.glassCardSurface else MaterialTheme.colorScheme.surface
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = if (vybColors.isDark) vybColors.cardElevationDp else 0.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (vybColors.isDark) vybColors.glassBorderBrush
+                        else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Text(
-                            text = if (selectedTab == 0) "Bienvenido de nuevo" else "Crea tu cuenta VYB",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (selectedTab == 0) {
-                                "Entra con tu correo, @usuario o teléfono (+506) y tu contraseña."
-                            } else {
-                                "Empieza en segundos con Google o crea tu acceso con correo y contraseña."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText
-                        )
-
-                        Spacer(Modifier.height(18.dp))
-
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                            )
+                            .padding(20.dp)
+                    ) {
                         AnimatedContent(
                             targetState = selectedTab,
                             transitionSpec = {
-                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(130, easing = FastOutSlowInEasing))
+                                fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis = 180,
+                                        delayMillis = 40,
+                                        easing = FastOutSlowInEasing
+                                    )
+                                ) togetherWith fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = 120,
+                                        easing = FastOutSlowInEasing
+                                    )
+                                ) using SizeTransform(clip = false)
                             },
                             label = "auth_tab_content"
                         ) { tab ->
-                            if (tab == 0) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = if (tab == 0) "Bienvenido de nuevo" else "Crea tu cuenta VYB",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (tab == 0) {
+                                        "Entra con tu correo, @usuario o teléfono (+506) y tu contraseña."
+                                    } else {
+                                        "Empieza en segundos con Google o crea tu acceso con correo y contraseña."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = vybColors.secondaryText
+                                )
+
+                                Spacer(Modifier.height(18.dp))
+
+                                if (tab == 0) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     OutlinedTextField(
                                         value = uiState.identifierInput,
@@ -384,7 +478,11 @@ fun AuthScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("forgot_password_button")
                                         ) {
-                                            Text("¿Olvidaste tu contraseña?")
+                                            Text(
+                                                text = "¿Olvidaste tu contraseña?",
+                                                color = vybColors.linkAccent,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
                                         }
                                     }
 
@@ -654,6 +752,15 @@ fun AuthScreen(
                                             .testTag("register_email_input")
                                     )
 
+                                    val hasLetters = cleanRegPass.any { it.isLetter() }
+                                    val hasDigitOrSymbol = cleanRegPass.any { it.isDigit() || !it.isLetterOrDigit() }
+                                    val passwordStrength = when {
+                                        cleanRegPass.isEmpty() -> 0
+                                        cleanRegPass.length < AuthCredentialHelper.MIN_PASSWORD_LENGTH -> 1
+                                        cleanRegPass.length >= 10 && hasLetters && hasDigitOrSymbol -> 3
+                                        else -> 2
+                                    }
+
                                     Spacer(Modifier.height(10.dp))
                                     OutlinedTextField(
                                         value = uiState.registerPasswordInput,
@@ -680,16 +787,6 @@ fun AuthScreen(
                                             autoCorrectEnabled = false,
                                             imeAction = ImeAction.Next
                                         ),
-                                        supportingText = {
-                                            Text(
-                                                text = if (regPassLongEnough) {
-                                                    "Contraseña segura lista"
-                                                } else {
-                                                    "Mínimo 8 caracteres (${cleanRegPass.length}/8)"
-                                                },
-                                                color = if (regPassLongEnough) vybColors.sinpeEmerald else vybColors.secondaryText
-                                            )
-                                        },
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
@@ -700,6 +797,58 @@ fun AuthScreen(
                                             )
                                             .testTag("register_password_input")
                                     )
+
+                                    AnimatedVisibility(
+                                        visible = cleanRegPass.isNotEmpty(),
+                                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                                        exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
+                                    ) {
+                                        val activeBarColor = when (passwordStrength) {
+                                            1 -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                                            2 -> Color(0xFFD97706)
+                                            else -> vybColors.sinpeEmerald
+                                        }
+                                        val inactiveBarColor = MaterialTheme.colorScheme.onSurface.copy(
+                                            alpha = if (vybColors.isDark) 0.12f else 0.10f
+                                        )
+                                        val strengthText = when (passwordStrength) {
+                                            1 -> "Mínimo 8 caracteres (${cleanRegPass.length}/8)"
+                                            2 -> "Contraseña aceptable"
+                                            else -> "Contraseña segura"
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                                                .testTag("register_password_strength_bar"),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                for (segment in 1..3) {
+                                                    val segmentColor by animateColorAsState(
+                                                        targetValue = if (passwordStrength >= segment) activeBarColor else inactiveBarColor,
+                                                        animationSpec = tween(220),
+                                                        label = "pwd_strength_seg_$segment"
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(3.dp)
+                                                            .clip(CircleShape)
+                                                            .background(segmentColor)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = strengthText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (passwordStrength >= 2) activeBarColor else vybColors.secondaryText
+                                            )
+                                        }
+                                    }
 
                                     Spacer(Modifier.height(10.dp))
                                     OutlinedTextField(
@@ -734,18 +883,15 @@ fun AuthScreen(
                                             }
                                         ),
                                         isError = uiState.registerConfirmPasswordInput.isNotEmpty() && !regPassMatch,
-                                        supportingText = {
-                                            val txt = when {
-                                                uiState.registerConfirmPasswordInput.isEmpty() -> "Repite tu contraseña para confirmarla"
-                                                regPassMatch -> "Las contraseñas coinciden"
-                                                else -> "Las contraseñas no coinciden"
+                                        supportingText = if (uiState.registerConfirmPasswordInput.isNotEmpty()) {
+                                            {
+                                                Text(
+                                                    text = if (regPassMatch) "Las contraseñas coinciden" else "Las contraseñas no coinciden",
+                                                    color = if (regPassMatch) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error
+                                                )
                                             }
-                                            val col = when {
-                                                regPassMatch -> vybColors.sinpeEmerald
-                                                uiState.registerConfirmPasswordInput.isNotEmpty() -> MaterialTheme.colorScheme.error
-                                                else -> vybColors.secondaryText
-                                            }
-                                            Text(txt, color = col)
+                                        } else {
+                                            null
                                         },
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),
@@ -768,6 +914,7 @@ fun AuthScreen(
                                         testTag = "register_email_submit_button"
                                     )
                                 }
+                            }
                             }
                         }
 
@@ -829,7 +976,7 @@ fun AuthScreen(
     }
 
     if (showForgotPasswordDialog) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { if (!uiState.isLoading) showForgotPasswordDialog = false },
             title = { Text("Recuperar contraseña") },
             text = {
@@ -903,6 +1050,72 @@ fun AuthScreen(
 }
 
 @Composable
+private fun CompactAuthThemeCapsule(
+    currentMode: ThemeMode,
+    onSelect: (ThemeMode) -> Unit
+) {
+    val vybColors = LocalVybColors.current
+    val options: List<Triple<ThemeMode, ImageVector, Pair<String, String>>> = listOf(
+        Triple(ThemeMode.SYSTEM, Icons.Filled.SettingsBrightness, "Tema automático" to "theme_option_system"),
+        Triple(ThemeMode.LIGHT, Icons.Filled.LightMode, "Tema claro" to "theme_option_light"),
+        Triple(ThemeMode.AMOLED, Icons.Filled.DarkMode, "Tema oscuro" to "theme_option_amoled")
+    )
+    Surface(
+        shape = CircleShape,
+        color = vybColors.glassSurface,
+        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+        shadowElevation = if (vybColors.isDark) 0.dp else 1.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEach { (mode, icon, meta) ->
+                val (description, tag) = meta
+                val selected = currentMode == mode
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = if (vybColors.isDark) 0.14f else 0.10f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(180),
+                    label = "compact_theme_bg_${mode.name}"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.46f)
+                    },
+                    animationSpec = tween(180),
+                    label = "compact_theme_tint_${mode.name}"
+                )
+                IconButton(
+                    onClick = { onSelect(mode) },
+                    modifier = Modifier.testTag(tag)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(pillBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = description,
+                            tint = iconTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun OnboardingProfileScreen(
     registrationViewModel: RegistrationViewModel,
     initialDisplayName: String,
@@ -925,250 +1138,287 @@ fun OnboardingProfileScreen(
         )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .safeDrawingPadding()
-            .imePadding(),
-        contentAlignment = Alignment.Center
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.fillMaxSize()
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.14f else 0.08f),
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = if (vybColors.isDark) 0.06f else 0.04f),
+                            Color.Transparent
+                        ),
+                        center = Offset(540f, 240f),
+                        radius = 920f
+                    )
+                )
+                .safeDrawingPadding()
+                .imePadding(),
+            contentAlignment = Alignment.Center
         ) {
-            VybLogoBadge(size = 56.dp)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "Solo un paso más",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Elige cómo te verán en VYB. Podrás personalizar el resto después.",
-                style = MaterialTheme.typography.bodySmall,
-                color = vybColors.secondaryText,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(18.dp))
-
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    // Compact live profile preview
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = vybColors.nestedSurface,
-                        border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VybAvatar(
-                                avatarUrl = uiState.avatarUrl,
-                                displayName = uiState.displayName.ifBlank { "VYB" },
-                                size = 48.dp,
-                                showGradientRing = true,
-                                isVerified = isAccountVerified
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = uiState.displayName.ifBlank { "Tu nombre en VYB" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val phonePreview = formatCostaRicaPhone(uiState.normalizedPhone)
-                                Text(
-                                    text = buildString {
-                                        append("@")
-                                        append(uiState.cleanUsername.ifBlank { "usuario" })
-                                        if (!phonePreview.isNullOrBlank()) {
-                                            append(" · ")
-                                            append(phonePreview)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = vybColors.secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(
-                        value = uiState.displayName,
-                        onValueChange = registrationViewModel::updateDisplayName,
-                        label = { Text("Nombre visible") },
-                        placeholder = { Text("Ej. Sofía Vargas") },
-                        leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_name_input")
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = uiState.username,
-                        onValueChange = registrationViewModel::updateUsername,
-                        label = { Text("Usuario único") },
-                        prefix = { Text("@", fontWeight = FontWeight.Bold) },
-                        leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
-                        trailingIcon = {
-                            when (uiState.usernameAvailability) {
-                                UsernameAvailability.CHECKING -> CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                UsernameAvailability.AVAILABLE -> Icon(
-                                    Icons.Filled.CheckCircle,
-                                    contentDescription = "Disponible",
-                                    tint = vybColors.sinpeEmerald
-                                )
-                                UsernameAvailability.TAKEN -> Icon(
-                                    Icons.Filled.ErrorOutline,
-                                    contentDescription = "En uso",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                                else -> Unit
-                            }
-                        },
-                        supportingText = {
-                            val supportMsg = when (uiState.usernameAvailability) {
-                                UsernameAvailability.CHECKING -> "Comprobando disponibilidad en VYB..."
-                                UsernameAvailability.AVAILABLE -> "@${uiState.cleanUsername} está disponible"
-                                UsernameAvailability.TAKEN -> "Ese @usuario ya está ocupado. Elige otro."
-                                UsernameAvailability.INVALID,
-                                UsernameAvailability.IDLE -> "Mínimo 3 caracteres (letras, números o _)"
-                            }
-                            val supportColor = when (uiState.usernameAvailability) {
-                                UsernameAvailability.AVAILABLE -> vybColors.sinpeEmerald
-                                UsernameAvailability.TAKEN -> MaterialTheme.colorScheme.error
-                                else -> vybColors.secondaryText
-                            }
-                            Text(supportMsg, color = supportColor)
-                        },
-                        isError = uiState.usernameAvailability == UsernameAvailability.TAKEN,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Next
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_username_input")
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-                    val onboardingPhoneMask = remember { CostaRicaPhoneVisualTransformation() }
-                    val onboardingPhoneError = uiState.phoneDigits.isNotEmpty() && uiState.phoneDigits.length < 8
-                    OutlinedTextField(
-                        value = uiState.phoneDigits,
-                        onValueChange = registrationViewModel::updatePhoneDigits,
-                        label = { Text("Teléfono (+506, opcional)") },
-                        placeholder = {
-                            Text(
-                                text = "8888-8888",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        prefix = {
-                            Text(
-                                "+506 ",
-                                style = VybMonoTabularStyle,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
-                        visualTransformation = onboardingPhoneMask,
-                        isError = onboardingPhoneError,
-                        supportingText = {
-                            Text(
-                                text = if (onboardingPhoneError) {
-                                    "Debe tener exactamente 8 dígitos (XXXX-XXXX)"
-                                } else {
-                                    "Opcional · Permite que tus contactos te encuentren en su agenda"
-                                },
-                                color = if (onboardingPhoneError) MaterialTheme.colorScheme.error else vybColors.secondaryText
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (uiState.isFormValid && !uiState.isSaving) {
-                                    registrationViewModel.submitRegistration(context, isAccountVerified)
-                                }
-                            }
-                        ),
-                        singleLine = true,
-                        textStyle = VybMonoTabularStyle,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_phone_input")
-                    )
-
-                    Spacer(Modifier.height(18.dp))
-                    VybPrimaryGradientButton(
-                        text = "Entrar a VYB",
-                        enabled = uiState.isFormValid,
-                        isLoading = uiState.isSaving,
-                        onClick = { registrationViewModel.submitRegistration(context, isAccountVerified) },
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "complete_onboarding_button"
-                    )
-                }
-            }
-
-            if (!uiState.errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(12.dp))
+                VybLogoBadge(size = 56.dp)
+                Spacer(Modifier.height(10.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = CircleShape,
+                    color = vybColors.glassPillSurface,
+                    border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+                    modifier = Modifier.testTag("onboarding_step_pill")
                 ) {
                     Text(
-                        text = uiState.errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp)
+                        text = "Paso 2 de 2",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = vybColors.secondaryText,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
-            }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Solo un paso más",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Elige cómo te verán en VYB. Podrás personalizar el resto después.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = vybColors.secondaryText,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(18.dp))
 
-            Spacer(Modifier.height(12.dp))
-            TextButton(
-                onClick = onSignOut,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Cerrar sesión")
+                Card(
+                    shape = RoundedCornerShape(26.dp),
+                    colors = CardDefaults.cardColors(containerColor = vybColors.glassCardSurface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = BorderStroke(0.9.dp, vybColors.glassBorderBrush),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(22.dp)) {
+                        // Compact live profile preview
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = vybColors.glassSurface,
+                            border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VybAvatar(
+                                    avatarUrl = uiState.avatarUrl,
+                                    displayName = uiState.displayName.ifBlank { "VYB" },
+                                    size = 48.dp,
+                                    showGradientRing = true,
+                                    isVerified = isAccountVerified
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = uiState.displayName.ifBlank { "Tu nombre en VYB" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val phonePreview = formatCostaRicaPhone(uiState.normalizedPhone)
+                                    Text(
+                                        text = buildString {
+                                            append("@")
+                                            append(uiState.cleanUsername.ifBlank { "usuario" })
+                                            if (!phonePreview.isNullOrBlank()) {
+                                                append(" · ")
+                                                append(phonePreview)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = vybColors.secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+                        OutlinedTextField(
+                            value = uiState.displayName,
+                            onValueChange = registrationViewModel::updateDisplayName,
+                            label = { Text("Nombre visible") },
+                            placeholder = { Text("Ej. Sofía Vargas") },
+                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_name_input")
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+                        val showUsernameSupport = uiState.username.isNotBlank() ||
+                            uiState.usernameAvailability != UsernameAvailability.IDLE
+                        OutlinedTextField(
+                            value = uiState.username,
+                            onValueChange = registrationViewModel::updateUsername,
+                            label = { Text("Usuario único") },
+                            prefix = { Text("@", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
+                            trailingIcon = {
+                                when (uiState.usernameAvailability) {
+                                    UsernameAvailability.CHECKING -> CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    UsernameAvailability.AVAILABLE -> Icon(
+                                        Icons.Filled.CheckCircle,
+                                        contentDescription = "Disponible",
+                                        tint = vybColors.sinpeEmerald
+                                    )
+                                    UsernameAvailability.TAKEN -> Icon(
+                                        Icons.Filled.ErrorOutline,
+                                        contentDescription = "En uso",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    else -> Unit
+                                }
+                            },
+                            supportingText = if (showUsernameSupport) {
+                                {
+                                    val supportMsg = when (uiState.usernameAvailability) {
+                                        UsernameAvailability.CHECKING -> "Comprobando disponibilidad..."
+                                        UsernameAvailability.AVAILABLE -> "@${uiState.cleanUsername} disponible"
+                                        UsernameAvailability.TAKEN -> "Ese @usuario ya está ocupado."
+                                        UsernameAvailability.INVALID,
+                                        UsernameAvailability.IDLE -> "Mínimo 3 caracteres (letras, números o _)"
+                                    }
+                                    val supportColor = when (uiState.usernameAvailability) {
+                                        UsernameAvailability.AVAILABLE -> vybColors.sinpeEmerald
+                                        UsernameAvailability.TAKEN -> MaterialTheme.colorScheme.error
+                                        else -> vybColors.secondaryText
+                                    }
+                                    Text(supportMsg, color = supportColor)
+                                }
+                            } else {
+                                null
+                            },
+                            isError = uiState.usernameAvailability == UsernameAvailability.TAKEN,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_username_input")
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+                        val onboardingPhoneMask = remember { CostaRicaPhoneVisualTransformation() }
+                        val onboardingPhoneError = uiState.phoneDigits.isNotEmpty() && uiState.phoneDigits.length < 8
+                        OutlinedTextField(
+                            value = uiState.phoneDigits,
+                            onValueChange = registrationViewModel::updatePhoneDigits,
+                            label = { Text("Teléfono (+506, opcional)") },
+                            placeholder = {
+                                Text(
+                                    text = "8888-8888",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            prefix = {
+                                Text(
+                                    "+506 ",
+                                    style = VybMonoTabularStyle,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
+                            visualTransformation = onboardingPhoneMask,
+                            isError = onboardingPhoneError,
+                            supportingText = if (onboardingPhoneError) {
+                                {
+                                    Text(
+                                        text = "Debe tener exactamente 8 dígitos (XXXX-XXXX)",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (uiState.isFormValid && !uiState.isSaving) {
+                                        registrationViewModel.submitRegistration(context, isAccountVerified)
+                                    }
+                                }
+                            ),
+                            singleLine = true,
+                            textStyle = VybMonoTabularStyle,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_phone_input")
+                        )
+
+                        Spacer(Modifier.height(18.dp))
+                        VybPrimaryGradientButton(
+                            text = "Entrar a VYB",
+                            enabled = uiState.isFormValid,
+                            isLoading = uiState.isSaving,
+                            onClick = { registrationViewModel.submitRegistration(context, isAccountVerified) },
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "complete_onboarding_button"
+                        )
+                    }
+                }
+
+                if (!uiState.errorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = uiState.errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                TextButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cerrar sesión")
+                }
             }
         }
     }

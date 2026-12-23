@@ -55,7 +55,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -233,7 +233,7 @@ fun ContactProfileSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         VYBTheme(
             themeMode = if (vybColors.isDark) ThemeMode.AMOLED else ThemeMode.LIGHT,
@@ -263,73 +263,66 @@ fun ContactProfileSheet(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Clean Visitor Identity Card: Unobstructed Portada Live + Horizontal Clean Avatar beside Name & @username (NEVER phone)
+                    // Clean Visitor Identity Header: Unobstructed Portada Live blended into background + Horizontal Clean Avatar beside Name & @username (NEVER phone)
                     item(key = "contact_identity_card") {
-                        Card(
-                            shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(containerColor = contactCardBg),
-                            border = BorderStroke(1.dp, vybColors.hairlineBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                ProfileMediaCoverBanner(
-                                    coverPhotoUrl = liveProfile?.coverPhotoUrl,
-                                    coverVideoMediaId = liveProfile?.coverVideoMediaId,
-                                    loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-                                    blendTargetColor = contactCardBg,
-                                    isDark = vybColors.isDark,
-                                    height = 196.dp,
-                                    topCornerRadius = 24.dp,
-                                    editable = false,
-                                    onSettingsClick = null
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            ProfileMediaCoverBanner(
+                                coverPhotoUrl = liveProfile?.coverPhotoUrl,
+                                coverVideoMediaId = liveProfile?.coverVideoMediaId,
+                                loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                blendTargetColor = MaterialTheme.colorScheme.background,
+                                isDark = visitedColors.isDark,
+                                height = 196.dp,
+                                topCornerRadius = 20.dp,
+                                editable = false,
+                                onSettingsClick = null
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 4.dp,
+                                        end = 4.dp,
+                                        top = 12.dp,
+                                        bottom = 6.dp
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                VybRoundedSquareAvatar(
+                                    avatarUrl = avatarUrl,
+                                    displayName = displayName,
+                                    size = 96.dp,
+                                    cornerRadius = 24.dp,
+                                    showGradientRing = false,
+                                    showBorder = false,
+                                    statusText = null
                                 )
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            start = 18.dp,
-                                            end = 18.dp,
-                                            top = 14.dp,
-                                            bottom = 16.dp
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.Start,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    VybRoundedSquareAvatar(
-                                        avatarUrl = avatarUrl,
-                                        displayName = displayName,
-                                        size = 96.dp,
-                                        cornerRadius = 24.dp,
-                                        showGradientRing = false,
-                                        showBorder = false,
-                                        statusText = null
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        horizontalAlignment = Alignment.Start,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
+                                    if (username.isNotBlank()) {
                                         Text(
-                                            text = displayName,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 2,
+                                            text = "@$username",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
+                                            maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (username.isNotBlank()) {
-                                            Text(
-                                                text = "@$username",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        // Phone number is strictly hidden for visitors by privacy policy
                                     }
+                                    // Phone number is strictly hidden for visitors by privacy policy
                                 }
                             }
                         }
@@ -476,7 +469,7 @@ fun ContactProfileSheet(
     }
 
     if (showBlockConfirmDialog) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showBlockConfirmDialog = false },
             title = { Text("Bloquear a $displayName") },
             text = { Text("Esta persona aparecerá en Configuración > Contactos Bloqueados y podrás desbloquearla cuando quieras.") },
@@ -1880,7 +1873,7 @@ fun GroupInfoMembersSheet(
     }
 
     if (showLeaveGroupConfirm) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showLeaveGroupConfirm = false },
             title = { Text("Salir del grupo") },
             text = { Text("¿Deseas salir de \"${chat.title ?: "Grupo VYB"}\"? Ya no recibirás mensajes ni alertas de este grupo.") },
@@ -1905,7 +1898,7 @@ fun GroupInfoMembersSheet(
     }
 
     if (showDeleteGroupConfirm) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showDeleteGroupConfirm = false },
             title = { Text("Eliminar grupo") },
             text = { Text("Se eliminará el grupo \"${chat.title ?: "Grupo VYB"}\" junto con todos sus mensajes para todos los integrantes. Esta acción no se puede deshacer.") },

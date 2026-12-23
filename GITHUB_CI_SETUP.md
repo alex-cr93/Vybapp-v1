@@ -32,7 +32,7 @@ Ve a **GitHub → Tu repositorio → Settings → Secrets and variables → Acti
 
 ### Secretos opcionales recomendados
 - **`MAPS_API_KEY`**: clave de Google Maps para mapas en vivo.
-- **`TURN_CREDENTIALS_URL`** *(recomendado para llamadas 4G/5G con Metered.ca)*: pega directamente tu URL de credenciales de **Metered.ca** (`https://<tu-app>.metered.live/api/v1/turn/credentials?apiKey=...`). También puedes usar las 3 variables estáticas **`TURN_SERVER_URLS`**, **`TURN_USERNAME`** y **`TURN_CREDENTIAL`** de Metered.ca (o como alternativa opcional, `CLOUDFLARE_TURN_KEY_ID` + `CLOUDFLARE_TURN_API_TOKEN`).
+- **`TURN_SERVER_URLS`**, **`TURN_USERNAME`** y **`TURN_CREDENTIAL`** *(recomendados para llamadas 4G/5G con ExpressTURN)*: servidor (`free.expressturn.com:3478`), usuario y contraseña de tu cuenta ExpressTURN para conectar llamadas y videollamadas entre Wi-Fi y datos móviles.
 - **`RECAPTCHA_SITE_KEY`**: opcional si usas reCAPTCHA Enterprise en Release (si no está definido, Release usa **Play Integrity** automáticamente al registrar el SHA-256 en Firebase App Check).
 - **`FIREBASE_APPCHECK_DEBUG_TOKEN`**: solo necesario si ejecutas manualmente una compilación `debug` puntual desde `workflow_dispatch`.
 - **`FIREBASE_SERVICE_ACCOUNT`** *(recomendado, sin necesidad de computadora)*: para desplegar automáticamente las Cloud Functions de notificaciones push instantáneas (`.github/workflows/deploy-functions.yml`). Desde el navegador del teléfono abre **Firebase Console → Configuración del proyecto → Cuentas de servicio → Generar nueva clave privada**, abre el archivo `.json` descargado, copia todo su contenido y pégalo en GitHub Secrets como `FIREBASE_SERVICE_ACCOUNT`.

@@ -3435,6 +3435,252 @@ test("chats: atomic WriteBatch message send with FieldValue.increment succeeds",
   await assertSucceeds(batch.commit());
 });
 
+test("chats: live typing/recording status is self-only and forwarded messages validate cleanly", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate();
+  const chatId = "dm_typing_and_forward";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("chats").doc(chatId).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      chatType: "direct",
+      lastMessageText: "Hola",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Alice sets own typing, recording, and idle states
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).update({
+      [`typingStatus.${ALICE_UID}`]: "typing",
+      [`typingUpdatedAt.${ALICE_UID}`]: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).update({
+      [`typingStatus.${ALICE_UID}`]: "recording",
+      [`typingUpdatedAt.${ALICE_UID}`]: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).update({
+      [`typingStatus.${ALICE_UID}`]: "idle",
+      [`typingUpdatedAt.${ALICE_UID}`]: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid typing value, cross-user tampering, or outsider updates are denied
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).update({
+      [`typingStatus.${ALICE_UID}`]: "invalid_mode",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).update({
+      [`typingStatus.${ALICE_UID}`]: "typing",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).update({
+      [`typingStatus.${CHARLIE_UID}`]: "typing",
+      updatedAt: ts,
+    })
+  );
+
+  // Forwarded message with valid boolean flag succeeds; non-boolean denied
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_fwd_1").set({
+      chatId,
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      messageType: "text",
+      text: "Mensaje reenviado",
+      forwarded: true,
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_fwd_bad").set({
+      chatId,
+      participantUids: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      messageType: "text",
+      text: "Mal tipo",
+      forwarded: "yes",
+      deliveredTo: [ALICE_UID],
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Starred messages: owner-only create/get/list/delete and strict schema validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate();
+
+  const validStarPayload = {
+    messageId: "msg_star_1",
+    chatId: "chat_alpha",
+    chatTitle: "Lourdes Miturn",
+    senderId: BOB_UID,
+    senderName: "Bob",
+    previewText: "Nos vemos a las 7 en el café",
+    messageType: "text",
+    messageCreatedAtMs: Date.now() - 10000,
+    starredAt: ts,
+  };
+
+  // Owner creates valid starred message
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .set(validStarPayload)
+  );
+
+  // Owner can get and list (with limit <= 200)
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .get()
+  );
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .limit(200)
+      .get()
+  );
+
+  // Listing over limit (> 200) is denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .limit(201)
+      .get()
+  );
+
+  // Update is forbidden (immutable snapshot; unstar via delete)
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .update({ previewText: "Editado" })
+  );
+
+  // Cross-user read/list/write/delete denied
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .limit(20)
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_hack")
+      .set({ ...validStarPayload, messageId: "msg_star_hack" })
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .delete()
+  );
+
+  // Unauthenticated access denied
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .get()
+  );
+
+  // Invalid payloads rejected (mismatched messageId, invalid type, extra fields)
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_mismatch")
+      .set({ ...validStarPayload, messageId: "other_id" })
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_badtype")
+      .set({ ...validStarPayload, messageId: "msg_star_badtype", messageType: "unknown_type" })
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_extra")
+      .set({ ...validStarPayload, messageId: "msg_star_extra", extraField: "nope" })
+  );
+
+  // Owner can delete (unstar)
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("starred_messages")
+      .doc("msg_star_1")
+      .delete()
+  );
+});
+
+
+
 
 
 

@@ -71,7 +71,6 @@ import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ZoomInMap
 import androidx.compose.material.icons.filled.ZoomOutMap
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -498,7 +497,12 @@ fun EspectroVybSection(
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
-                        modifier = Modifier.testTag("espectro_menu_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(vybColors.glassSurface)
+                            .border(0.85.dp, vybColors.glassBorderBrush, CircleShape)
+                            .testTag("espectro_menu_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreHoriz,
@@ -509,16 +513,20 @@ fun EspectroVybSection(
 
                     DropdownMenu(
                         expanded = showMenu,
-                        onDismissRequest = { showMenu = false }
+                        onDismissRequest = { showMenu = false },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = vybColors.glassNavContainer,
+                        border = BorderStroke(0.9.dp, vybColors.glassBorderBrush)
                     ) {
                         val monthMemories = remember(allMemoriesInYear, activeMonth, selectedYear) {
                             SpectrumTimelineLogic.filterMemoriesByMonth(allMemoriesInYear, activeMonth, selectedYear)
                                 .sortedWith(compareBy({ it.dateKey }, { it.createdAt?.seconds ?: 0L }))
                         }
+                        val neutralMenuIconTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
                         DropdownMenuItem(
                             text = { Text("Presentación del mes") },
                             leadingIcon = {
-                                Icon(Icons.Filled.Slideshow, contentDescription = null, tint = SpectrumMomentMagenta)
+                                Icon(Icons.Filled.Slideshow, contentDescription = null, tint = neutralMenuIconTint)
                             },
                             enabled = monthMemories.isNotEmpty(),
                             onClick = {
@@ -532,7 +540,7 @@ fun EspectroVybSection(
                         DropdownMenuItem(
                             text = { Text(if (isOwner) "Resumen de tu año" else "Resumen del año") },
                             leadingIcon = {
-                                Icon(Icons.Filled.CollectionsBookmark, contentDescription = null, tint = SpectrumPhotoViolet)
+                                Icon(Icons.Filled.CollectionsBookmark, contentDescription = null, tint = neutralMenuIconTint)
                             },
                             onClick = {
                                 showMenu = false
@@ -543,7 +551,7 @@ fun EspectroVybSection(
                         DropdownMenuItem(
                             text = { Text("Recuerdo al azar") },
                             leadingIcon = {
-                                Icon(Icons.Filled.Shuffle, contentDescription = null, tint = SpectrumAudioCyan)
+                                Icon(Icons.Filled.Shuffle, contentDescription = null, tint = neutralMenuIconTint)
                             },
                             enabled = randomCandidateStacks.isNotEmpty(),
                             onClick = {
@@ -572,7 +580,8 @@ fun EspectroVybSection(
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (isCompactView) Icons.Filled.ZoomOutMap else Icons.Filled.ZoomInMap,
-                                    contentDescription = null
+                                    contentDescription = null,
+                                    tint = neutralMenuIconTint
                                 )
                             },
                             onClick = {
@@ -585,7 +594,7 @@ fun EspectroVybSection(
                             DropdownMenuItem(
                                 text = { Text("Círculo cercano") },
                                 leadingIcon = {
-                                    Icon(Icons.Filled.Group, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Filled.Group, contentDescription = null, tint = neutralMenuIconTint)
                                 },
                                 onClick = {
                                     showMenu = false
@@ -609,37 +618,44 @@ fun EspectroVybSection(
         ) {
             items(SpectrumFilter.entries, key = { it.name }) { filter ->
                 val selected = selectedFilter == filter
-                Surface(
-                    onClick = { onSelectFilter(filter) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (selected) {
-                        neutralDateInk.copy(alpha = if (isDark) 0.16f else 0.10f)
-                    } else {
-                        vybColors.nestedSurface
-                    },
-                    border = BorderStroke(
-                        width = if (selected) 1.25.dp else 1.dp,
-                        color = if (selected) {
-                            neutralDateInk.copy(alpha = if (isDark) 0.55f else 0.40f)
-                        } else {
-                            vybColors.hairlineBorder
-                        }
-                    ),
+                val pillShape = RoundedCornerShape(999.dp)
+                Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .height(40.dp)
-                        .testTag("espectro_filter_${filter.name.lowercase()}")
+                        .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .clickable { onSelectFilter(filter) }
+                        .testTag("espectro_filter_${filter.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                    Box(
+                        modifier = Modifier
+                            .clip(pillShape)
+                            .then(
+                                if (selected) {
+                                    Modifier
+                                        .background(vybColors.glassNavActivePill)
+                                        .border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.55f else 0.35f),
+                                            shape = pillShape
+                                        )
+                                } else {
+                                    Modifier
+                                        .background(vybColors.glassPillSurface)
+                                        .border(
+                                            width = 0.85.dp,
+                                            brush = vybColors.glassBorderBrush,
+                                            shape = pillShape
+                                        )
+                                }
+                            )
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
                     ) {
                         Text(
                             text = filter.label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) neutralDateInk else vybColors.secondaryText,
+                            color = if (selected) MaterialTheme.colorScheme.primary else vybColors.secondaryText,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -651,19 +667,15 @@ fun EspectroVybSection(
         // 3. Interactive Timeline Stage with Reactive Neon Wave + Strictly Filtered Month Nodes
         val stageHeight = if (isCompactView) 256.dp else 364.dp
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = if (isDark) {
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-            } else {
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-            },
+            shape = RoundedCornerShape(26.dp),
+            color = vybColors.glassCardSurface,
             border = BorderStroke(
                 width = 1.dp,
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        vybColors.hairlineBorder,
-                        animatedWaveColor.copy(alpha = 0.45f),
-                        vybColors.hairlineBorder
+                        vybColors.glassBorderHighlight,
+                        animatedWaveColor.copy(alpha = 0.50f),
+                        vybColors.glassBorderHighlight
                     )
                 )
             ),
@@ -1030,7 +1042,7 @@ fun EspectroVybSection(
             }
         }
 
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showYearDialog = false },
             icon = {
                 Icon(

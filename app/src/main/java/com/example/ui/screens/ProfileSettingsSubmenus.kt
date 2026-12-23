@@ -58,8 +58,10 @@ import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.StarredMessagesSheet
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -115,6 +117,7 @@ import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
+import com.example.data.model.StarredMessage
 import com.example.data.model.ThemeMode
 import com.example.data.model.VybConstants
 import com.example.data.repository.UserRepository
@@ -206,10 +209,14 @@ fun ProfileSettingsNavigator(
     onUnblockPhone: (String) -> Unit,
     onBlockByIdentifier: (String, (Boolean, String) -> Unit) -> Unit,
     onOpenPasswordModal: () -> Unit,
+    starredMessages: List<StarredMessage> = emptyList(),
+    onUnstarMessage: (String) -> Unit = {},
+    onOpenStarredChat: (String) -> Unit = {},
     onSignOut: () -> Unit,
     isExpanded: Boolean
 ) {
     val vybColors = LocalVybColors.current
+    var showStarredSheet by remember { mutableStateOf(false) }
 
     BackHandler {
         if (currentPage == ProfileSettingsPage.LIST) {
@@ -220,10 +227,16 @@ fun ProfileSettingsNavigator(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Settings Top App Bar
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            modifier = Modifier.fillMaxWidth()
+        // Settings Top App Bar (translucent, harmonized with custom background / theme)
+        val settingsHeaderBrush = if (vybColors.hasCustomBackground) {
+            vybColors.customHeaderScrimBrush
+        } else {
+            vybColors.headerSurfaceBrush
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(settingsHeaderBrush)
         ) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Row(
@@ -293,7 +306,7 @@ fun ProfileSettingsNavigator(
                     modifier = Modifier
                         .widthIn(max = if (isExpanded) 860.dp else 640.dp)
                         .fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 110.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 136.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     when (page) {
@@ -385,14 +398,14 @@ fun ProfileSettingsNavigator(
                             }
                             item(key = "settings_primary_group") {
                                 Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = vybColors.glassCardSurface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
                                     border = if (vybColors.activeGradientPresetKey != "default") {
-                                        BorderStroke(1.25.dp, vybColors.accentBrush)
+                                        BorderStroke(1.15.dp, vybColors.accentBrush)
                                     } else {
-                                        BorderStroke(1.dp, vybColors.hairlineBorder)
+                                        BorderStroke(0.85.dp, vybColors.glassBorderBrush)
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -433,6 +446,21 @@ fun ProfileSettingsNavigator(
                                             onClick = { onSelectPage(ProfileSettingsPage.ASSISTANT) }
                                         )
                                         SettingsRowDivider()
+                                        SettingsMenuRow(
+                                            icon = Icons.Outlined.StarOutline,
+                                            iconTint = MaterialTheme.colorScheme.onSurface,
+                                            title = "Mensajes destacados",
+                                            subtitle = if (starredMessages.isEmpty()) {
+                                                "Guarda mensajes importantes de tus chats"
+                                            } else if (starredMessages.size == 1) {
+                                                "1 mensaje guardado"
+                                            } else {
+                                                "${starredMessages.size} mensajes guardados"
+                                            },
+                                            testTag = "settings_row_starred",
+                                            onClick = { showStarredSheet = true }
+                                        )
+                                        SettingsRowDivider()
                                         val totalBlockedCount = blockedProfiles.size + blockedPhones.size
                                         SettingsMenuRow(
                                             icon = Icons.Filled.Block,
@@ -451,11 +479,11 @@ fun ProfileSettingsNavigator(
                             }
                             item(key = "settings_brand_footer") {
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = vybColors.glassCardSurface,
                                     tonalElevation = vybColors.cardElevationDp,
                                     shadowElevation = vybColors.cardElevationDp,
-                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                    border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 6.dp, bottom = 8.dp)
@@ -657,6 +685,29 @@ fun ProfileSettingsNavigator(
                 }
             }
         }
+    }
+
+    if (showStarredSheet) {
+        StarredMessagesSheet(
+            title = "Mensajes destacados",
+            subtitle = if (starredMessages.isEmpty()) {
+                "Sincronizados en tu cuenta"
+            } else {
+                "${starredMessages.size} en todos tus chats"
+            },
+            messages = starredMessages,
+            showChatBadge = true,
+            onSelectMessage = { item ->
+                showStarredSheet = false
+                if (item.chatId.isNotBlank()) {
+                    onOpenStarredChat(item.chatId)
+                }
+            },
+            onUnstar = { item ->
+                onUnstarMessage(item.messageId.ifBlank { item.id })
+            },
+            onDismiss = { showStarredSheet = false }
+        )
     }
 }
 
@@ -1553,9 +1604,8 @@ private fun AccountAndSessionSubmenuContent(
         val emailOk = cleanEmail.contains("@") && cleanEmail.contains(".")
         val passOk = cleanPass.length >= AuthCredentialHelper.MIN_PASSWORD_LENGTH
 
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showLinkEmailDialog = false },
-            containerColor = if (vybColors.isDark) Color(0xFF141414) else MaterialTheme.colorScheme.surface,
             title = { Text("Vincular correo y contraseña") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1636,12 +1686,11 @@ private fun AccountAndSessionSubmenuContent(
         val phoneMask = remember { CostaRicaPhoneVisualTransformation() }
         val awaitingOtp = !accountLinkingState.pendingPhoneVerificationId.isNullOrBlank()
 
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = {
                 onCancelPhoneLink()
                 showLinkPhoneDialog = false
             },
-            containerColor = if (vybColors.isDark) Color(0xFF141414) else MaterialTheme.colorScheme.surface,
             title = { Text("Vincular teléfono (+506)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1860,13 +1909,13 @@ private fun SettingsSubmenuCard(
 ) {
     val vybColors = LocalVybColors.current
     Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = vybColors.glassCardSurface),
         elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
         border = if (vybColors.activeGradientPresetKey != "default") {
-            BorderStroke(1.15.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.42f else 0.30f))
+            BorderStroke(1.1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.42f else 0.30f))
         } else {
-            BorderStroke(0.75.dp, vybColors.hairlineBorder)
+            BorderStroke(0.85.dp, vybColors.glassBorderBrush)
         },
         modifier = modifier.fillMaxWidth()
     ) {

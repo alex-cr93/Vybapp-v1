@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -554,10 +554,8 @@ fun AppUpdateDialog(
 
     val isForced = release?.forceUpdate == true
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = { if (!isForced && state !is AppUpdateUiState.Downloading) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

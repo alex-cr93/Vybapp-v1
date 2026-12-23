@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +15,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -54,6 +59,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -63,6 +69,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
@@ -71,7 +78,6 @@ import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -113,9 +119,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -139,6 +148,7 @@ import com.example.data.model.SavedContact
 import com.example.data.model.SinpeVisibility
 import com.example.data.model.SpectrumMemory
 import com.example.data.model.SpectrumTimelineLogic
+import com.example.data.model.StarredMessage
 import com.example.data.model.UiState
 import com.example.data.model.VybConstants
 import com.example.ui.components.CloseCircleBottomSheet
@@ -152,6 +162,7 @@ import com.example.ui.components.ProfileBackgroundPreset
 import com.example.ui.components.ProfileFullScreenBackground
 import com.example.ui.components.ProfileGradientPreset
 import com.example.ui.components.ProfileMediaCoverBanner
+import com.example.ui.components.ProfileQrCardDialog
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.VybRoundedSquareAvatar
@@ -190,6 +201,9 @@ fun ProfileScreen(
     onCheckForUpdates: () -> Unit = {},
     isCheckingForUpdates: Boolean = false,
     updateCheckStatusLabel: String? = null,
+    starredMessages: List<StarredMessage> = emptyList(),
+    onUnstarMessage: (String) -> Unit = {},
+    onOpenStarredChat: (String) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -226,6 +240,7 @@ fun ProfileScreen(
 
     var settingsPage by remember { mutableStateOf<ProfileSettingsPage?>(null) }
     var showEditModal by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
     var pendingCoverUri by remember { mutableStateOf<Uri?>(null) }
     var wasUploadingCover by remember { mutableStateOf(false) }
     var showPasswordModal by remember { mutableStateOf(false) }
@@ -387,11 +402,16 @@ fun ProfileScreen(
                 onUnblockPhone = { profileViewModel.unblockPhone(it) },
                 onBlockByIdentifier = { query, cb -> profileViewModel.blockByIdentifier(query, cb) },
                 onOpenPasswordModal = { showPasswordModal = true },
+                starredMessages = starredMessages,
+                onUnstarMessage = onUnstarMessage,
+                onOpenStarredChat = { chatId ->
+                    settingsPage = null
+                    onOpenStarredChat(chatId)
+                },
                 onSignOut = onSignOut,
                 isExpanded = isExpanded
             )
         } else {
-            val identityCardBg = MaterialTheme.colorScheme.surface
             val showOwnerPhone = SpectrumTimelineLogic.shouldShowPhoneNumber(
                 profileOwnerUid = publicUser.userId,
                 viewerUid = publicUser.userId
@@ -406,7 +426,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .widthIn(max = if (isExpanded) 1040.dp else 640.dp)
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)
+                        .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)
                         .testTag("profile_minimal_top_bar"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -429,20 +449,23 @@ fun ProfileScreen(
                             onClick = { settingsPage = ProfileSettingsPage.LIST },
                             modifier = Modifier
                                 .size(48.dp)
+                                .clip(CircleShape)
+                                .background(vybColors.glassSurface)
+                                .border(0.9.dp, vybColors.glassBorderBrush, CircleShape)
                                 .testTag("profile_settings_menu_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Settings,
                                 contentDescription = "Ajustes",
                                 tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         if (availableUpdate != null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(top = 10.dp, end = 10.dp)
+                                    .padding(top = 8.dp, end = 8.dp)
                                     .size(9.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
@@ -456,52 +479,46 @@ fun ProfileScreen(
                         .widthIn(max = if (isExpanded) 1040.dp else 640.dp)
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 136.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Clean Profile Identity Card: Unobstructed Portada Live + Horizontal Clean Avatar beside Name & @user
+                    // Frameless Profile Hero: Portada Live smoothly dissolves into MaterialTheme.colorScheme.background
                     item(key = "profile_identity_card") {
-                        Card(
-                            shape = RoundedCornerShape(26.dp),
-                            colors = CardDefaults.cardColors(containerColor = identityCardBg),
-                            elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (vybColors.isDark) vybColors.neonBorder.copy(alpha = 0.72f) else vybColors.hairlineBorder
-                            ),
-                            modifier = Modifier.testTag("profile_identity_card")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_identity_card")
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                // Unobstructed Portada Live looping banner with organic fade
-                                ProfileMediaCoverBanner(
-                                    coverPhotoUrl = publicUser.coverPhotoUrl,
-                                    coverVideoMediaId = publicUser.coverVideoMediaId,
-                                    loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
-                                    blendTargetColor = identityCardBg,
-                                    isDark = vybColors.isDark,
-                                    height = 224.dp,
-                                    topCornerRadius = 26.dp,
-                                    uploadProgress = coverUploadProgress,
-                                    editable = true,
-                                    onEditClick = {
-                                        coverPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                        )
-                                    },
-                                    onSettingsClick = null,
-                                    showSettingsUpdateBadge = false
-                                )
+                            // Unobstructed Portada Live looping banner with organic 42% dissolve into screen background
+                            ProfileMediaCoverBanner(
+                                coverPhotoUrl = publicUser.coverPhotoUrl,
+                                coverVideoMediaId = publicUser.coverVideoMediaId,
+                                loadFullMediaFile = { id -> feedViewModel.loadFullMediaFile(context, id) },
+                                blendTargetColor = MaterialTheme.colorScheme.background,
+                                isDark = vybColors.isDark,
+                                height = 228.dp,
+                                topCornerRadius = 0.dp,
+                                uploadProgress = coverUploadProgress,
+                                editable = true,
+                                onEditClick = {
+                                    coverPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                },
+                                onSettingsClick = null,
+                                showSettingsUpdateBadge = false
+                            )
 
-                                // Horizontal identity row: enlarged clean borderless avatar beside Name, @username & Edit button
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            start = 18.dp,
-                                            end = 18.dp,
-                                            top = 16.dp,
-                                            bottom = 18.dp
-                                        ),
+                            // Horizontal identity row resting cleanly on the integrated background below the fade
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 18.dp,
+                                        end = 18.dp,
+                                        top = 6.dp,
+                                        bottom = 8.dp
+                                    ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
@@ -530,51 +547,135 @@ fun ProfileScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.fillMaxWidth()
                                         )
-                                        Text(
-                                            text = "@${publicUser.username}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
-                                            textAlign = TextAlign.Start,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.testTag("profile_username_text")
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Box(
+                                        var usernameCopied by remember(publicUser.username) { mutableStateOf(false) }
+                                        val profileHaptics = LocalHapticFeedback.current
+                                        LaunchedEffect(usernameCopied) {
+                                            if (usernameCopied) {
+                                                delay(1800L)
+                                                usernameCopied = false
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(vybColors.accentBrush)
-                                                .clickable { showEditModal = true }
-                                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                                                .testTag("profile_edit_button"),
-                                            contentAlignment = Alignment.Center
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    val handle = "@${publicUser.username}"
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    clipboard?.setPrimaryClip(ClipData.newPlainText("VYB Usuario", handle))
+                                                    profileHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    usernameCopied = true
+                                                    Toast.makeText(context, "Usuario $handle copiado", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                                                .testTag("profile_copy_username_button")
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
+                                            Text(
+                                                text = "@${publicUser.username}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (usernameCopied) {
+                                                    vybColors.sinpeEmerald
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f)
+                                                },
+                                                textAlign = TextAlign.Start,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .testTag("profile_username_text")
+                                            )
+                                            AnimatedContent(
+                                                targetState = usernameCopied,
+                                                transitionSpec = {
+                                                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.75f)) togetherWith
+                                                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.75f))
+                                                },
+                                                label = "copy_username_icon"
+                                            ) { copied ->
                                                 Icon(
-                                                    imageVector = Icons.Filled.Edit,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp)
+                                                    imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                                    contentDescription = if (copied) "Usuario copiado" else "Copiar usuario",
+                                                    tint = if (copied) {
+                                                        vybColors.sinpeEmerald
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+                                                    },
+                                                    modifier = Modifier.size(15.dp)
                                                 )
-                                                Text(
-                                                    text = "Editar perfil",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    maxLines = 1
-                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(vybColors.accentBrush)
+                                                    .clickable { showEditModal = true }
+                                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                                                    .testTag("profile_edit_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Edit,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Editar perfil",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { showQrDialog = true },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("profile_qr_button")
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(
+                                                        alpha = if (vybColors.isDark) 0.12f else 0.08f
+                                                    ),
+                                                    border = BorderStroke(
+                                                        0.85.dp,
+                                                        MaterialTheme.colorScheme.outlineVariant.copy(
+                                                            alpha = if (vybColors.isDark) 0.42f else 0.65f
+                                                        )
+                                                    ),
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.QrCode2,
+                                                            contentDescription = "Mostrar código QR de mi perfil",
+                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
                     // Compact Remote Update Banner — Shown ONLY when a newer app version is available
                     if (availableUpdate != null) {
@@ -590,6 +691,7 @@ fun ProfileScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
                                     .testTag("profile_update_available_banner")
                             ) {
                                 Row(
@@ -657,46 +759,48 @@ fun ProfileScreen(
 
                     // Centerpiece: Interactive Timeline «Espectro VYB»
                     item(key = "profile_espectro_vyb_section") {
-                        EspectroVybSection(
-                            isOwner = true,
-                            selectedYear = spectrumYear,
-                            selectedMonth = spectrumMonth,
-                            availableYears = availableYears,
-                            selectedFilter = spectrumFilter,
-                            isCompactView = isCompactSpectrum,
-                            isLoading = ownMemoriesState is UiState.Loading,
-                            allMemoriesInYear = allMemoriesInYear,
-                            dayStacks = ownDayStacks,
-                            inlineAudioState = inlineAudioState,
-                            loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
-                            onSelectYear = { spectrumViewModel.selectYear(it) },
-                            onSelectMonth = { spectrumViewModel.selectMonth(it) },
-                            onSelectFilter = { spectrumViewModel.selectFilter(it) },
-                            onToggleCompactView = { spectrumViewModel.toggleCompactView() },
-                            onUploadClick = { showUploadSheet = true },
-                            onOpenDayStack = { stack ->
-                                activeViewerSession = EspectroViewerSession(
-                                    memoryIds = stack.memories.map { it.id },
-                                    fallbackMemories = stack.memories,
-                                    initialIndex = 0,
-                                    titleOverride = null,
-                                    autoAdvance = false
-                                )
-                            },
-                            onOpenMonthPresentation = { month, memories ->
-                                val monthTitle = "${SpectrumTimelineLogic.spanishMonthFull(month)} $spectrumYear"
-                                activeViewerSession = EspectroViewerSession(
-                                    memoryIds = memories.map { it.id },
-                                    fallbackMemories = memories,
-                                    initialIndex = 0,
-                                    titleOverride = monthTitle,
-                                    autoAdvance = true
-                                )
-                            },
-                            onOpenYearRecap = { showYearRecap = true },
-                            onOpenCloseCircle = { showCloseCircleSheet = true },
-                            onToggleInlineAudio = { memory -> spectrumViewModel.toggleInlineAudio(memory) }
-                        )
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            EspectroVybSection(
+                                isOwner = true,
+                                selectedYear = spectrumYear,
+                                selectedMonth = spectrumMonth,
+                                availableYears = availableYears,
+                                selectedFilter = spectrumFilter,
+                                isCompactView = isCompactSpectrum,
+                                isLoading = ownMemoriesState is UiState.Loading,
+                                allMemoriesInYear = allMemoriesInYear,
+                                dayStacks = ownDayStacks,
+                                inlineAudioState = inlineAudioState,
+                                loadMediaFile = { mediaId -> spectrumViewModel.loadMediaFile(mediaId) },
+                                onSelectYear = { spectrumViewModel.selectYear(it) },
+                                onSelectMonth = { spectrumViewModel.selectMonth(it) },
+                                onSelectFilter = { spectrumViewModel.selectFilter(it) },
+                                onToggleCompactView = { spectrumViewModel.toggleCompactView() },
+                                onUploadClick = { showUploadSheet = true },
+                                onOpenDayStack = { stack ->
+                                    activeViewerSession = EspectroViewerSession(
+                                        memoryIds = stack.memories.map { it.id },
+                                        fallbackMemories = stack.memories,
+                                        initialIndex = 0,
+                                        titleOverride = null,
+                                        autoAdvance = false
+                                    )
+                                },
+                                onOpenMonthPresentation = { month, memories ->
+                                    val monthTitle = "${SpectrumTimelineLogic.spanishMonthFull(month)} $spectrumYear"
+                                    activeViewerSession = EspectroViewerSession(
+                                        memoryIds = memories.map { it.id },
+                                        fallbackMemories = memories,
+                                        initialIndex = 0,
+                                        titleOverride = monthTitle,
+                                        autoAdvance = true
+                                    )
+                                },
+                                onOpenYearRecap = { showYearRecap = true },
+                                onOpenCloseCircle = { showCloseCircleSheet = true },
+                                onToggleInlineAudio = { memory -> spectrumViewModel.toggleInlineAudio(memory) }
+                            )
+                        }
                     }
                 }
             }
@@ -746,6 +850,16 @@ fun ProfileScreen(
                 )
             },
             onDismiss = { showEditModal = false }
+        )
+    }
+
+    if (showQrDialog) {
+        ProfileQrCardDialog(
+            displayName = publicUser.displayName,
+            username = publicUser.username,
+            avatarUrl = publicUser.avatarUrl,
+            isVerified = isAccountVerified,
+            onDismiss = { showQrDialog = false }
         )
     }
 
@@ -936,9 +1050,8 @@ private fun EditProfileDialog(
     val phoneValid = phone.isEmpty() || phone.length == 8
     val usernameValid = username.length in 3..30
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
                 text = "Editar perfil",
@@ -954,8 +1067,8 @@ private fun EditProfileDialog(
                 // Avatar editor header row
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = vybColors.glassSurface,
+                    border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1009,8 +1122,8 @@ private fun EditProfileDialog(
                 // Cover photo editor card
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = vybColors.glassSurface,
+                    border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1072,8 +1185,8 @@ private fun EditProfileDialog(
                 // Direct Style & Hi5 Background / Gradient Studio entry inside Edit Profile
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = vybColors.glassSurface,
+                    border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1083,22 +1196,12 @@ private fun EditProfileDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Box(
-                                modifier = Modifier.size(40.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
+                            modifier = Modifier.size(22.dp)
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Personalización visual",
@@ -1251,7 +1354,7 @@ internal fun UpdatePasswordDialog(
     val matches = cleanConfirm.isNotEmpty() && cleanNew == cleanConfirm
     val valid = currentOk && longEnough && matches
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Contraseña de acceso") },
         text = {

@@ -29,14 +29,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -93,7 +95,7 @@ fun VybActionBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         shape = sheetShape,
-        containerColor = vybColors.sheetSurface,
+        containerColor = vybColors.glassNavContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = Color.Black.copy(alpha = if (vybColors.isDark) 0.70f else 0.45f),
         tonalElevation = 0.dp,
@@ -101,6 +103,11 @@ fun VybActionBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .border(
+                        width = 0.85.dp,
+                        brush = vybColors.glassBorderBrush,
+                        shape = sheetShape
+                    )
                     .padding(top = 10.dp, bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -111,9 +118,9 @@ fun VybActionBottomSheet(
                         .clip(CircleShape)
                         .background(
                             if (vybColors.isDark) {
-                                Color.White.copy(alpha = 0.22f)
+                                Color.White.copy(alpha = 0.28f)
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.26f)
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
                             }
                         )
                 )
@@ -125,23 +132,6 @@ fun VybActionBottomSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
         ) {
-            if (showNeonBottomGlow && vybColors.isDark) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(72.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    vybColors.electricBlue.copy(alpha = 0.14f),
-                                    vybColors.deepViolet.copy(alpha = 0.28f)
-                                )
-                            )
-                        )
-                )
-            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -197,7 +187,7 @@ fun VybSheetActionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    iconTint: Color? = null,
+    @Suppress("UNUSED_PARAMETER") iconTint: Color? = null,
     isDestructive: Boolean = false,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null
@@ -207,19 +197,12 @@ fun VybSheetActionRow(
     val scale = rememberTactilePressScale(interactionSource, pressedScale = 0.985f)
 
     val resolvedIconColor = when {
-        !enabled -> vybColors.secondaryText.copy(alpha = 0.55f)
+        !enabled -> vybColors.secondaryText.copy(alpha = 0.50f)
         isDestructive -> vybColors.destructiveRed
-        iconTint != null -> iconTint
-        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
-    }
-    val resolvedIconBg = when {
-        !enabled -> vybColors.tileSurface.copy(alpha = 0.45f)
-        isDestructive -> vybColors.destructiveRed.copy(alpha = 0.14f)
-        iconTint != null -> iconTint.copy(alpha = 0.14f)
-        else -> vybColors.tileSurface
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
     }
     val resolvedTextColor = when {
-        !enabled -> vybColors.secondaryText.copy(alpha = 0.65f)
+        !enabled -> vybColors.secondaryText.copy(alpha = 0.62f)
         isDestructive -> vybColors.destructiveRed
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -232,43 +215,31 @@ fun VybSheetActionRow(
                 scaleY = scale
             }
             .alpha(if (enabled) 1f else 0.56f)
-            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .padding(horizontal = 8.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(
-                    color = if (isDestructive) vybColors.destructiveRed else vybColors.electricBlue
+                    color = if (isDestructive) vybColors.destructiveRed else MaterialTheme.colorScheme.onSurface
                 ),
                 role = Role.Button,
                 onClick = onClick
             )
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(resolvedIconBg)
-                .border(
-                    width = 0.7.dp,
-                    color = if (isDestructive) {
-                        vybColors.destructiveRed.copy(alpha = 0.25f)
-                    } else {
-                        vybColors.hairlineBorder.copy(alpha = 0.55f)
-                    },
-                    shape = RoundedCornerShape(11.dp)
-                ),
+            modifier = Modifier.size(26.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = resolvedIconColor,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
 
@@ -410,7 +381,108 @@ fun VybNeonGradientButton(
 }
 
 /**
- * Unified Dark Premium + Neon confirmation dialog.
+ * Unified dense frosted-glass dialog matching VybLiquidGlassMenu's clean, high-legibility finish:
+ * high-opacity tinted glass backdrop, subtle neutral top sheen, luminous hairline border, and zero neon glow.
+ */
+@Composable
+fun VybGlassAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    properties: DialogProperties = DialogProperties()
+) {
+    val vybColors = LocalVybColors.current
+    val dialogShape = RoundedCornerShape(26.dp)
+    val glassBaseColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = if (vybColors.isDark) 0.94f else 0.96f
+    )
+    val neutralTopSheen = Brush.verticalGradient(
+        colors = if (vybColors.isDark) {
+            listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)
+        } else {
+            listOf(Color.White.copy(alpha = 0.42f), Color.Transparent)
+        }
+    )
+
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = properties
+    ) {
+        Surface(
+            shape = dialogShape,
+            color = glassBaseColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(0.9.dp, vybColors.glassBorderBrush),
+            tonalElevation = 0.dp,
+            shadowElevation = if (vybColors.isDark) 18.dp else 14.dp,
+            modifier = modifier
+                .fillMaxWidth()
+                .widthIn(min = 280.dp, max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(neutralTopSheen)
+                    .padding(horizontal = 24.dp, vertical = 22.dp)
+            ) {
+                if (icon != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        icon()
+                    }
+                }
+                if (title != null) {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                        ProvideTextStyle(
+                            value = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = if (text != null) 12.dp else 18.dp),
+                                contentAlignment = if (icon != null) Alignment.Center else Alignment.CenterStart
+                            ) {
+                                title()
+                            }
+                        }
+                    }
+                }
+                if (text != null) {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                        ProvideTextStyle(value = MaterialTheme.typography.bodyMedium) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 20.dp)
+                            ) {
+                                text()
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified frosted-glass confirmation dialog.
  * Red button is used exclusively when isDestructive = true.
  */
 @Composable
@@ -427,31 +499,19 @@ fun VybConfirmDialog(
     confirmTestTag: String? = null
 ) {
     val vybColors = LocalVybColors.current
-    val accent = if (isDestructive) vybColors.destructiveRed else vybColors.electricBlue
+    val accent = if (isDestructive) vybColors.destructiveRed else MaterialTheme.colorScheme.primary
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
         modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = vybColors.sheetSurface,
-        tonalElevation = 0.dp,
         icon = if (icon != null) {
             {
-                Surface(
-                    shape = CircleShape,
-                    color = accent.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                    modifier = Modifier.size(46.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isDestructive) vybColors.destructiveRed else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
+                    modifier = Modifier.size(28.dp)
+                )
             }
         } else {
             null
@@ -549,43 +609,20 @@ fun VybLiquidGlassMenu(
         }
 
         val p = progress.value
-        val menuShape = RoundedCornerShape(24.dp)
-        val glassBaseColor = if (vybColors.isDark) {
-            Color(0xFF141524).copy(alpha = 0.84f)
-        } else {
-            Color(0xFFFFFFFF).copy(alpha = 0.88f)
-        }
-        val specularSheenBrush = Brush.linearGradient(
+        val menuShape = RoundedCornerShape(22.dp)
+        val glassBaseColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (vybColors.isDark) 0.94f else 0.96f
+        )
+        val neutralTopSheen = Brush.verticalGradient(
             colors = if (vybColors.isDark) {
                 listOf(
-                    Color.White.copy(alpha = 0.14f),
-                    vybColors.accentColors.first().copy(alpha = 0.08f),
-                    vybColors.accentColors.last().copy(alpha = 0.06f),
+                    Color.White.copy(alpha = 0.06f),
                     Color.Transparent
                 )
             } else {
                 listOf(
-                    Color.White.copy(alpha = 0.72f),
-                    vybColors.accentColors.first().copy(alpha = 0.06f),
-                    vybColors.accentColors.last().copy(alpha = 0.05f),
-                    Color(0xFFF6F7FB).copy(alpha = 0.30f)
-                )
-            }
-        )
-        val glassBorderBrush = Brush.linearGradient(
-            colors = if (vybColors.isDark) {
-                listOf(
-                    Color.White.copy(alpha = 0.34f),
-                    vybColors.accentColors.first().copy(alpha = 0.36f),
-                    vybColors.accentColors.last().copy(alpha = 0.30f),
-                    Color.White.copy(alpha = 0.14f)
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.96f),
-                    vybColors.accentColors.first().copy(alpha = 0.28f),
-                    vybColors.accentColors.last().copy(alpha = 0.22f),
-                    Color(0xFFCBD5E1).copy(alpha = 0.70f)
+                    Color.White.copy(alpha = 0.40f),
+                    Color.Transparent
                 )
             }
         )
@@ -595,7 +632,7 @@ fun VybLiquidGlassMenu(
                 .fillMaxSize()
                 .background(
                     Color.Black.copy(
-                        alpha = (if (vybColors.isDark) 0.42f else 0.22f) * p
+                        alpha = (if (vybColors.isDark) 0.52f else 0.26f) * p
                     )
                 )
                 .clickable(
@@ -610,18 +647,18 @@ fun VybLiquidGlassMenu(
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(top = 56.dp, end = 12.dp, bottom = 20.dp)
-                    .widthIn(min = 252.dp, max = 292.dp)
+                    .widthIn(min = 248.dp, max = 288.dp)
                     .graphicsLayer {
-                        translationX = (1f - p) * 68f
-                        scaleX = 0.94f + (0.06f * p)
-                        scaleY = 0.94f + (0.06f * p)
+                        translationX = (1f - p) * 56f
+                        scaleX = 0.95f + (0.05f * p)
+                        scaleY = 0.95f + (0.05f * p)
                         alpha = p
                         transformOrigin = TransformOrigin(1f, 0f)
                     }
                     .shadow(
-                        elevation = if (vybColors.isDark) 22.dp else 16.dp,
+                        elevation = if (vybColors.isDark) 18.dp else 14.dp,
                         shape = menuShape,
-                        ambientColor = vybColors.accentColors.last().copy(alpha = 0.28f),
+                        ambientColor = Color.Black.copy(alpha = 0.30f),
                         spotColor = Color.Black.copy(alpha = 0.35f)
                     )
                     .clip(menuShape)
@@ -632,19 +669,19 @@ fun VybLiquidGlassMenu(
                     )
                     .testTag(contentTestTag)
             ) {
-                // Liquid Glass translucent frosted backing layer (lightweight layered tint + sheen without RenderThread blur stall)
+                // Dense, clean neutral frosted glass backing (high text legibility without blue glow)
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .background(glassBaseColor)
-                        .background(specularSheenBrush)
+                        .background(neutralTopSheen)
                 )
 
-                // Crisp foreground content + specular glass border
+                // Crisp foreground content + neutral subtle luminous rim
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(width = 1.1.dp, brush = glassBorderBrush, shape = menuShape)
+                        .border(width = 0.9.dp, brush = vybColors.glassBorderBrush, shape = menuShape)
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 8.dp)
                 ) {

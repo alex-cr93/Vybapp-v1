@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -94,6 +95,8 @@ import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.PublicUser
 import com.example.data.model.UiState
+import com.example.ui.components.CallHistoryShimmerSkeleton
+import com.example.ui.components.CallSignalQualityPill
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.VybAvatar
@@ -112,6 +115,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalView
@@ -131,6 +135,7 @@ fun CallsScreen(
     currentUser: PublicUser,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
     activeChats: List<Chat> = emptyList(),
+    scrollToTopTick: Int = 0,
     onRequestCallWithPermissions: (calleeUid: String, calleeName: String, calleeAvatar: String?, isVideo: Boolean) -> Unit,
     onRequestGroupCallWithPermissions: (chat: Chat, isVideo: Boolean) -> Unit = { _, _ -> },
     onJoinGroupCallWithPermissions: (CallSession) -> Unit = {},
@@ -143,6 +148,15 @@ fun CallsScreen(
     val canLoadMoreCalls by callViewModel.canLoadMoreCalls.collectAsStateWithLifecycle()
     val isLoadingMoreCalls by callViewModel.isLoadingMoreCalls.collectAsStateWithLifecycle()
     var selectedFilter by remember { mutableStateOf(CallHistoryFilter.ALL) }
+    val callsListState = rememberLazyListState()
+
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick > 0 &&
+            (callsListState.firstVisibleItemIndex > 0 || callsListState.firstVisibleItemScrollOffset > 0)
+        ) {
+            callsListState.animateScrollToItem(0)
+        }
+    }
 
     val allCalls = (historyState as? UiState.Success)?.data ?: emptyList()
     val missedCount = remember(allCalls) { allCalls.count { it.status == "missed" } }
@@ -155,11 +169,6 @@ fun CallsScreen(
         }
         val headerTitleColor = MaterialTheme.colorScheme.onBackground
         val headerSubtitleColor = vybColors.secondaryText
-        val unselectedChipBg = if (vybColors.hasCustomBackground) {
-            if (vybColors.isDark) Color(0xCC141422) else Color(0xF0FFFFFF)
-        } else {
-            vybColors.tileSurface
-        }
 
         Box(
             modifier = Modifier
@@ -185,7 +194,7 @@ fun CallsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = headerSubtitleColor
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -201,46 +210,53 @@ fun CallsScreen(
                         val isMissed = filter == CallHistoryFilter.MISSED
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(pillShape)
-                                .then(
-                                    when {
-                                        isSelected && isMissed -> Modifier.background(vybColors.destructiveRed)
-                                        isSelected -> Modifier.background(vybColors.accentBrush)
-                                        else -> Modifier
-                                            .background(unselectedChipBg)
-                                            .border(0.85.dp, vybColors.hairlineBorder, pillShape)
-                                    }
-                                )
                                 .clickable { selectedFilter = filter }
-                                .padding(horizontal = 16.dp, vertical = 9.dp)
                                 .testTag(
                                     if (filter == CallHistoryFilter.ALL) "calls_filter_all" else "calls_filter_missed"
-                                )
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(pillShape)
+                                    .then(
+                                        when {
+                                            isSelected && isMissed -> Modifier.background(vybColors.destructiveRed)
+                                            isSelected -> Modifier.background(vybColors.accentBrush)
+                                            else -> Modifier
+                                                .background(vybColors.glassPillSurface)
+                                                .border(0.85.dp, vybColors.glassBorderBrush, pillShape)
+                                        }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
                             ) {
-                                if (isMissed && missedCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) Color.White else vybColors.destructiveRed)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isMissed && missedCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) Color.White else vybColors.destructiveRed)
+                                        )
+                                    }
+                                    Text(
+                                        text = pillLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            Color.White
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
-                                Text(
-                                    text = pillLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        Color.White
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
                             }
                         }
                     }
@@ -254,8 +270,12 @@ fun CallsScreen(
 
         when (val state = historyState) {
             UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    CallHistoryShimmerSkeleton(
+                        modifier = Modifier
+                            .widthIn(max = if (isExpanded) 1040.dp else 720.dp)
+                            .fillMaxWidth()
+                    )
                 }
             }
             is UiState.Error -> {
@@ -295,6 +315,7 @@ fun CallsScreen(
                 } else {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         LazyColumn(
+                            state = callsListState,
                             modifier = Modifier
                                 .widthIn(max = if (isExpanded) 1040.dp else 720.dp)
                                 .fillMaxSize(),
@@ -302,7 +323,7 @@ fun CallsScreen(
                                 start = 16.dp,
                                 end = 16.dp,
                                 top = 12.dp,
-                                bottom = 110.dp
+                                bottom = 136.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -474,179 +495,215 @@ private fun CallHistoryCard(
         }
     }
 
+    val receivedGreenTint = if (vybColors.isDark) Color(0xFF34D399) else Color(0xFF059669)
     val directionTint = when {
         isMissedOrRejected -> vybColors.missedAccent
-        isOutgoing -> MaterialTheme.colorScheme.primary
-        else -> vybColors.sageGreen
+        isOutgoing -> if (vybColors.isDark) MaterialTheme.colorScheme.primary else vybColors.linkAccent
+        else -> receivedGreenTint
     }
+    val isVideoCall = call.callType == "video"
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = vybColors.cardElevationDp),
-        border = BorderStroke(1.dp, vybColors.hairlineBorder),
+    val liquidGlassContainer = if (vybColors.isDark) {
+        Color(0xFF151824).copy(alpha = 0.72f)
+    } else {
+        Color.White.copy(alpha = 0.76f)
+    }
+    val liquidGlassBorder = Brush.verticalGradient(
+        colors = if (vybColors.isDark) {
+            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.92f),
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f)
+            )
+        }
+    )
+    val liquidGlassSheen = Brush.verticalGradient(
+        colors = if (vybColors.isDark) {
+            listOf(Color.White.copy(alpha = 0.05f), Color.Transparent)
+        } else {
+            listOf(Color.White.copy(alpha = 0.48f), Color.Transparent)
+        }
+    )
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = liquidGlassContainer,
+        tonalElevation = 0.dp,
+        shadowElevation = if (vybColors.isDark) 0.dp else 1.5.dp,
+        border = BorderStroke(0.9.dp, liquidGlassBorder),
         modifier = modifier
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(contentAlignment = Alignment.BottomEnd) {
-                VybAvatar(
-                    avatarUrl = peerAvatar,
-                    displayName = peerName,
-                    size = 48.dp,
-                    statusText = null
-                )
-                if (call.groupCall) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainer),
-                        modifier = Modifier.size(20.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Group,
-                                contentDescription = "Llamada grupal",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = peerName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+        Box(modifier = Modifier.background(liquidGlassSheen)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(contentAlignment = Alignment.BottomEnd) {
+                    VybAvatar(
+                        avatarUrl = peerAvatar,
+                        displayName = peerName,
+                        size = 48.dp,
+                        statusText = null
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = formatRelativeTime(call.createdAt),
-                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                        color = vybColors.secondaryText,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.testTag("call_timestamp_${call.id}")
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = directionIcon,
-                        contentDescription = null,
-                        tint = directionTint,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    val prefixText = if (call.groupCall) {
-                        "Grupo (${call.participantUids.size}) · ${if (call.callType == "video") "Video" else "Audio"} · "
-                    } else {
-                        "${if (call.callType == "video") "Video" else "Audio"} · "
-                    }
-                    Text(
-                        text = prefixText,
-                        style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                        color = vybColors.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isMissed) {
+                    if (call.groupCall) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = vybColors.missedAccent.copy(alpha = 0.14f)
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainer),
+                            modifier = Modifier.size(20.dp)
                         ) {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                color = vybColors.missedAccent,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    .testTag("call_missed_label_${call.id}")
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Group,
+                                    contentDescription = "Llamada grupal",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
-                    } else {
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                            color = if (call.status == "rejected") vybColors.missedAccent else vybColors.secondaryText,
+                            text = peerName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = formatRelativeTime(call.createdAt),
+                            style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                            color = vybColors.secondaryText,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("call_timestamp_${call.id}")
                         )
                     }
-                }
-            }
-            Spacer(Modifier.width(4.dp))
-            if (isJoinableGroup) {
-                Button(
-                    onClick = onJoinGroupCall,
-                    colors = ButtonDefaults.buttonColors(containerColor = vybColors.sageGreen),
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("call_history_join_${call.id}")
-                ) {
-                    Text("Unirse", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                IconButton(
-                    onClick = { onCallAudio(peerUid, peerName, peerAvatar) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("call_audio_button_${call.id}")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.Call,
-                                contentDescription = "Llamar por voz",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(18.dp)
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = directionIcon,
+                            contentDescription = when {
+                                isMissedOrRejected -> "Llamada perdida o rechazada"
+                                isOutgoing -> "Llamada saliente"
+                                else -> "Llamada recibida"
+                            },
+                            tint = directionTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        val prefixText = if (call.groupCall) {
+                            "Grupo (${call.participantUids.size}) · ${if (isVideoCall) "Video" else "Audio"} · "
+                        } else {
+                            "${if (isVideoCall) "Video" else "Audio"} · "
+                        }
+                        Text(
+                            text = prefixText,
+                            style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
+                            color = if (!isOutgoing && !isMissedOrRejected) {
+                                receivedGreenTint
+                            } else {
+                                vybColors.secondaryText
+                            },
+                            fontWeight = if (!isOutgoing && !isMissedOrRejected) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (isMissed) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = vybColors.missedAccent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                    color = vybColors.missedAccent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        .testTag("call_missed_label_${call.id}")
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
+                                color = if (call.status == "rejected") vybColors.missedAccent else vybColors.secondaryText,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
-                IconButton(
-                    onClick = { onCallVideo(peerUid, peerName, peerAvatar) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("call_video_button_${call.id}")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-                        modifier = Modifier.size(38.dp)
+                Spacer(Modifier.width(6.dp))
+                if (isJoinableGroup) {
+                    Button(
+                        onClick = onJoinGroupCall,
+                        colors = ButtonDefaults.buttonColors(containerColor = receivedGreenTint),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("call_history_join_${call.id}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.Videocam,
-                                contentDescription = "Llamar por video",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Text("Unirse", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    val actionPillBg = if (vybColors.isDark) {
+                        Color.White.copy(alpha = 0.08f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                    }
+                    val actionPillBorder = if (vybColors.isDark) {
+                        Color.White.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                    }
+                    val actionIconTint = if (vybColors.isDark) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        vybColors.linkAccent
+                    }
+                    IconButton(
+                        onClick = {
+                            if (isVideoCall) {
+                                onCallVideo(peerUid, peerName, peerAvatar)
+                            } else {
+                                onCallAudio(peerUid, peerName, peerAvatar)
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag(if (isVideoCall) "call_video_button_${call.id}" else "call_audio_button_${call.id}")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = actionPillBg,
+                            border = BorderStroke(0.85.dp, actionPillBorder),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isVideoCall) Icons.Filled.Videocam else Icons.Filled.Call,
+                                    contentDescription = if (isVideoCall) "Devolver videollamada" else "Devolver llamada de voz",
+                                    tint = actionIconTint,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -779,47 +836,63 @@ fun CallModal(
                         .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 148.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = when (activeCall.connectionPhase) {
-                            CallConnectionPhase.RECONNECTING -> Color(0xFFF59E0B).copy(alpha = 0.22f)
-                            CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.24f)
-                            else -> Color.White.copy(alpha = 0.12f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            when (activeCall.connectionPhase) {
-                                CallConnectionPhase.RECONNECTING -> Color(0xFFFBBF24).copy(alpha = 0.6f)
-                                CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.6f)
-                                else -> Color.White.copy(alpha = 0.16f)
-                            }
-                        ),
-                        modifier = Modifier.testTag("group_call_status_pill")
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 48.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = when (activeCall.connectionPhase) {
+                                CallConnectionPhase.RECONNECTING -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+                                CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.24f)
+                                else -> Color.White.copy(alpha = 0.12f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when (activeCall.connectionPhase) {
+                                    CallConnectionPhase.RECONNECTING -> Color(0xFFFBBF24).copy(alpha = 0.6f)
+                                    CallConnectionPhase.FAILED -> vybColors.missedAccent.copy(alpha = 0.6f)
+                                    else -> Color.White.copy(alpha = 0.16f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("group_call_status_pill")
                         ) {
-                            if (isTransitioningConnection) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
-                                        Color(0xFFFBBF24)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isTransitioningConnection) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                            Color(0xFFFBBF24)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                } else {
+                                    Icon(Icons.Filled.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                                Text(
+                                    text = "$peerName · $activeCount en sala · $groupPhaseLabel",
+                                    style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            } else {
-                                Icon(Icons.Filled.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
-                            Text(
-                                text = "$peerName · $activeCount en sala · $groupPhaseLabel",
-                                style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        }
+
+                        val groupQuality = activeCall.callQuality
+                        if (!isInPictureInPictureMode &&
+                            activeCall.connectionPhase == CallConnectionPhase.CONNECTED &&
+                            groupQuality != null
+                        ) {
+                            CallSignalQualityPill(
+                                telemetry = groupQuality,
+                                isVideoCall = isVideoCall && activeCall.isVideoEnabled
                             )
                         }
                     }
@@ -1188,6 +1261,18 @@ fun CallModal(
                                 )
                             }
                         }
+                        val voiceQuality = activeCall.callQuality
+                        if (!activeCall.isIncoming &&
+                            !isInPictureInPictureMode &&
+                            activeCall.connectionPhase == CallConnectionPhase.CONNECTED &&
+                            voiceQuality != null
+                        ) {
+                            Spacer(Modifier.height(10.dp))
+                            CallSignalQualityPill(
+                                telemetry = voiceQuality,
+                                isVideoCall = isVideoCall && activeCall.isVideoEnabled
+                            )
+                        }
                         activeCall.errorMessage?.let { err ->
                             Spacer(Modifier.height(12.dp))
                             Text(
@@ -1221,49 +1306,66 @@ fun CallModal(
                         CallConnectionPhase.CONNECTING -> "$peerName · Conectando..."
                         else -> "$peerName · $formattedDuration"
                     }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
-                            Color(0xCC92400E)
-                        } else {
-                            Color.Black.copy(alpha = 0.58f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
-                                Color(0xFFFBBF24).copy(alpha = 0.65f)
-                            } else {
-                                Color.White.copy(alpha = 0.14f)
-                            }
-                        ),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(16.dp)
-                            .testTag("call_connection_status_pill")
+                            .padding(start = 64.dp, top = 14.dp, end = 140.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (isTransitioningConnection) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(13.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFFFBBF24)
-                                )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                Color(0xCC92400E)
                             } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(vybColors.sageGreen)
+                                Color.Black.copy(alpha = 0.58f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeCall.connectionPhase == CallConnectionPhase.RECONNECTING) {
+                                    Color(0xFFFBBF24).copy(alpha = 0.65f)
+                                } else {
+                                    Color.White.copy(alpha = 0.14f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("call_connection_status_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isTransitioningConnection) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFFFBBF24)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(vybColors.sageGreen)
+                                    )
+                                }
+                                Text(
+                                    text = topPillLabel,
+                                    style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = topPillLabel,
-                                style = MaterialTheme.typography.labelLarge.merge(VybMonoTabularStyle),
-                                color = Color.White
+                        }
+                        val videoQuality = activeCall.callQuality
+                        if (!activeCall.isIncoming &&
+                            !isInPictureInPictureMode &&
+                            activeCall.connectionPhase == CallConnectionPhase.CONNECTED &&
+                            videoQuality != null
+                        ) {
+                            CallSignalQualityPill(
+                                telemetry = videoQuality,
+                                isVideoCall = isVideoCall && activeCall.isVideoEnabled
                             )
                         }
                     }
@@ -1300,10 +1402,10 @@ fun CallModal(
             if (!isInPictureInPictureMode) {
             Surface(
                 shape = RoundedCornerShape(34.dp),
-                color = Color(0xE6181A1F),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF262930)),
-                tonalElevation = 8.dp,
-                shadowElevation = 10.dp,
+                color = vybColors.callGlassDockSurface,
+                border = BorderStroke(1.dp, vybColors.callGlassBorder),
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .widthIn(max = 460.dp)

@@ -518,10 +518,10 @@ fun ProfileMediaCoverBanner(
     coverPhotoUrl: String?,
     coverVideoMediaId: String?,
     loadFullMediaFile: (suspend (String) -> File?)? = null,
-    blendTargetColor: Color,
+    blendTargetColor: Color = MaterialTheme.colorScheme.background,
     isDark: Boolean,
     height: Dp = 168.dp,
-    topCornerRadius: Dp = 24.dp,
+    topCornerRadius: Dp = 0.dp,
     uploadProgress: Float? = null,
     editable: Boolean = false,
     onEditClick: () -> Unit = {},
@@ -595,7 +595,11 @@ fun ProfileMediaCoverBanner(
         }
     }
 
-    val bannerShape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius)
+    val bannerShape = if (topCornerRadius > 0.dp) {
+        RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius)
+    } else {
+        androidx.compose.ui.graphics.RectangleShape
+    }
 
     Box(
         modifier = modifier
@@ -673,20 +677,18 @@ fun ProfileMediaCoverBanner(
                 )
         )
 
-        // Layer 4: Balanced multi-stop dissolve keeping upper cover video prominent while blending smoothly below
+        // Layer 4: Smooth 42% bottom fade from Transparent into MaterialTheme.colorScheme.background (zero straight edge)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(height * 0.62f)
+                .height(height * 0.42f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.00f to Color.Transparent,
-                            0.25f to blendTargetColor.copy(alpha = 0.08f),
-                            0.52f to blendTargetColor.copy(alpha = 0.34f),
-                            0.76f to blendTargetColor.copy(alpha = 0.72f),
-                            0.92f to blendTargetColor.copy(alpha = 0.94f),
+                            0.32f to blendTargetColor.copy(alpha = 0.22f),
+                            0.70f to blendTargetColor.copy(alpha = 0.74f),
                             1.00f to blendTargetColor
                         )
                     )

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
@@ -44,8 +48,10 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.StarBorder
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,8 +65,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -72,13 +80,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.BitmapMemoryCache
+import com.example.core.formatVoicePlaybackSpeed
 import com.example.data.model.ChatMessage
 import com.example.data.model.SavedContact
 import com.example.ui.components.VoiceNoteWaveform
@@ -99,38 +111,86 @@ internal fun SpotlightQuickActionsCard(
     message: ChatMessage,
     canDeleteForEveryone: Boolean,
     canCopyText: Boolean,
+    canForward: Boolean = false,
+    isStarred: Boolean = false,
+    onToggleStar: (() -> Unit)? = null,
     onReply: () -> Unit,
+    onForward: () -> Unit = {},
     onCopy: () -> Unit,
     onDeleteForMe: () -> Unit,
     onRequestDeleteForEveryone: () -> Unit
 ) {
+    val vybColors = LocalVybColors.current
+    val entranceScale = remember(message.id) { Animatable(0.93f) }
+    val entranceAlpha = remember(message.id) { Animatable(0f) }
+    LaunchedEffect(message.id) {
+        entranceAlpha.animateTo(1f, animationSpec = spring(stiffness = Spring.StiffnessMedium))
+    }
+    LaunchedEffect(message.id) {
+        entranceScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    }
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (vybColors.isDark) 0.94f else 0.96f
+        ),
+        border = BorderStroke(1.dp, vybColors.glassBorderBrush),
+        tonalElevation = 0.dp,
+        shadowElevation = if (vybColors.isDark) 14.dp else 10.dp,
         modifier = Modifier
             .widthIn(min = 240.dp, max = 300.dp)
+            .graphicsLayer {
+                scaleX = entranceScale.value
+                scaleY = entranceScale.value
+                alpha = entranceAlpha.value
+            }
             .testTag("message_floating_menu")
     ) {
+        val neutralIconTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
         Column(modifier = Modifier.padding(vertical = 6.dp)) {
             FloatingMenuActionRow(
                 icon = Icons.AutoMirrored.Filled.Reply,
                 title = "Responder",
                 subtitle = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = neutralIconTint,
                 testTag = "menu_action_reply",
                 onClick = onReply
             )
+            if (canForward) {
+                FloatingMenuActionRow(
+                    icon = Icons.AutoMirrored.Filled.Forward,
+                    title = "Reenviar",
+                    subtitle = null,
+                    tint = neutralIconTint,
+                    testTag = "menu_action_forward",
+                    onClick = onForward
+                )
+            }
             if (canCopyText) {
                 FloatingMenuActionRow(
                     icon = Icons.Filled.ContentCopy,
                     title = "Copiar texto",
                     subtitle = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = neutralIconTint,
                     testTag = "menu_action_copy",
                     onClick = onCopy
+                )
+            }
+            if (onToggleStar != null) {
+                FloatingMenuActionRow(
+                    icon = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    title = if (isStarred) "Quitar de destacados" else "Destacar mensaje",
+                    subtitle = null,
+                    tint = if (isStarred) Color(0xFFF59E0B) else neutralIconTint,
+                    testTag = "menu_action_star",
+                    onClick = onToggleStar
                 )
             }
             HorizontalDivider(
@@ -436,32 +496,40 @@ internal fun AttachmentOptionsSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(RecentMediaFilter.entries) { f ->
                         val selected = mediaFilter == f
+                        val pillShape = RoundedCornerShape(999.dp)
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .then(
-                                    if (selected) {
-                                        Modifier.background(vybColors.accentBrush)
-                                    } else {
-                                        Modifier
-                                            .background(vybColors.tileSurface)
-                                            .border(
-                                                width = 0.8.dp,
-                                                color = vybColors.hairlineBorder,
-                                                shape = RoundedCornerShape(999.dp)
-                                            )
-                                    }
-                                )
+                                .heightIn(min = 48.dp)
+                                .clip(pillShape)
                                 .clickable { mediaFilter = f }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                .testTag("recent_filter_${f.name.lowercase()}")
+                                .testTag("recent_filter_${f.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = f.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Color.White else vybColors.secondaryText
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(pillShape)
+                                    .then(
+                                        if (selected) {
+                                            Modifier.background(vybColors.accentBrush)
+                                        } else {
+                                            Modifier
+                                                .background(vybColors.glassPillSurface)
+                                                .border(
+                                                    width = 0.85.dp,
+                                                    brush = vybColors.glassBorderBrush,
+                                                    shape = pillShape
+                                                )
+                                        }
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = f.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else vybColors.secondaryText
+                                )
+                            }
                         }
                     }
                 }
@@ -475,9 +543,9 @@ internal fun AttachmentOptionsSheet(
                                 else -> onOpenSystemGallery()
                             }
                         },
-                        shape = RoundedCornerShape(18.dp),
-                        color = vybColors.tileSurface,
-                        border = BorderStroke(0.8.dp, vybColors.hairlineBorder),
+                        shape = RoundedCornerShape(20.dp),
+                        color = vybColors.glassCardSurface,
+                        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
@@ -540,9 +608,9 @@ internal fun AttachmentOptionsSheet(
                             if (isAudio || isDoc) {
                                 Surface(
                                     onClick = { onSelectRecentMedia(itemMsg) },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = vybColors.tileSurface,
-                                    border = BorderStroke(0.8.dp, vybColors.hairlineBorder),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = vybColors.glassCardSurface,
+                                    border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                                     modifier = Modifier
                                         .width(126.dp)
                                         .height(104.dp)
@@ -665,14 +733,10 @@ internal fun AttachmentTileButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(20.dp),
-        color = vybColors.tileSurface,
+        color = vybColors.glassCardSurface,
         border = BorderStroke(
             width = 0.85.dp,
-            color = if (vybColors.isDark) {
-                vybColors.hairlineBorder.copy(alpha = if (enabled) 0.90f else 0.40f)
-            } else {
-                vybColors.hairlineBorder
-            }
+            brush = vybColors.glassBorderBrush
         ),
         modifier = modifier
             .heightIn(min = 96.dp)
@@ -726,11 +790,8 @@ internal fun ContactShareDialog(
     onDismiss: () -> Unit
 ) {
     val vybColors = LocalVybColors.current
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = vybColors.sheetSurface,
-        tonalElevation = 0.dp,
         title = { Text("Compartir contacto", fontWeight = FontWeight.Bold) },
         text = {
             if (contacts.isEmpty()) {
@@ -792,7 +853,7 @@ internal fun PollCreateDialog(
     val validOptions = options.map { it.trim() }.filter { it.isNotBlank() }.distinct()
     val isValid = question.trim().isNotBlank() && validOptions.size >= 2
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nueva encuesta") },
         text = {
@@ -876,6 +937,8 @@ internal fun AudioMessageContent(
     isLoading: Boolean,
     progress: Float,
     durationLabel: String,
+    playbackSpeed: Float = 1.0f,
+    onCycleSpeed: (() -> Unit)? = null,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit
 ) {
@@ -891,9 +954,11 @@ internal fun AudioMessageContent(
     } else {
         MaterialTheme.colorScheme.outlineVariant
     }
+    val speedLabel = formatVoicePlaybackSpeed(playbackSpeed)
+    val isBoostedSpeed = playbackSpeed > 1.05f
 
     Row(
-        modifier = Modifier.widthIn(min = 212.dp, max = 264.dp),
+        modifier = Modifier.widthIn(min = 216.dp, max = 268.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -950,17 +1015,59 @@ internal fun AudioMessageContent(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
+                        text = durationLabel,
+                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                        color = if (isPlaying) contentTint else subTint,
+                        fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+                if (onCycleSpeed != null) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onCycleSpeed)
+                            .semantics {
+                                contentDescription = "Velocidad de nota de voz $speedLabel, tocar para cambiar"
+                            }
+                            .testTag("voice_speed_button_$seedKey"),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = when {
+                                isMine && isBoostedSpeed -> Color.White.copy(alpha = 0.28f)
+                                isMine -> Color.White.copy(alpha = 0.16f)
+                                isBoostedSpeed -> vybColors.linkAccent.copy(alpha = 0.18f)
+                                else -> MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (vybColors.isDark) 0.10f else 0.07f
+                                )
+                            },
+                            border = BorderStroke(
+                                0.75.dp,
+                                when {
+                                    isMine -> Color.White.copy(alpha = if (isBoostedSpeed) 0.45f else 0.22f)
+                                    isBoostedSpeed -> vybColors.linkAccent.copy(alpha = 0.42f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                }
+                            )
+                        ) {
+                            Text(
+                                text = speedLabel,
+                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMine) Color.White else if (isBoostedSpeed) vybColors.linkAccent else contentTint,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Text(
                         text = "Nota de voz",
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentTint.copy(alpha = 0.9f),
+                        color = contentTint.copy(alpha = 0.85f),
                         fontWeight = FontWeight.Medium
                     )
                 }
-                Text(
-                    text = durationLabel,
-                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                    color = subTint
-                )
             }
         }
     }

@@ -393,9 +393,14 @@ class StartupStabilityAndCiTest : BaseRobolectricTest() {
             mainWorkflow.contains("BLOQUEO DE SHA-1 REQUERIDO EN RELEASE")
         )
         assertTrue(
-            "Main CI workflow must forward Cloudflare TURN secrets into .env",
-            mainWorkflow.contains("CLOUDFLARE_TURN_KEY_ID") &&
-                mainWorkflow.contains("CLOUDFLARE_TURN_API_TOKEN")
+            "Main CI workflow must forward TURN secrets into .env",
+            mainWorkflow.contains("TURN_SERVER_URLS") &&
+                mainWorkflow.contains("TURN_USERNAME") &&
+                mainWorkflow.contains("TURN_CREDENTIAL")
+        )
+        assertFalse(
+            "Main CI workflow must not contain Cloudflare TURN references",
+            mainWorkflow.contains("CLOUDFLARE_TURN", ignoreCase = true)
         )
         assertTrue(
             "Main CI workflow must compute auto-incrementing 1.3.x versionName",

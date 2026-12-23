@@ -71,17 +71,17 @@ val SinpeEmeraldBright = VybSageGreen
 val SinpeEmeraldTintLight = VybSageTintLight
 val SinpeEmeraldTintDark = VybSageTintDark
 
-// Light Mode Clean Editorial Surfaces & High-Contrast Ink (#F6F7FB canvas, #FFFFFF cards, #111827 ink)
-val LightCanvas = Color(0xFFF6F7FB)
-val LightChatCanvas = Color(0xFFF2F4F9)
-val LightSurface = Color(0xFFFFFFFF)
-val LightSubtleSurface = Color(0xFFF8F9FC)
-val LightNestedSurface = Color(0xFFEEF0F6)
-val LightSurfaceVariant = Color(0xFFE5E8F0)
-val LightBorder = Color(0xFFE5E7EB)
-val LightIncomingBubbleBorder = Color(0xFFDCE0EA)
-val LightTextPrimary = Color(0xFF111827)
-val LightTextSecondary = Color(0xFF4B5563)
+// Light Mode Cool-Tinted Editorial Surfaces & High-Contrast Ink (#F1F5FC canvas, #FAFCFF surface, #0F172A ink)
+val LightCanvas = Color(0xFFF1F5FC)
+val LightChatCanvas = Color(0xFFEDF2FA)
+val LightSurface = Color(0xFFFAFCFF)
+val LightSubtleSurface = Color(0xFFF5F8FE)
+val LightNestedSurface = Color(0xFFEAF0FA)
+val LightSurfaceVariant = Color(0xFFE6EEFA)
+val LightBorder = Color(0xFFC8D5EC)
+val LightIncomingBubbleBorder = Color(0xFFC8D5EC)
+val LightTextPrimary = Color(0xFF0F172A)
+val LightTextSecondary = Color(0xFF475569)
 
 // Dark Mode / AMOLED Obsidian Surfaces (#0A0A0F canvas -> #14141C card -> #1A1A24 elevated)
 val AmoledCanvas = Color(0xFF0A0A0F)

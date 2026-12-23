@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +27,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,8 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVybColors
 
 /**
- * Unified VYB Material 3 floating alert pill synchronized with the active theme gradient
- * across AMOLED Dark Mode (subtle luminous gradient border) and Light Mode (clean white card).
+ * Unified VYB Material 3 floating alert pill with modern translucent glass finish,
+ * subtle luminous border, and gentle spring entrance across Light, AMOLED Dark,
+ * gradient themes, and custom backgrounds.
  */
 @Composable
 fun VybFloatingSnackbarHost(
@@ -60,6 +67,21 @@ private fun VybFloatingAlertPill(data: SnackbarData) {
     val msg = data.visuals.message
     val lower = msg.lowercase()
 
+    val entranceScale = remember(data) { Animatable(0.94f) }
+    val entranceAlpha = remember(data) { Animatable(0f) }
+    LaunchedEffect(data) {
+        entranceAlpha.animateTo(1f, animationSpec = spring(stiffness = Spring.StiffnessMedium))
+    }
+    LaunchedEffect(data) {
+        entranceScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    }
+
     val isError = lower.contains("error") ||
         lower.contains("no se pudo") ||
         lower.contains("falló") ||
@@ -80,32 +102,31 @@ private fun VybFloatingAlertPill(data: SnackbarData) {
             lower.contains("eliminad")
         )
 
-    val containerBg = if (vybColors.isDark) {
-        Color(0xFF14141E)
-    } else {
-        Color.White
-    }
-    val contentInk = if (vybColors.isDark) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        Color(0xFF111827)
-    }
+    val containerBg = vybColors.glassNavContainer
+    val contentInk = MaterialTheme.colorScheme.onSurface
     val pillBorder = when {
-        isError -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f))
-        vybColors.isDark -> BorderStroke(1.25.dp, vybColors.horizontalAccentBrush)
-        else -> BorderStroke(1.dp, vybColors.hairlineBorder)
+        isError -> BorderStroke(1.1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.72f))
+        isSuccess -> BorderStroke(1.dp, vybColors.horizontalAccentBrush)
+        else -> BorderStroke(1.dp, vybColors.glassBorderBrush)
     }
 
     Box(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = entranceScale.value
+                scaleY = entranceScale.value
+                alpha = entranceAlpha.value
+            },
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = containerBg,
             contentColor = contentInk,
             border = pillBorder,
-            shadowElevation = if (vybColors.isDark) 12.dp else 8.dp,
+            tonalElevation = if (vybColors.isDark) 4.dp else 2.dp,
+            shadowElevation = if (vybColors.isDark) 14.dp else 10.dp,
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()

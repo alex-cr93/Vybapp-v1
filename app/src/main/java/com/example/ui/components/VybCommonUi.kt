@@ -600,18 +600,48 @@ fun VybPrimaryGradientButton(
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberTactilePressScale(interactionSource, pressedScale = 0.96f)
     val baseMod = if (testTag != null) modifier.testTag(testTag) else modifier
+    val isButtonEnabled = enabled && !isLoading
+    val disabledBgColor = if (vybColors.isDark) {
+        MaterialTheme.colorScheme.surfaceVariant
+    } else {
+        Color(0xFFE2E7F2)
+    }
+    val disabledTextColor = if (vybColors.isDark) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Color(0xFF334155)
+    }
+    val disabledBorderColor = if (vybColors.isDark) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)
+    }
+    val enabledLightBrush = if (vybColors.isDark) {
+        vybColors.accentBrush
+    } else {
+        Brush.linearGradient(
+            vybColors.accentColors.map { stop ->
+                androidx.compose.ui.graphics.lerp(stop, Color(0xFF0F172A), 0.14f)
+            }
+        )
+    }
     Button(
         onClick = onClick,
-        enabled = enabled && !isLoading,
+        enabled = isButtonEnabled,
         interactionSource = interactionSource,
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             contentColor = Color.White,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = disabledTextColor
         ),
         contentPadding = PaddingValues(0.dp),
         shape = RoundedCornerShape(16.dp),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = if (isButtonEnabled && !vybColors.isDark) 2.dp else 0.dp,
+            pressedElevation = 0.dp,
+            disabledElevation = 0.dp
+        ),
         modifier = baseMod
             .height(50.dp)
             .graphicsLayer(scaleX = scale, scaleY = scale)
@@ -620,9 +650,20 @@ fun VybPrimaryGradientButton(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    brush = if (enabled) vybColors.accentBrush
-                    else androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.surfaceVariant),
+                    brush = if (enabled) enabledLightBrush
+                    else androidx.compose.ui.graphics.SolidColor(disabledBgColor),
                     shape = RoundedCornerShape(16.dp)
+                )
+                .then(
+                    if (!enabled) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = disabledBorderColor,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -636,7 +677,8 @@ fun VybPrimaryGradientButton(
                 Text(
                     text = text,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (enabled) Color.White else disabledTextColor
                 )
             }
         }
@@ -858,40 +900,53 @@ fun EmptyStateView(
     illustration: EmptyIllustrationKind = EmptyIllustrationKind.DEFAULT,
     modifier: Modifier = Modifier
 ) {
+    val vybColors = LocalVybColors.current
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = vybColors.glassCardSurface,
+            border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+            shadowElevation = if (vybColors.isDark) 0.dp else 4.dp,
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
         ) {
-            VybEmptyStateIllustration(kind = illustration, size = 92.dp)
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = LocalVybColors.current.secondaryText,
-                textAlign = TextAlign.Center
-            )
-            if (actionLabel != null && onAction != null) {
-                Spacer(Modifier.height(20.dp))
-                VybPrimaryGradientButton(
-                    text = actionLabel,
-                    onClick = onAction,
-                    testTag = actionTestTag,
-                    modifier = Modifier.width(220.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 26.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                VybEmptyStateIllustration(kind = illustration, size = 92.dp)
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = vybColors.secondaryText,
+                    textAlign = TextAlign.Center
+                )
+                if (actionLabel != null && onAction != null) {
+                    Spacer(Modifier.height(20.dp))
+                    VybPrimaryGradientButton(
+                        text = actionLabel,
+                        onClick = onAction,
+                        testTag = actionTestTag,
+                        modifier = Modifier.width(220.dp)
+                    )
+                }
             }
         }
     }
@@ -932,10 +987,10 @@ fun ThemeSelectorRow(
                                 )
                         } else {
                             Modifier
-                                .background(vybColors.nestedSurface)
+                                .background(vybColors.glassPillSurface)
                                 .border(
-                                    width = 1.dp,
-                                    color = vybColors.hairlineBorder,
+                                    width = 0.85.dp,
+                                    brush = vybColors.glassBorderBrush,
                                     shape = shape
                                 )
                         }
@@ -1036,20 +1091,20 @@ fun ChatListShimmerSkeleton(
     ) {
         repeat(itemCount) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                shape = RoundedCornerShape(22.dp),
+                color = vybColors.glassCardSurface,
+                border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
                             .background(brush)
                     )
@@ -1073,14 +1128,121 @@ fun ChatListShimmerSkeleton(
                                 .background(brush)
                         )
                     }
-                    Spacer(Modifier.width(10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CallHistoryShimmerSkeleton(
+    itemCount: Int = 6,
+    modifier: Modifier = Modifier
+) {
+    val vybColors = LocalVybColors.current
+    val brush = rememberVybShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("calls_history_shimmer"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        repeat(itemCount) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = vybColors.glassCardSurface,
+                border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
+                            .size(48.dp)
+                            .clip(CircleShape)
                             .background(brush)
                     )
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.48f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.65f)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(brush)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(brush)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StoriesWallShimmerSkeleton(
+    modifier: Modifier = Modifier
+) {
+    val vybColors = LocalVybColors.current
+    val brush = rememberVybShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag("stories_wall_shimmer"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        repeat(2) { rowIdx ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val leftHeight = if (rowIdx % 2 == 0) 220.dp else 185.dp
+                val rightHeight = if (rowIdx % 2 == 0) 185.dp else 220.dp
+                listOf(leftHeight, rightHeight).forEach { cardHeight ->
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = vybColors.glassCardSurface,
+                        border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(cardHeight)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(brush)
+                        )
+                    }
                 }
             }
         }

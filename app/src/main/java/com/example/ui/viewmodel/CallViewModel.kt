@@ -5,9 +5,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.CallLogOutcome
-import com.example.core.CloudflareTurnClient
-import com.example.core.CloudflareTurnStatus
-import com.example.core.IceServerDescriptor
+import com.example.core.CallQualityTelemetry
+import com.example.core.ConnectivityObserver
+import com.example.core.NetworkStatusSnapshot
+import com.example.core.NetworkTransport
 import com.example.core.WebRtcCallManager
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -32,7 +33,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
 import org.webrtc.SurfaceViewRenderer
@@ -73,6 +73,7 @@ data class ActiveCallUiState(
     val isFrontCamera: Boolean = true,
     val isMinimized: Boolean = false,
     val durationSeconds: Long = 0L,
+    val callQuality: CallQualityTelemetry? = null,
     val errorMessage: String? = null
 )
 
@@ -99,9 +100,12 @@ class CallViewModel(
     private var iceJob: Job? = null
     private var remoteTracksJob: Job? = null
     private var timerJob: Job? = null
+    private var qualityStatsJob: Job? = null
     private var ringingTimeoutJob: Job? = null
     private var connectionWatchdogJob: Job? = null
     private var disconnectGraceJob: Job? = null
+    private var networkRecoveryJob: Job? = null
+    private var lastNetworkSnapshot: NetworkStatusSnapshot? = null
 
     private val processedCandidateIds = mutableSetOf<String>()
     private val processedSignalKeys = mutableSetOf<String>()
@@ -138,6 +142,88 @@ class CallViewModel(
     fun restoreCall() {
         _activeCall.update { current ->
             if (current.isMinimized) current.copy(isMinimized = false) else current
+        }
+    }
+
+    /**
+     * Reacts silently to Wi-Fi <-> Cellular handoffs or restored internet so calls recover
+     * automatically on the new active network without requiring manual "Reintentar" taps.
+     */
+    fun onNetworkStatusChanged(snapshot: NetworkStatusSnapshot) {
+        val previous = lastNetworkSnapshot
+        lastNetworkSnapshot = snapshot
+        if (snapshot.isOnline) {
+            webRtcManager?.updateNetworkQuality(
+                transport = snapshot.transport,
+                isGroupCall = _activeCall.value.session?.groupCall == true
+            )
+        }
+        if (!ConnectivityObserver.didActiveNetworkSwitch(previous, snapshot)) return
+
+        if (callHistoryState.value is UiState.Error) {
+            retryCallHistory()
+        }
+
+        val current = _activeCall.value
+        val session = current.session ?: return
+        if (session.id.isBlank() || current.isIncoming) return
+        if (webRtcManager?.isReady() != true) return
+
+        val attemptGen = callSessionGeneration
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = viewModelScope.launch {
+            // Brief settle delay so Android updates default route sockets for the new transport (e.g. LTE).
+            delay(NETWORK_SWITCH_SETTLE_MS)
+            if (attemptGen != callSessionGeneration) return@launch
+            val latest = _activeCall.value
+            val latestSession = latest.session ?: return@launch
+            if (latestSession.id != session.id || latest.isIncoming || webRtcManager?.isReady() != true) {
+                return@launch
+            }
+
+            if (latestSession.groupCall) {
+                val activeRemotePeers = latestSession.activeParticipantUids.filter { it != currentUserId }
+                if (activeRemotePeers.isEmpty()) return@launch
+                Log.d(TAG, "Silent group call recovery after network switch -> ${snapshot.transport}")
+                _activeCall.update { it.copy(errorMessage = null) }
+                activeRemotePeers.forEach { peerUid ->
+                    if (currentUserId < peerUid) {
+                        webRtcManager?.resetPeerConnectionForRetry(peerUid)
+                        triggerGroupPeerIceRestart(latestSession.id, latestSession.participantUids, peerUid)
+                    }
+                }
+                return@launch
+            }
+
+            Log.d(TAG, "Silent direct call recovery after network switch -> ${snapshot.transport} (phase=${latest.connectionPhase})")
+            directRestartInFlight = false
+            directReconnectAttempt = 0
+            val pendingOffer = latestSession.offerSdp
+            if (pendingDirectOfferAnswer && !directOfferAnswered && !pendingOffer.isNullOrBlank()) {
+                _activeCall.update { it.copy(errorMessage = null) }
+                answerDirectOffer(latestSession.id, pendingOffer)
+                return@launch
+            }
+            if (latest.connectionPhase in listOf(
+                    CallConnectionPhase.CONNECTING,
+                    CallConnectionPhase.CONNECTED,
+                    CallConnectionPhase.RECONNECTING,
+                    CallConnectionPhase.FAILED
+                )
+            ) {
+                _activeCall.update { state ->
+                    state.copy(
+                        connectionPhase = if (state.connectionPhase == CallConnectionPhase.CONNECTED) {
+                            CallConnectionPhase.CONNECTED
+                        } else {
+                            CallConnectionPhase.CONNECTING
+                        },
+                        errorMessage = null
+                    )
+                }
+                webRtcManager?.resetPeerConnectionForRetry()
+                triggerDirectIceRestart(latestSession.id, forceAsCurrentUser = true)
+            }
         }
     }
 
@@ -235,11 +321,6 @@ class CallViewModel(
     }
 
     init {
-        if (CloudflareTurnClient.isDynamicTurnConfigured()) {
-            viewModelScope.launch {
-                CloudflareTurnClient.fetchDynamicIceServers(customIdentifier = currentUserId)
-            }
-        }
         viewModelScope.launch {
             callHistoryState.collect { state ->
                 if (state is UiState.Success) {
@@ -404,12 +485,15 @@ class CallViewModel(
         )
 
         viewModelScope.launch {
-            val dynamicIce = resolveDynamicIceServersForCall()
             if (attemptGen != callSessionGeneration) {
                 manager.release()
                 return@launch
             }
-            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            val initialized = manager.initialize(
+                enableVideo = isVideo,
+                initialTransport = lastNetworkSnapshot?.transport ?: NetworkTransport.OTHER,
+                isGroupCall = false
+            )
             if (!initialized) {
                 manager.release()
                 _activeCall.update {
@@ -438,14 +522,16 @@ class CallViewModel(
             ) { offerSdp ->
                 viewModelScope.launch {
                     if (attemptGen != callSessionGeneration) return@launch
-                    val res = callRepository.createOutgoingCall(
-                        caller = caller,
-                        calleeUid = calleeUid,
-                        calleeName = calleeName,
-                        calleeAvatar = calleeAvatar,
-                        callType = if (isVideo) "video" else "audio",
-                        offerSdp = offerSdp
-                    )
+                    val res = retrySignalingWithBackoff {
+                        callRepository.createOutgoingCall(
+                            caller = caller,
+                            calleeUid = calleeUid,
+                            calleeName = calleeName,
+                            calleeAvatar = calleeAvatar,
+                            callType = if (isVideo) "video" else "audio",
+                            offerSdp = offerSdp
+                        )
+                    }
                     if (res.isSuccess) {
                         val callId = res.getOrThrow()
                         if (attemptGen != callSessionGeneration) {
@@ -569,12 +655,15 @@ class CallViewModel(
         )
 
         viewModelScope.launch {
-            val dynamicIce = resolveDynamicIceServersForCall()
             if (attemptGen != callSessionGeneration) {
                 manager.release()
                 return@launch
             }
-            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            val initialized = manager.initialize(
+                enableVideo = isVideo,
+                initialTransport = lastNetworkSnapshot?.transport ?: NetworkTransport.OTHER,
+                isGroupCall = true
+            )
             if (!initialized) {
                 manager.release()
                 _activeCall.update {
@@ -681,12 +770,15 @@ class CallViewModel(
         )
 
         viewModelScope.launch {
-            val dynamicIce = resolveDynamicIceServersForCall()
             if (attemptGen != callSessionGeneration) {
                 manager.release()
                 return@launch
             }
-            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            val initialized = manager.initialize(
+                enableVideo = isVideo,
+                initialTransport = lastNetworkSnapshot?.transport ?: NetworkTransport.OTHER,
+                isGroupCall = true
+            )
             if (!initialized) {
                 manager.release()
                 _activeCall.update {
@@ -782,12 +874,15 @@ class CallViewModel(
         }
 
         viewModelScope.launch {
-            val dynamicIce = resolveDynamicIceServersForCall()
             if (attemptGen != callSessionGeneration) {
                 manager.release()
                 return@launch
             }
-            val initialized = manager.initialize(enableVideo = isVideo, dynamicIceServers = dynamicIce)
+            val initialized = manager.initialize(
+                enableVideo = isVideo,
+                initialTransport = lastNetworkSnapshot?.transport ?: NetworkTransport.OTHER,
+                isGroupCall = false
+            )
             if (!initialized) {
                 manager.release()
                 _activeCall.update {
@@ -824,15 +919,6 @@ class CallViewModel(
         }
     }
 
-    private suspend fun resolveDynamicIceServersForCall(): List<IceServerDescriptor> {
-        val cached = CloudflareTurnClient.getCachedIceServers()
-        if (cached.isNotEmpty()) return cached
-        if (!CloudflareTurnClient.isDynamicTurnConfigured()) return emptyList()
-        return withTimeoutOrNull(2_500L) {
-            CloudflareTurnClient.fetchDynamicIceServers(customIdentifier = currentUserId)
-        }.orEmpty()
-    }
-
     private fun answerDirectOffer(callId: String, offerSdp: String) {
         if (directOfferAnswered) return
         val manager = webRtcManager ?: return
@@ -855,10 +941,13 @@ class CallViewModel(
         ) { answerSdp ->
             viewModelScope.launch {
                 if (attemptGen != callSessionGeneration) return@launch
-                val res = callRepository.answerCall(callId, answerSdp)
+                val res = retrySignalingWithBackoff {
+                    callRepository.answerCall(callId, answerSdp)
+                }
                 if (res.isFailure) {
-                    Log.w(TAG, "Failed to publish answerCall for $callId", res.exceptionOrNull())
+                    Log.w(TAG, "Failed to publish answerCall for $callId after retries", res.exceptionOrNull())
                     directOfferAnswered = false
+                    pendingDirectOfferAnswer = true
                     _activeCall.update {
                         it.copy(
                             connectionPhase = CallConnectionPhase.FAILED,
@@ -1152,6 +1241,7 @@ class CallViewModel(
         if (directRestartInFlight) return
         if (directReconnectAttempt < MAX_RECONNECT_ATTEMPTS) {
             directReconnectAttempt += 1
+            val shouldHardResetPeer = directReconnectAttempt >= 2
             _activeCall.update {
                 it.copy(
                     connectionPhase = CallConnectionPhase.RECONNECTING,
@@ -1159,21 +1249,23 @@ class CallViewModel(
                     errorMessage = null
                 )
             }
-            triggerDirectIceRestart(callId, forceAsCurrentUser = false)
+            if (shouldHardResetPeer) {
+                webRtcManager?.resetPeerConnectionForRetry()
+            }
+            triggerDirectIceRestart(
+                callId = callId,
+                forceAsCurrentUser = shouldHardResetPeer
+            )
         } else {
             connectionWatchdogJob?.cancel()
             connectionWatchdogJob = null
             disconnectGraceJob?.cancel()
             disconnectGraceJob = null
             val hasTurn = webRtcManager?.hasConfiguredTurnServers() == true
-            val turnAuthFailed = CloudflareTurnClient.lastStatus() == CloudflareTurnStatus.AUTH_ERROR
             _activeCall.update {
                 it.copy(
                     connectionPhase = CallConnectionPhase.FAILED,
-                    errorMessage = buildCallFailureMessage(
-                        hasTurnConfigured = hasTurn,
-                        turnAuthFailed = turnAuthFailed
-                    )
+                    errorMessage = buildCallFailureMessage(hasTurnConfigured = hasTurn)
                 )
             }
         }
@@ -1212,13 +1304,15 @@ class CallViewModel(
                     directRestartInFlight = false
                     return@launch
                 }
-                val res = callRepository.upsertPeerSignal(
-                    callId = callId,
-                    participantUids = participants,
-                    toUid = peerUid,
-                    type = "offer",
-                    sdp = restartOfferSdp
-                )
+                val res = retrySignalingWithBackoff {
+                    callRepository.upsertPeerSignal(
+                        callId = callId,
+                        participantUids = participants,
+                        toUid = peerUid,
+                        type = "offer",
+                        sdp = restartOfferSdp
+                    )
+                }
                 directRestartInFlight = false
                 if (res.isFailure) {
                     Log.w(TAG, "Failed to send ICE restart offer for $callId", res.exceptionOrNull())
@@ -1234,7 +1328,7 @@ class CallViewModel(
     ) {
         connectionWatchdogJob?.cancel()
         connectionWatchdogJob = viewModelScope.launch {
-            delay(CONNECTING_WATCHDOG_MS)
+            delay(if (allowCalleeFallbackRestart) CALLEE_FALLBACK_WATCHDOG_MS else CONNECTING_WATCHDOG_MS)
             val current = _activeCall.value
             val sess = current.session ?: return@launch
             if (sess.id != callId || current.connectionPhase == CallConnectionPhase.CONNECTED) {
@@ -1248,9 +1342,11 @@ class CallViewModel(
                     _activeCall.update {
                         it.copy(
                             connectionPhase = CallConnectionPhase.RECONNECTING,
-                            reconnectAttempt = directReconnectAttempt
+                            reconnectAttempt = directReconnectAttempt,
+                            errorMessage = null
                         )
                     }
+                    webRtcManager?.resetPeerConnectionForRetry()
                     triggerDirectIceRestart(callId, forceAsCurrentUser = true)
                 } else {
                     handleDirectFailureWithAutoRetry(callId)
@@ -1433,13 +1529,15 @@ class CallViewModel(
                                 Log.d(TAG, "Applying direct ICE restart offer from ${sig.fromUid}")
                                 webRtcManager?.handleRemoteOfferAndCreateAnswer(sig.sdp) { answerSdp ->
                                     viewModelScope.launch {
-                                        callRepository.upsertPeerSignal(
-                                            callId = callId,
-                                            participantUids = participants,
-                                            toUid = sig.fromUid,
-                                            type = "answer",
-                                            sdp = answerSdp
-                                        )
+                                        retrySignalingWithBackoff {
+                                            callRepository.upsertPeerSignal(
+                                                callId = callId,
+                                                participantUids = participants,
+                                                toUid = sig.fromUid,
+                                                type = "answer",
+                                                sdp = answerSdp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1667,11 +1765,37 @@ class CallViewModel(
     }
 
     private fun startTimerIfNeeded() {
-        if (timerJob != null) return
-        timerJob = viewModelScope.launch {
+        if (timerJob == null) {
+            timerJob = viewModelScope.launch {
+                while (true) {
+                    delay(1000L)
+                    _activeCall.update { it.copy(durationSeconds = it.durationSeconds + 1L) }
+                }
+            }
+        }
+        startQualityStatsPolling()
+    }
+
+    private fun startQualityStatsPolling() {
+        if (qualityStatsJob != null) return
+        qualityStatsJob = viewModelScope.launch {
             while (true) {
-                delay(1000L)
-                _activeCall.update { it.copy(durationSeconds = it.durationSeconds + 1L) }
+                val state = _activeCall.value
+                if (state.connectionPhase == CallConnectionPhase.CONNECTED && webRtcManager != null) {
+                    val isVideoActive = state.session?.callType == "video" && state.isVideoEnabled
+                    webRtcManager?.sampleCallQualityStats(isVideoCall = isVideoActive) { telemetry ->
+                        _activeCall.update { current ->
+                            if (current.connectionPhase == CallConnectionPhase.CONNECTED) {
+                                current.copy(callQuality = telemetry)
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                } else if (state.callQuality != null) {
+                    _activeCall.update { it.copy(callQuality = null) }
+                }
+                delay(2_500L)
             }
         }
     }
@@ -1692,6 +1816,8 @@ class CallViewModel(
         connectionWatchdogJob = null
         disconnectGraceJob?.cancel()
         disconnectGraceJob = null
+        qualityStatsJob?.cancel()
+        qualityStatsJob = null
     }
 
     private fun cleanupWebRtc() {
@@ -1701,6 +1827,8 @@ class CallViewModel(
         connectionWatchdogJob = null
         disconnectGraceJob?.cancel()
         disconnectGraceJob = null
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = null
         callDocJob?.cancel()
         callDocJob = null
         signalJob?.cancel()
@@ -1711,6 +1839,8 @@ class CallViewModel(
         remoteTracksJob = null
         timerJob?.cancel()
         timerJob = null
+        qualityStatsJob?.cancel()
+        qualityStatsJob = null
         resetSignalingState()
         _remoteVideoTracks.value = emptyMap()
         webRtcManager?.release()
@@ -1725,21 +1855,36 @@ class CallViewModel(
     }
 
     companion object {
-        const val MAX_RECONNECT_ATTEMPTS = 2
-        private const val CONNECTING_WATCHDOG_MS = 14_000L
-        private const val DISCONNECT_GRACE_MS = 3_500L
+        const val MAX_RECONNECT_ATTEMPTS = 3
+        private const val CONNECTING_WATCHDOG_MS = 7_500L
+        private const val CALLEE_FALLBACK_WATCHDOG_MS = 4_500L
+        private const val DISCONNECT_GRACE_MS = 2_500L
+        private const val NETWORK_SWITCH_SETTLE_MS = 350L
 
-        fun buildCallFailureMessage(
-            hasTurnConfigured: Boolean,
-            turnAuthFailed: Boolean = false
-        ): String =
-            when {
-                hasTurnConfigured ->
-                    "No se pudo conectar la llamada. Revisa tu señal o toca Reintentar conexión."
-                turnAuthFailed ->
-                    "El servidor TURN rechazó el token o la credencial (401/403). Verifica tus secretos TURN (Metered o Cloudflare) y vuelve a compilar."
-                else ->
-                    "No se pudo conectar entre redes distintas (Wi-Fi / datos móviles). Configura un servidor TURN en Secretos para cruzar redes móviles o toca Reintentar."
+        suspend fun <T> retrySignalingWithBackoff(
+            maxAttempts: Int = 3,
+            initialDelayMs: Long = 500L,
+            block: suspend () -> Result<T>
+        ): Result<T> {
+            var lastResult: Result<T>? = null
+            var delayMs = initialDelayMs
+            repeat(maxAttempts.coerceAtLeast(1)) { attempt ->
+                val result = block()
+                if (result.isSuccess) return result
+                lastResult = result
+                if (attempt < maxAttempts - 1) {
+                    delay(delayMs)
+                    delayMs = (delayMs * 2L).coerceAtMost(2_000L)
+                }
+            }
+            return lastResult ?: Result.failure(IllegalStateException("Operación de señalización fallida."))
+        }
+
+        fun buildCallFailureMessage(hasTurnConfigured: Boolean): String =
+            if (hasTurnConfigured) {
+                "No se pudo conectar la llamada. Revisa tu señal o toca Reintentar conexión."
+            } else {
+                "No se pudo conectar entre redes distintas (Wi-Fi / datos móviles). Configura un servidor TURN en Secretos para cruzar redes móviles o toca Reintentar."
             }
 
         fun resolvePeerIceTransition(

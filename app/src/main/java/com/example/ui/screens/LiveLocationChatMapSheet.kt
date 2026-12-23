@@ -38,7 +38,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.StopCircle
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
@@ -1099,7 +1099,7 @@ fun LiveLocationChatMapSheet(
     }
 
     if (showPrivacyConfirmDialog) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showPrivacyConfirmDialog = false },
             title = { Text("Confirmar ubicación en vivo") },
             text = {

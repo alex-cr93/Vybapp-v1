@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -494,6 +495,41 @@ data class VybExtendedColors(
     val sheetSurface: Color get() = if (isDark) Color(0xFF12121A) else LightSurface
     val tileSurface: Color get() = if (isDark) DarkNestedSurface else LightNestedSurface
     val navBarSurface: Color get() = if (isDark) Color(0xFF0C0C12) else LightSurface
+    val glassSurface: Color
+        get() = if (isDark) {
+            if (hasCustomBackground) Color(0xCC12141E) else Color(0xDC131622)
+        } else {
+            if (hasCustomBackground) Color(0xE8FAFCFF) else Color(0xF0FAFCFF)
+        }
+    val glassCardSurface: Color
+        get() = if (isDark) {
+            if (hasCustomBackground) Color(0xC9131624) else Color(0xEB141825)
+        } else {
+            if (hasCustomBackground) Color(0xE8FAFCFF) else Color(0xF2FAFCFF)
+        }
+    val glassNavContainer: Color
+        get() = if (isDark) {
+            if (hasCustomBackground) Color(0xE0111420) else Color(0xED131624)
+        } else {
+            Color(0xF5FAFCFF)
+        }
+    val glassNavActivePill: Color
+        get() = accentColors.first().copy(alpha = if (isDark) 0.22f else 0.14f)
+    val glassBorderHighlight: Color
+        get() = if (isDark) Color(0x2EFFFFFF) else Color(0xB3FFFFFF)
+    val glassBorderBrush: Brush
+        get() = Brush.verticalGradient(
+            colors = listOf(
+                glassBorderHighlight,
+                hairlineBorder.copy(alpha = if (isDark) 0.55f else 0.92f)
+            )
+        )
+    val glassPillSurface: Color
+        get() = if (isDark) Color(0xCC1A1F30) else Color(0xEBE6EEFA)
+    val callGlassDockSurface: Color
+        get() = Color(0xDD11141F)
+    val callGlassBorder: Color
+        get() = Color(0x30FFFFFF)
     val neonBorder: Color get() = if (isDark) DarkNeonBorder else LightBorder
     val destructiveRed: Color get() = if (isDark) VybErrorDark else VybErrorLight
     val accentBrush: Brush get() = Brush.linearGradient(accentColors)
@@ -514,8 +550,8 @@ data class VybExtendedColors(
     val brandHeaderBrush: Brush get() = Brush.linearGradient(brandHeaderColors)
     val statusBarSurface: Color
         get() {
-            val base = if (isDark) DarkSubtleSurface else LightSurface
-            val tintAlpha = if (isDark) 0.08f else 0.045f
+            val base = if (isDark) DarkSubtleSurface else LightCanvas
+            val tintAlpha = if (isDark) 0.08f else 0.035f
             return lerp(base, accentColors.first(), tintAlpha)
         }
     val headerSurfaceBrush: Brush
@@ -537,8 +573,8 @@ data class VybExtendedColors(
             Brush.verticalGradient(
                 colors = listOf(
                     statusBarSurface.copy(alpha = 0.96f),
-                    Color(0xEEF6F7FB),
-                    Color(0xDCF6F7FB)
+                    Color(0xEEF1F5FC),
+                    Color(0xDCF1F5FC)
                 )
             )
         }
@@ -585,12 +621,12 @@ private fun buildVybLightColorScheme(palette: VybGlobalThemePalette) = lightColo
     onSurface = LightTextPrimary,
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightTextSecondary,
-    surfaceContainerLowest = Color.White,
+    surfaceContainerLowest = LightSurface,
     surfaceContainerLow = LightSubtleSurface,
     surfaceContainer = LightNestedSurface,
     surfaceContainerHigh = LightSurfaceVariant,
-    surfaceContainerHighest = Color(0xFFDCE0EA),
-    outline = Color(0xFFD1D5DB),
+    surfaceContainerHighest = Color(0xFFDCE6F6),
+    outline = Color(0xFFB4C4E0),
     outlineVariant = LightBorder,
     inverseSurface = Color(0xFF14141C),
     inverseOnSurface = Color(0xFFF8F9FC),
@@ -732,8 +768,12 @@ fun VYBTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useDark
-                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !useDark
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !useDark
+                controller.isAppearanceLightNavigationBars = !useDark
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
             }
         }
     }

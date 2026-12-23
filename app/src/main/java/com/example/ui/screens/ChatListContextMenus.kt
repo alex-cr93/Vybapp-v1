@@ -28,7 +28,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -266,11 +266,8 @@ fun ChatListBlockContactDialog(
     var feedbackMsg by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = vybColors.sheetSurface,
-        tonalElevation = 0.dp,
         title = {
             Text(
                 text = "Bloquear contacto o número",

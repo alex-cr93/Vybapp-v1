@@ -131,6 +131,23 @@
       },
       "required": ["contactUid", "displayName", "username", "createdAt", "updatedAt"]
     },
+    "StarredMessage": {
+      "title": "StarredMessage",
+      "description": "User-owned bookmarked/starred chat message snapshot",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "previewText": { "type": "string" },
+        "messageType": { "type": "string" },
+        "messageCreatedAtMs": { "type": "integer" },
+        "starredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "chatId", "chatTitle", "senderId", "senderName", "previewText", "messageType", "messageCreatedAtMs", "starredAt"]
+    },
     "Story": {
       "title": "Story",
       "description": "24-hour social story",
@@ -464,6 +481,10 @@
     "/users/{userId}/contacts/{contactUid}": {
       "schema": { "$ref": "#/entities/SavedContact" },
       "description": "User saved contacts"
+    },
+    "/users/{userId}/starred_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/StarredMessage" },
+      "description": "User-owned starred messages synced across devices"
     },
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/Story" },

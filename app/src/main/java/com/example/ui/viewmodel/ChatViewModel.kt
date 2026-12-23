@@ -24,7 +24,9 @@ import com.example.data.model.MessageUnlockType
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
+import com.example.core.formatVoiceDuration
 import com.example.data.model.SinpeProfile
+import com.example.data.model.StarredMessage
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
 import com.example.data.model.VybConstants
@@ -58,6 +60,7 @@ private const val TAG = "ChatViewModel"
 
 enum class ChatFilter(val label: String) {
     ALL("Todos"),
+    UNREAD("No leídos"),
     DIRECT("Directos"),
     GROUP("Grupos")
 }
@@ -151,6 +154,10 @@ class ChatViewModel(
     private val liveLocationTrackerJobs = mutableMapOf<String, Job>()
     private val ackedChatDeliveryMillis = mutableMapOf<String, Long>()
     private val ackedMessageReceiptKeys = mutableSetOf<String>()
+    private var lastTypingChatId: String? = null
+    private var lastTypingStatusSent: String = "idle"
+    private var lastTypingSentAtMs: Long = 0L
+    private var typingIdleJob: Job? = null
 
     private val _isStartingLiveLocation = MutableStateFlow(false)
     val isStartingLiveLocation: StateFlow<Boolean> = _isStartingLiveLocation.asStateFlow()
@@ -172,6 +179,113 @@ class ChatViewModel(
 
     private var outboxFlushJob: Job? = null
     private var lastKnownSender: PublicUser? = null
+    private val togglingStarIds = mutableSetOf<String>()
+
+    val starredMessages: StateFlow<List<StarredMessage>> =
+        if (currentUserId.isBlank()) {
+            flowOf(emptyList())
+        } else {
+            chatRepository.observeStarredMessages(currentUserId)
+                .catch { err ->
+                    Log.w(TAG, "Error observing starred messages: ${err.message}")
+                    emit(emptyList())
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val starredMessageIds: StateFlow<Set<String>> = starredMessages
+        .map { list -> list.mapTo(HashSet(list.size)) { it.messageId.ifBlank { it.id } } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    fun toggleStarMessage(chat: Chat, chatTitle: String, message: ChatMessage) {
+        val msgId = message.id.trim()
+        if (currentUserId.isBlank() || msgId.isBlank()) return
+        if (!togglingStarIds.add(msgId)) return
+        val currentlyStarred = msgId in starredMessageIds.value
+        viewModelScope.launch {
+            try {
+                val res = if (currentlyStarred) {
+                    chatRepository.unstarMessage(currentUserId, msgId)
+                } else {
+                    val item = StarredMessage(
+                        id = msgId,
+                        messageId = msgId,
+                        chatId = chat.id,
+                        chatTitle = chatTitle.trim().ifBlank { chat.title ?: "Chat" }.take(80),
+                        senderId = message.senderId.ifBlank { currentUserId },
+                        senderName = message.senderName.ifBlank {
+                            chat.participantNames[message.senderId] ?: "Usuario"
+                        }.take(60),
+                        previewText = buildStarredPreviewText(message),
+                        messageType = message.messageType.ifBlank { "text" },
+                        messageCreatedAtMs = (message.createdAt?.toDate()?.time ?: System.currentTimeMillis()).coerceAtLeast(0L)
+                    )
+                    chatRepository.starMessage(currentUserId, item)
+                }
+                if (res.isSuccess) {
+                    _actionMessage.value = if (currentlyStarred) {
+                        "Quitado de mensajes destacados"
+                    } else {
+                        "Mensaje destacado"
+                    }
+                } else {
+                    _errorMessage.value = "No se pudo actualizar destacados."
+                }
+            } finally {
+                togglingStarIds.remove(msgId)
+            }
+        }
+    }
+
+    fun unstarMessage(messageId: String) {
+        val msgId = messageId.trim()
+        if (currentUserId.isBlank() || msgId.isBlank()) return
+        if (!togglingStarIds.add(msgId)) return
+        viewModelScope.launch {
+            try {
+                val res = chatRepository.unstarMessage(currentUserId, msgId)
+                if (res.isSuccess) {
+                    _actionMessage.value = "Quitado de mensajes destacados"
+                } else {
+                    _errorMessage.value = "No se pudo quitar de destacados."
+                }
+            } finally {
+                togglingStarIds.remove(msgId)
+            }
+        }
+    }
+
+    private fun buildStarredPreviewText(message: ChatMessage): String {
+        val trimmed = message.text.trim()
+        if (trimmed.isNotBlank() && message.messageType == "text") {
+            return trimmed.take(300)
+        }
+        return when {
+            message.messageType == "media" && message.mediaType == "audio" -> {
+                val sec = (message.audioDurationSec ?: 1L).toInt().coerceAtLeast(1)
+                "Nota de voz (${formatVoiceDuration(sec)})"
+            }
+            message.messageType == "media" && message.mediaType == "video" -> {
+                trimmed.ifBlank { "Video" }
+            }
+            message.messageType == "media" -> {
+                trimmed.ifBlank { "Foto" }
+            }
+            message.messageType == "document" -> {
+                "Documento: ${message.documentName?.ifBlank { null } ?: "Archivo"}"
+            }
+            message.messageType == "location" -> {
+                "Ubicación: ${message.locationLabel?.ifBlank { null } ?: "Compartida"}"
+            }
+            message.messageType == "contact" -> {
+                "Contacto: ${message.sharedContactName?.ifBlank { null } ?: "VYB"}"
+            }
+            message.messageType == "poll" -> {
+                "Encuesta: ${message.pollQuestion?.ifBlank { null } ?: trimmed.ifBlank { "Votación" }}"
+            }
+            trimmed.isNotBlank() -> trimmed
+            else -> "Mensaje"
+        }.take(300)
+    }
 
     fun onConnectivityChanged(isOnline: Boolean) {
         val wasOffline = !_isNetworkOnline.value
@@ -323,6 +437,7 @@ class ChatViewModel(
                 val filtered = state.data.filter { chat ->
                     val matchesType = when (filter) {
                         ChatFilter.ALL -> true
+                        ChatFilter.UNREAD -> (chat.unreadCounts[currentUserId] ?: 0L) > 0L
                         ChatFilter.DIRECT -> chat.chatType == "direct"
                         ChatFilter.GROUP -> chat.chatType == "group"
                     }
@@ -1222,6 +1337,88 @@ class ChatViewModel(
         }
     }
 
+    fun setTypingStatus(chatId: String, status: String) {
+        if (chatId.isBlank()) return
+        val normalized = when (status) {
+            "typing", "recording", "idle" -> status
+            else -> "idle"
+        }
+        val now = System.currentTimeMillis()
+        val sameChat = lastTypingChatId == chatId
+        val sameStatus = sameChat && lastTypingStatusSent == normalized
+
+        if (normalized == "idle") {
+            typingIdleJob?.cancel()
+            typingIdleJob = null
+            if (sameStatus) return
+            lastTypingChatId = chatId
+            lastTypingStatusSent = "idle"
+            lastTypingSentAtMs = now
+            viewModelScope.launch {
+                chatRepository.updateTypingStatus(chatId, "idle")
+            }
+            return
+        }
+
+        // Schedule auto-idle fallback if user stops typing/recording without closing chat
+        typingIdleJob?.cancel()
+        typingIdleJob = viewModelScope.launch {
+            delay(if (normalized == "recording") 8_500L else 4_500L)
+            if (lastTypingChatId == chatId && lastTypingStatusSent != "idle") {
+                lastTypingStatusSent = "idle"
+                lastTypingSentAtMs = System.currentTimeMillis()
+                chatRepository.updateTypingStatus(chatId, "idle")
+            }
+        }
+
+        // Throttle repeated heartbeats of the same status to at most once every 3.5 seconds
+        if (sameStatus && (now - lastTypingSentAtMs) < 3_500L) {
+            return
+        }
+        lastTypingChatId = chatId
+        lastTypingStatusSent = normalized
+        lastTypingSentAtMs = now
+        viewModelScope.launch {
+            chatRepository.updateTypingStatus(chatId, normalized)
+        }
+    }
+
+    fun forwardMessageToChats(
+        sourceMessage: ChatMessage,
+        targetChats: List<Chat>,
+        sender: PublicUser,
+        onDone: (successCount: Int, failureCount: Int) -> Unit = { _, _ -> }
+    ) {
+        if (targetChats.isEmpty()) {
+            onDone(0, 0)
+            return
+        }
+        viewModelScope.launch {
+            var ok = 0
+            var fail = 0
+            targetChats.distinctBy { it.id }.forEach { target ->
+                val res = chatRepository.forwardMessage(sourceMessage, target, sender)
+                if (res.isSuccess) {
+                    ok++
+                } else {
+                    fail++
+                }
+            }
+            if (ok > 0 && fail == 0) {
+                _actionMessage.value = if (ok == 1) {
+                    "Mensaje reenviado"
+                } else {
+                    "Mensaje reenviado a $ok chats"
+                }
+            } else if (ok > 0) {
+                _actionMessage.value = "Reenviado a $ok chats ($fail fallaron)"
+            } else {
+                _errorMessage.value = "No se pudo reenviar el mensaje."
+            }
+            onDone(ok, fail)
+        }
+    }
+
     fun sendDocumentAttachment(
         context: Context,
         chat: Chat,
@@ -1964,6 +2161,74 @@ class ChatViewModel(
             return liveMessages
                 .filterNot { it.messageType == "bomb_destroyed_ghost" }
                 .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+        }
+
+        const val TYPING_FRESHNESS_MS = 9_500L
+
+        data class TypingIndicatorUi(
+            val label: String,
+            val isRecording: Boolean
+        )
+
+        fun resolveActiveTypingIndicator(
+            chat: Chat,
+            currentUid: String,
+            nowMillis: Long = System.currentTimeMillis()
+        ): TypingIndicatorUi? {
+            val activeEntries = chat.typingStatus.entries.mapNotNull { (uid, rawStatus) ->
+                if (uid == currentUid) return@mapNotNull null
+                if (rawStatus != "typing" && rawStatus != "recording") return@mapNotNull null
+                val updatedTs = chat.typingUpdatedAt[uid] ?: return@mapNotNull null
+                val ageMs = nowMillis - updatedTs.toDate().time
+                if (ageMs < -60_000L || ageMs > TYPING_FRESHNESS_MS) return@mapNotNull null
+                uid to rawStatus
+            }
+            if (activeEntries.isEmpty()) return null
+
+            val recordingEntries = activeEntries.filter { it.second == "recording" }
+            val isRecording = recordingEntries.isNotEmpty()
+            val primaryEntries = if (isRecording) recordingEntries else activeEntries
+
+            if (chat.chatType != "group") {
+                return TypingIndicatorUi(
+                    label = if (isRecording) "Grabando audio..." else "Escribiendo...",
+                    isRecording = isRecording
+                )
+            }
+            if (primaryEntries.size == 1) {
+                val actorName = chat.participantNames[primaryEntries.first().first]
+                    ?.trim()
+                    ?.substringBefore(' ')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Alguien"
+                return TypingIndicatorUi(
+                    label = if (isRecording) {
+                        "$actorName está grabando audio..."
+                    } else {
+                        "$actorName está escribiendo..."
+                    },
+                    isRecording = isRecording
+                )
+            }
+            return TypingIndicatorUi(
+                label = if (isRecording) {
+                    "${primaryEntries.size} personas grabando audio..."
+                } else {
+                    "${primaryEntries.size} personas escribiendo..."
+                },
+                isRecording = isRecording
+            )
+        }
+
+        fun canForwardMessage(message: ChatMessage): Boolean {
+            if (message.deletedForEveryone == true) return false
+            if (message.bombDurationSec != null) return false
+            if (message.unlockConfig?.isActiveLocked() == true) return false
+            if (message.messageType in setOf("buzz", "sinpe", "bill_split", "ai_summary")) return false
+            if (message.messageType == "text" && com.example.core.CallLogMessageCodec.parse(message.text) != null) {
+                return false
+            }
+            return true
         }
     }
 }

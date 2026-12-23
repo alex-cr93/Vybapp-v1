@@ -101,6 +101,7 @@ class VoiceRecorderSession(private val context: Context) {
 
 class VoicePlaybackManager {
     private var player: MediaPlayer? = null
+    private var currentSpeed: Float = 1.0f
     var activeKey: String? = null
         private set
 
@@ -108,11 +109,14 @@ class VoicePlaybackManager {
         key: String,
         file: File,
         initialSeekFraction: Float = 0f,
+        playbackSpeed: Float = currentSpeed,
         onPreparedDurationMs: (Int) -> Unit = {},
         onCompleted: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
         stop()
+        val safeSpeed = normalizeVoicePlaybackSpeed(playbackSpeed)
+        currentSpeed = safeSpeed
         try {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -138,6 +142,13 @@ class VoicePlaybackManager {
                 if (clampedFraction > 0.01f) {
                     seekTo((safeDuration * clampedFraction).toInt().coerceIn(0, safeDuration))
                 }
+                if (safeSpeed != 1.0f) {
+                    runCatching {
+                        playbackParams = playbackParams.setSpeed(safeSpeed)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Playback speed $safeSpeed not supported before start: ${err.message}")
+                    }
+                }
                 start()
             }
             player = mp
@@ -146,6 +157,19 @@ class VoicePlaybackManager {
             Log.e(TAG, "Failed to play audio", e)
             stop()
             onError("No se pudo reproducir el audio.")
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val safeSpeed = normalizeVoicePlaybackSpeed(speed)
+        currentSpeed = safeSpeed
+        val mp = player ?: return
+        runCatching {
+            if (mp.isPlaying) {
+                mp.playbackParams = mp.playbackParams.setSpeed(safeSpeed)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Live playback speed update failed: ${err.message}")
         }
     }
 
@@ -195,6 +219,24 @@ class VoicePlaybackManager {
             }
         }
     }
+}
+
+fun normalizeVoicePlaybackSpeed(speed: Float): Float = when {
+    speed >= 1.75f -> 2.0f
+    speed >= 1.25f -> 1.5f
+    else -> 1.0f
+}
+
+fun nextVoicePlaybackSpeed(current: Float): Float = when (normalizeVoicePlaybackSpeed(current)) {
+    1.0f -> 1.5f
+    1.5f -> 2.0f
+    else -> 1.0f
+}
+
+fun formatVoicePlaybackSpeed(speed: Float): String = when (normalizeVoicePlaybackSpeed(speed)) {
+    1.5f -> "1.5x"
+    2.0f -> "2x"
+    else -> "1x"
 }
 
 fun formatVoiceDuration(seconds: Int): String {

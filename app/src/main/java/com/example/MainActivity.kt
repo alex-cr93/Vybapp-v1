@@ -25,6 +25,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -33,7 +34,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -124,7 +127,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -152,6 +157,7 @@ import com.example.core.AppUpdateManager
 import com.example.core.AppUpdateUiState
 import com.example.core.CallSoundManager
 import com.example.core.ConnectivityObserver
+import com.example.core.NetworkStatusSnapshot
 import com.example.core.CrashDiagnosticReport
 import com.example.core.FirebaseAppDistributionUpdater
 import com.example.core.FirebaseInitStatus
@@ -397,7 +403,10 @@ class MainActivity : ComponentActivity() {
             val connectivityObserver = remember { ConnectivityObserver(context.applicationContext) }
 
             val themeMode by preferencesStore.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.AMOLED)
-            val isOnline by connectivityObserver.observeIsOnline().collectAsStateWithLifecycle(initialValue = true)
+            val networkStatus by connectivityObserver.observeNetworkStatus().collectAsStateWithLifecycle(
+                initialValue = NetworkStatusSnapshot(isOnline = true)
+            )
+            val isOnline = networkStatus.isOnline
             var firebaseInitStatus by remember { mutableStateOf(initialFirebaseStatus) }
             var previousCrashReport by remember {
                 mutableStateOf(StartupCrashGuard.getLastCrashReport(context.applicationContext))
@@ -429,7 +438,7 @@ class MainActivity : ComponentActivity() {
                         FirebaseInitStatus.Ready -> {
                             VybReadyAppContent(
                                 widthSizeClass = windowSizeClass.widthSizeClass,
-                                isOnline = isOnline,
+                                networkStatus = networkStatus,
                                 themeMode = themeMode,
                                 isSplashFinished = true,
                                 permissionCheckNonce = permissionCheckNonce,
@@ -485,7 +494,7 @@ private fun copyDiagnosticText(context: Context, text: String) {
 @Composable
 private fun VybReadyAppContent(
     widthSizeClass: WindowWidthSizeClass,
-    isOnline: Boolean,
+    networkStatus: NetworkStatusSnapshot,
     themeMode: ThemeMode,
     isSplashFinished: Boolean,
     permissionCheckNonce: Int,
@@ -497,6 +506,7 @@ private fun VybReadyAppContent(
     isInPipMode: Boolean = false,
     onPipEligibleCallChanged: (Boolean) -> Unit = {}
 ) {
+    val isOnline = networkStatus.isOnline
     val auth = remember { Firebase.auth }
     var currentFirebaseUser by remember { mutableStateOf<FirebaseUser?>(auth.currentUser) }
 
@@ -526,7 +536,7 @@ private fun VybReadyAppContent(
             AuthenticatedVybShell(
                 fbUser = fbUser,
                 widthSizeClass = widthSizeClass,
-                isOnline = isOnline,
+                networkStatus = networkStatus,
                 permissionCheckNonce = permissionCheckNonce,
                 onRefreshPermissions = onRefreshPermissions,
                 preferencesStore = preferencesStore,
@@ -673,7 +683,7 @@ private fun VybPreviousCrashDialog(
 private fun AuthenticatedVybShell(
     fbUser: FirebaseUser,
     widthSizeClass: WindowWidthSizeClass,
-    isOnline: Boolean,
+    networkStatus: NetworkStatusSnapshot,
     permissionCheckNonce: Int,
     onRefreshPermissions: () -> Unit,
     preferencesStore: PreferencesStore,
@@ -683,6 +693,7 @@ private fun AuthenticatedVybShell(
     isInPipMode: Boolean = false,
     onPipEligibleCallChanged: (Boolean) -> Unit = {}
 ) {
+    val isOnline = networkStatus.isOnline
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
     val dbId = remember { context.applicationContext.getString(R.string.firestore_database_id) }
@@ -840,7 +851,7 @@ private fun AuthenticatedVybShell(
                         privateUser = privateUser,
                         isAccountVerified = fbUser.isEmailVerified || !fbUser.phoneNumber.isNullOrBlank(),
                         widthSizeClass = widthSizeClass,
-                        isOnline = isOnline,
+                        networkStatus = networkStatus,
                         aiModelChoice = aiModelChoice,
                         privateAreaLabel = privateLocation?.areaLabel,
                         profileViewModel = profileViewModel,
@@ -866,7 +877,7 @@ private fun VybMainScaffold(
     privateUser: PrivateUser?,
     isAccountVerified: Boolean,
     widthSizeClass: WindowWidthSizeClass,
-    isOnline: Boolean,
+    networkStatus: NetworkStatusSnapshot,
     aiModelChoice: com.example.data.model.AiModelChoice,
     privateAreaLabel: String?,
     profileViewModel: ProfileViewModel,
@@ -906,10 +917,7 @@ private fun VybMainScaffold(
         }
     )
 
-    LaunchedEffect(isOnline) {
-        chatViewModel.onConnectivityChanged(isOnline)
-    }
-
+    val isOnline = networkStatus.isOnline
     val callViewModel: CallViewModel = viewModel(
         key = "call_${publicUser.userId}",
         factory = object : ViewModelProvider.Factory {
@@ -918,6 +926,11 @@ private fun VybMainScaffold(
                 CallViewModel(callRepo, userRepo, publicUser.userId, chatRepo) as T
         }
     )
+
+    LaunchedEffect(networkStatus) {
+        chatViewModel.onConnectivityChanged(networkStatus.isOnline)
+        callViewModel.onNetworkStatusChanged(networkStatus)
+    }
 
     val assistantViewModel: AssistantViewModel = viewModel(
         key = "ai_${publicUser.userId}",
@@ -1557,6 +1570,10 @@ private fun VybMainScaffold(
         )
     }
 
+    val navHaptics = LocalHapticFeedback.current
+    var chatsScrollToTopTick by remember { mutableStateOf(0) }
+    var callsScrollToTopTick by remember { mutableStateOf(0) }
+
     fun navigateToRoute(route: Any) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
@@ -1564,6 +1581,18 @@ private fun VybMainScaffold(
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    fun onNavTabSelected(route: Any, alreadySelected: Boolean) {
+        navHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (alreadySelected) {
+            when (route) {
+                RouteChats -> chatsScrollToTopTick++
+                RouteLlamadas -> callsScrollToTopTick++
+            }
+        } else {
+            navigateToRoute(route)
         }
     }
 
@@ -1663,37 +1692,31 @@ private fun VybMainScaffold(
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
                 ) {
-                    Surface(
-                        color = vybColors.navBarSurface.copy(
-                            alpha = if (vybColors.hasCustomBackground) {
-                                if (vybColors.isDark) 0.94f else 0.96f
-                            } else {
-                                1f
-                            }
-                        ),
-                        tonalElevation = 0.dp,
-                        shadowElevation = if (vybColors.isDark) 0.dp else 6.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(
+                        Surface(
+                            shape = RoundedCornerShape(30.dp),
+                            color = vybColors.glassNavContainer,
+                            border = BorderStroke(1.dp, vybColors.glassBorderBrush),
+                            tonalElevation = 0.dp,
+                            shadowElevation = if (vybColors.isDark) 14.dp else 12.dp,
                             modifier = Modifier
+                                .widthIn(max = 520.dp)
                                 .fillMaxWidth()
-                                .navigationBarsPadding(),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .testTag("vyb_floating_nav_capsule")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(0.85.dp)
-                                    .background(vybColors.hairlineBorder)
-                            )
                             Row(
                                 modifier = Modifier
-                                    .widthIn(max = 560.dp)
                                     .fillMaxWidth()
-                                    .height(64.dp)
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .height(66.dp)
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 navItems.forEach { item ->
                                     val selected = when (item.route) {
@@ -1709,35 +1732,60 @@ private fun VybMainScaffold(
                                         } else {
                                             vybColors.secondaryText
                                         },
-                                        animationSpec = tween(180),
+                                        animationSpec = tween(200),
                                         label = "nav_icon_${item.testTag}"
                                     )
+                                    val pillBgColor by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            vybColors.glassNavActivePill
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(220),
+                                        label = "nav_pill_bg_${item.testTag}"
+                                    )
+                                    val pillBorderColor by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(
+                                                alpha = if (vybColors.isDark) 0.30f else 0.18f
+                                            )
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(220),
+                                        label = "nav_pill_border_${item.testTag}"
+                                    )
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.07f else 1.0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.68f,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        ),
+                                        label = "nav_icon_scale_${item.testTag}"
+                                    )
+                                    val pillShape = RoundedCornerShape(24.dp)
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
+                                            .clip(pillShape)
+                                            .background(pillBgColor)
+                                            .border(0.85.dp, pillBorderColor, pillShape)
                                             .selectable(
                                                 selected = selected,
                                                 role = Role.Tab,
-                                                onClick = { navigateToRoute(item.route) }
+                                                onClick = { onNavTabSelected(item.route, selected) }
                                             )
                                             .testTag(item.testTag),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .width(42.dp)
-                                                    .height(3.dp)
-                                                    .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
-                                                    .background(vybColors.horizontalAccentBrush)
-                                            )
-                                        }
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(top = 4.dp)
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
                                         ) {
                                             val iconVec = if (selected) item.selectedIcon else item.unselectedIcon
                                             if (item.route == RouteChats && totalChatBadges > 0L) {
@@ -1817,7 +1865,7 @@ private fun VybMainScaffold(
                                                         imageVector = iconVec,
                                                         contentDescription = item.label,
                                                         tint = contentTint,
-                                                        modifier = Modifier.size(24.dp)
+                                                        modifier = Modifier.size(23.dp)
                                                     )
                                                 } else {
                                                     Icon(
@@ -1825,7 +1873,7 @@ private fun VybMainScaffold(
                                                         contentDescription = item.label,
                                                         tint = Color.White,
                                                         modifier = Modifier
-                                                            .size(24.dp)
+                                                            .size(23.dp)
                                                             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                                                             .drawWithCache {
                                                                 onDrawWithContent {
@@ -1843,15 +1891,15 @@ private fun VybMainScaffold(
                                                     imageVector = iconVec,
                                                     contentDescription = item.label,
                                                     tint = contentTint,
-                                                    modifier = Modifier.size(if (item.route == RouteHistorias) 24.dp else 22.dp)
+                                                    modifier = Modifier.size(if (item.route == RouteHistorias) 23.dp else 22.dp)
                                                 )
                                             }
-                                            Spacer(Modifier.height(3.dp))
+                                            Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = item.label,
                                                 style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 13.sp
+                                                    fontSize = 10.5.sp,
+                                                    lineHeight = 12.sp
                                                 ),
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                 color = contentTint,
@@ -1875,7 +1923,7 @@ private fun VybMainScaffold(
             ) {
                 if (useNavRail) {
                     NavigationRail(
-                        containerColor = vybColors.navBarSurface,
+                        containerColor = vybColors.glassNavContainer,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(Modifier.height(12.dp))
@@ -1891,7 +1939,7 @@ private fun VybMainScaffold(
                             }
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { navigateToRoute(item.route) },
+                                onClick = { onNavTabSelected(item.route, selected) },
                                 alwaysShowLabel = true,
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = Color.White,
@@ -1999,16 +2047,20 @@ private fun VybMainScaffold(
                         navController = navController,
                         startDestination = RouteChats,
                         enterTransition = {
-                            fadeIn(tween(110, easing = FastOutSlowInEasing))
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { it / 20 }
                         },
                         exitTransition = {
-                            fadeOut(tween(90, easing = FastOutSlowInEasing))
+                            fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -it / 28 }
                         },
                         popEnterTransition = {
-                            fadeIn(tween(110, easing = FastOutSlowInEasing))
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { -it / 20 }
                         },
                         popExitTransition = {
-                            fadeOut(tween(90, easing = FastOutSlowInEasing))
+                            fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { it / 28 }
                         },
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -2089,7 +2141,8 @@ private fun VybMainScaffold(
                                 },
                                 onJoinGroupCall = { session ->
                                     joinGroupCallWithPermissionCheck(session)
-                                }
+                                },
+                                scrollToTopTick = chatsScrollToTopTick
                             )
                         }
                         composable<RouteLlamadas> {
@@ -2098,6 +2151,7 @@ private fun VybMainScaffold(
                                 currentUser = publicUser,
                                 widthSizeClass = widthSizeClass,
                                 activeChats = ((rawChatsState as? UiState.Success)?.data ?: emptyList()),
+                                scrollToTopTick = callsScrollToTopTick,
                                 onRequestCallWithPermissions = { uid, name, avatar, isVideo ->
                                     launchCallWithPermissionCheck(uid, name, avatar, isVideo)
                                 },
@@ -2115,6 +2169,7 @@ private fun VybMainScaffold(
                                 appDistributionUpdater.checkForAvailableReleaseSilently()
                                 appUpdateManager.refreshAvailableReleaseInBackground()
                             }
+                            val starredMessages by chatViewModel.starredMessages.collectAsStateWithLifecycle()
                             ProfileScreen(
                                 profileViewModel = profileViewModel,
                                 feedViewModel = feedViewModel,
@@ -2126,6 +2181,18 @@ private fun VybMainScaffold(
                                 fcmToken = privateUser?.fcmToken ?: cachedFcmToken,
                                 widthSizeClass = widthSizeClass,
                                 availableUpdate = availableUpdateRelease,
+                                starredMessages = starredMessages,
+                                onUnstarMessage = { msgId -> chatViewModel.unstarMessage(msgId) },
+                                onOpenStarredChat = { targetChatId ->
+                                    if (targetChatId.isNotBlank()) {
+                                        chatViewModel.setChatFilter(ChatFilter.ALL)
+                                        chatViewModel.openChat(
+                                            chatId = targetChatId,
+                                            sendReadReceipt = privateUser?.readReceipts != false
+                                        )
+                                        navigateToRoute(RouteChats)
+                                    }
+                                },
                                 onInstallAvailableUpdate = { release ->
                                     if (FirebaseAppDistributionUpdater.isAppDistributionRelease(release)) {
                                         appDistributionUpdater.checkForUpdates()

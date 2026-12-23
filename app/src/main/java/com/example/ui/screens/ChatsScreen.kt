@@ -97,6 +97,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -126,6 +127,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
@@ -142,12 +144,14 @@ import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -158,6 +162,10 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
 import com.example.ui.components.ActiveComposeUnlockModeBar
+import com.example.ui.components.ChatInChatSearchBar
+import com.example.ui.components.ChatMediaGallerySheet
+import com.example.ui.components.ForwardMessageSheet
+import com.example.ui.components.LiveTypingIndicatorRow
 import com.example.ui.components.LockUnlockAnimatorView
 import com.example.ui.components.LockedMessageCapsuleContent
 import com.example.ui.components.LockedMessageConfigSheet
@@ -165,8 +173,10 @@ import com.example.ui.components.SendLongPressFirstTimeTooltip
 import com.example.ui.components.SendLongPressQuickMenu
 import com.example.ui.components.VybEmojiPickerPanel
 import com.example.ui.components.VybLiquidGlassMenu
+import com.example.ui.components.buildHighlightedSearchAnnotatedString
 import com.example.ui.components.computeSpotlightVerticalPlacement
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.findInChatSearchMatchIndices
+import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -202,6 +212,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -266,12 +277,15 @@ import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.MessageUnlockEvaluator
 import com.example.core.PermissionDenialBottomSheet
+import com.example.core.PcmVoiceRecorderSession
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
 import com.example.core.PreferencesStore
+import com.example.core.VoiceEffectProfile
+import com.example.core.VoiceModulatorEngine
 import com.example.core.VoicePlaybackManager
-import com.example.core.VoiceRecorderSession
 import com.example.core.formatVoiceDuration
+import com.example.core.nextVoicePlaybackSpeed
 import com.example.reactions.ReactionBadgesView
 import com.example.reactions.ReactionCatalog
 import com.example.reactions.ReactionFirestoreHelper
@@ -297,8 +311,11 @@ import com.example.ui.components.ChatWallpaperPattern
 import com.example.ui.components.ChatWallpaperPickerSheet
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.StarredMessagesSheet
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.resolveVisibleUserStatus
+import com.example.ui.components.VoiceEffectLiquidGlassPicker
+import com.example.ui.components.VoiceEffectToggleButton
 import com.example.ui.components.VoiceNoteWaveform
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
@@ -367,7 +384,8 @@ fun ChatsScreen(
     activeGroupCallByChatId: Map<String, CallSession> = emptyMap(),
     onStartGroupCall: (chat: Chat, isVideo: Boolean) -> Unit = { _, _ -> },
     onJoinGroupCall: (CallSession) -> Unit = {},
-    widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact
+    widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
+    scrollToTopTick: Int = 0
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -408,6 +426,15 @@ fun ChatsScreen(
         }
     }
 
+    val persistedChatListState = rememberLazyListState()
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick > 0 &&
+            (persistedChatListState.firstVisibleItemIndex > 0 || persistedChatListState.firstVisibleItemScrollOffset > 0)
+        ) {
+            persistedChatListState.animateScrollToItem(0)
+        }
+    }
+
     if (isExpanded) {
         Row(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -429,7 +456,8 @@ fun ChatsScreen(
                     activeStoryAuthorIds = activeStoryAuthorIds,
                     onOpenAuthorStory = openAuthorStory,
                     isMediumScreen = false,
-                    isExpandedScreen = true
+                    isExpandedScreen = true,
+                    listState = persistedChatListState
                 )
             }
             Box(
@@ -492,7 +520,6 @@ fun ChatsScreen(
             }
         }
     } else {
-        val persistedChatListState = rememberLazyListState()
         AnimatedContent(
             targetState = selectedChat != null,
             transitionSpec = {
@@ -686,12 +713,6 @@ private fun ChatListView(
     var leaveGroupConfirmChat by remember { mutableStateOf<Chat?>(null) }
     var deleteGroupConfirmChat by remember { mutableStateOf<Chat?>(null) }
 
-    LaunchedEffect(Unit) {
-        if (chatFilter != ChatFilter.ALL) {
-            chatViewModel.setChatFilter(ChatFilter.ALL)
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Header dynamically synchronized with Light / AMOLED mode and active global theme
@@ -702,12 +723,7 @@ private fun ChatListView(
         }
         val headerTitleColor = MaterialTheme.colorScheme.onBackground
         val headerSubtitleColor = vybColors.secondaryText
-        val searchBgColor = if (vybColors.hasCustomBackground) {
-            if (vybColors.isDark) Color(0xCC141422) else Color(0xF2FFFFFF)
-        } else {
-            vybColors.tileSurface
-        }
-        val searchBorderColor = vybColors.hairlineBorder
+        val searchBgColor = vybColors.glassSurface
         val searchTextColor = MaterialTheme.colorScheme.onSurface
         val searchPlaceholderColor = vybColors.secondaryText
         val searchIconColor = vybColors.secondaryText
@@ -724,7 +740,7 @@ private fun ChatListView(
                 modifier = Modifier
                     .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -752,7 +768,7 @@ private fun ChatListView(
                             .background(searchBgColor)
                             .border(
                                 width = 1.dp,
-                                color = searchBorderColor,
+                                brush = vybColors.glassBorderBrush,
                                 shape = CircleShape
                             )
                             .testTag("chats_contacts_button")
@@ -765,30 +781,32 @@ private fun ChatListView(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                // Sleek rounded search bar
+                // Sleek translucent glass search bar
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = searchBgColor,
-                    border = BorderStroke(1.dp, searchBorderColor),
+                    border = BorderStroke(1.dp, vybColors.glassBorderBrush),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = null,
                             tint = searchIconColor,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Box(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 12.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (searchQuery.isEmpty()) {
@@ -816,13 +834,59 @@ private fun ChatListView(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { chatViewModel.setChatSearch("") },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Limpiar búsqueda",
                                     tint = searchIconColor,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick translucent glass filter chips (Todos / No leídos / Grupos)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val quickFilters = listOf(ChatFilter.ALL, ChatFilter.UNREAD, ChatFilter.GROUP)
+                    quickFilters.forEach { filterOption ->
+                        val isSelected = chatFilter == filterOption
+                        val chipShape = RoundedCornerShape(999.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable { chatViewModel.setChatFilter(filterOption) }
+                                .testTag("chats_filter_${filterOption.name.lowercase()}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.background(vybColors.accentBrush)
+                                        } else {
+                                            Modifier
+                                                .background(vybColors.glassPillSurface)
+                                                .border(0.85.dp, vybColors.glassBorderBrush, chipShape)
+                                        }
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = filterOption.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -835,6 +899,23 @@ private fun ChatListView(
             thickness = 0.75.dp,
             color = vybColors.hairlineBorder
         )
+
+        val listChatsSnapshot = (chatsState as? UiState.Success)?.data.orEmpty()
+        val anyChatListTyping = remember(listChatsSnapshot, currentUser.userId) {
+            listChatsSnapshot.any { c ->
+                c.typingStatus.any { (uid, st) ->
+                    uid != currentUser.userId && (st == "typing" || st == "recording")
+                }
+            }
+        }
+        var chatListTypingNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(anyChatListTyping, listChatsSnapshot) {
+            chatListTypingNowMs = System.currentTimeMillis()
+            while (anyChatListTyping) {
+                delay(3_000L)
+                chatListTypingNowMs = System.currentTimeMillis()
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -849,55 +930,61 @@ private fun ChatListView(
                 .then(if (isMediumScreen) Modifier.widthIn(max = 720.dp) else Modifier)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 14.dp,
+                start = if (vybColors.isDark) 0.dp else 12.dp,
+                end = if (vybColors.isDark) 0.dp else 12.dp,
+                top = 8.dp,
                 bottom = 156.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(if (vybColors.isDark) 0.dp else 8.dp)
         ) {
             when (val state = chatsState) {
                     UiState.Loading -> {
                         item {
-                            ChatListShimmerSkeleton()
+                            Box(modifier = Modifier.padding(horizontal = if (vybColors.isDark) 16.dp else 4.dp, vertical = 8.dp)) {
+                                ChatListShimmerSkeleton()
+                            }
                         }
                     }
                     is UiState.Error -> {
                         item {
-                            EmptyStateView(
-                                title = "Error al cargar chats",
-                                subtitle = state.message
-                            )
+                            Box(modifier = Modifier.padding(horizontal = if (vybColors.isDark) 16.dp else 4.dp, vertical = 12.dp)) {
+                                EmptyStateView(
+                                    title = "Error al cargar chats",
+                                    subtitle = state.message
+                                )
+                            }
                         }
                     }
                     is UiState.Success -> {
                         if (state.data.isEmpty()) {
                             item {
-                                EmptyStateView(
-                                    title = if (searchQuery.isNotBlank()) {
-                                        "Sin coincidencias"
-                                    } else {
-                                        "Aún no tienes chats activos"
-                                    },
-                                    subtitle = if (searchQuery.isNotBlank()) {
-                                        "No encontramos chats con \"$searchQuery\" por nombre, @usuario o texto."
-                                    } else {
-                                        "Busca a tus amigos por @usuario o número +506 para chatear al instante."
-                                    },
-                                    illustration = EmptyIllustrationKind.CHATS,
-                                    actionLabel = if (searchQuery.isNotBlank()) null else "Buscar contactos",
-                                    onAction = if (searchQuery.isNotBlank()) null else {
-                                        { showContactsSheet = true }
-                                    }
-                                )
+                                Box(modifier = Modifier.padding(horizontal = if (vybColors.isDark) 16.dp else 4.dp, vertical = 12.dp)) {
+                                    EmptyStateView(
+                                        title = if (searchQuery.isNotBlank()) {
+                                            "Sin coincidencias"
+                                        } else {
+                                            "Aún no tienes chats activos"
+                                        },
+                                        subtitle = if (searchQuery.isNotBlank()) {
+                                            "No encontramos chats con \"$searchQuery\" por nombre, @usuario o texto."
+                                        } else {
+                                            "Busca a tus amigos por @usuario o número +506 para chatear al instante."
+                                        },
+                                        illustration = EmptyIllustrationKind.CHATS,
+                                        actionLabel = if (searchQuery.isNotBlank()) null else "Buscar contactos",
+                                        onAction = if (searchQuery.isNotBlank()) null else {
+                                            { showContactsSheet = true }
+                                        }
+                                    )
+                                }
                             }
                         } else {
                             val orderedChats = state.data.sortedByDescending { it.id in pinnedChatIds }
-                            items(
+                            itemsIndexed(
                                 items = orderedChats,
-                                key = { it.id },
-                                contentType = { it.chatType }
-                            ) { chat ->
+                                key = { _, chat -> chat.id },
+                                contentType = { _, chat -> chat.chatType }
+                            ) { index, chat ->
                                 val isPinned = chat.id in pinnedChatIds
                                 val isMuted = chat.id in mutedChatIds
                                 val peerUid = if (chat.chatType == "direct") {
@@ -937,66 +1024,107 @@ private fun ChatListView(
                                 )
                                 val isSelected = selectedChatId != null && chat.id == selectedChatId
 
-                                Card(
-                                    shape = RoundedCornerShape(22.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = when {
-                                            isSelected -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                            isPinned -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                            else -> MaterialTheme.colorScheme.surfaceContainer
-                                        }
-                                    ),
-                                    elevation = CardDefaults.cardElevation(
-                                        defaultElevation = if (isSelected) 0.dp else vybColors.cardElevationDp
-                                    ),
-                                    border = BorderStroke(
-                                        if (isSelected) 1.5.dp else 0.75.dp,
-                                        when {
-                                            isSelected -> MaterialTheme.colorScheme.primary
-                                            isPinned -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                                            else -> vybColors.hairlineBorder
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .combinedClickable(
-                                            onClick = { chatViewModel.openChat(chat.id, readReceiptsEnabled) },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                contextMenuChat = chat
-                                            }
-                                        )
-                                        .testTag("chat_item_${chat.id}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val peerHasActiveStory = peerUid != null && peerUid in activeStoryAuthorIds
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(50.dp)
-                                                .clip(CircleShape)
-                                                .then(
-                                                    if (peerHasActiveStory) {
-                                                        Modifier
-                                                            .clickable { onOpenAuthorStory(peerUid!!) }
-                                                            .testTag("chat_list_story_avatar_${chat.id}")
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                        ) {
-                                            VybAvatar(
-                                                avatarUrl = peerAvatar,
-                                                displayName = displayTitle,
-                                                size = 50.dp,
-                                                showStoryRing = peerHasActiveStory
+                                val rowContainerColor = when {
+                                    isSelected -> MaterialTheme.colorScheme.primary.copy(
+                                        alpha = if (vybColors.isDark) 0.16f else 0.12f
+                                    )
+                                    !vybColors.isDark -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                                    else -> Color.Transparent
+                                }
+                                val lightGlassCardShape = RoundedCornerShape(20.dp)
+
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (!vybColors.isDark) {
+                                                    Modifier
+                                                        .clip(lightGlassCardShape)
+                                                        .background(rowContainerColor)
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                colors = listOf(
+                                                                    Color.White.copy(alpha = 0.62f),
+                                                                    Color.Transparent
+                                                                )
+                                                            )
+                                                        )
+                                                        .border(
+                                                            width = 1.dp,
+                                                            color = if (isSelected) {
+                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.outlineVariant
+                                                            },
+                                                            shape = lightGlassCardShape
+                                                        )
+                                                } else {
+                                                    Modifier.background(rowContainerColor)
+                                                }
                                             )
-                                        }
-                                        Spacer(Modifier.width(14.dp))
+                                            .combinedClickable(
+                                                onClick = { chatViewModel.openChat(chat.id, readReceiptsEnabled) },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    contextMenuChat = chat
+                                                }
+                                            )
+                                            .testTag("chat_item_${chat.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    horizontal = if (vybColors.isDark) 16.dp else 14.dp,
+                                                    vertical = 12.dp
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val peerHasActiveStory = peerUid != null && peerUid in activeStoryAuthorIds
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.size(52.dp)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(50.dp)
+                                                        .clip(CircleShape)
+                                                        .then(
+                                                            if (peerHasActiveStory) {
+                                                                Modifier
+                                                                    .clickable { onOpenAuthorStory(peerUid!!) }
+                                                                    .testTag("chat_list_story_avatar_${chat.id}")
+                                                            } else {
+                                                                Modifier
+                                                            }
+                                                        )
+                                                ) {
+                                                    VybAvatar(
+                                                        avatarUrl = peerAvatar,
+                                                        displayName = displayTitle,
+                                                        size = 50.dp,
+                                                        showStoryRing = peerHasActiveStory
+                                                    )
+                                                }
+                                                if (chat.chatType == "direct" && isPeerOnline) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .size(13.dp)
+                                                            .clip(CircleShape)
+                                                            .background(vybColors.sageGreen)
+                                                            .border(
+                                                                width = 2.dp,
+                                                                color = MaterialTheme.colorScheme.background,
+                                                                shape = CircleShape
+                                                            )
+                                                            .testTag("chat_list_online_dot_${chat.id}")
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -1066,11 +1194,20 @@ private fun ChatListView(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
+                                                val activeRowTyping = ChatViewModel.resolveActiveTypingIndicator(
+                                                    chat = chat,
+                                                    currentUid = currentUser.userId,
+                                                    nowMillis = chatListTypingNowMs
+                                                )
                                                 Text(
-                                                    text = visibleLastMessage.ifBlank { "Sin mensajes todavía" },
+                                                    text = activeRowTyping?.label ?: visibleLastMessage.ifBlank { "Sin mensajes todavía" },
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = if (unread > 0L) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText,
-                                                    fontWeight = if (unread > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = when {
+                                                        activeRowTyping != null -> MaterialTheme.colorScheme.primary
+                                                        unread > 0L -> MaterialTheme.colorScheme.onSurface
+                                                        else -> vybColors.secondaryText
+                                                    },
+                                                    fontWeight = if (activeRowTyping != null || unread > 0L) FontWeight.SemiBold else FontWeight.Normal,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
@@ -1113,6 +1250,14 @@ private fun ChatListView(
                                                 }
                                             }
                                         }
+                                    }
+                                    }
+                                    if (vybColors.isDark && index < orderedChats.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 82.dp, end = 16.dp),
+                                            thickness = 0.75.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+                                        )
                                     }
                                 }
                             }
@@ -1349,6 +1494,41 @@ internal fun computeChatBottomScrollIndex(
     return (headerCount + visibleMessagesCount).coerceAtLeast(0)
 }
 
+internal fun shouldShowScrollToBottomButton(
+    totalItemsCount: Int,
+    lastVisibleItemIndex: Int?,
+    visibleMessagesCount: Int
+): Boolean {
+    if (visibleMessagesCount <= 0 || totalItemsCount <= 1) return false
+    val lastVisible = lastVisibleItemIndex ?: return false
+    return lastVisible < totalItemsCount - 3
+}
+
+internal fun countNewIncomingMessagesWhileScrolledUp(
+    previousLastMessageId: String?,
+    currentMessages: List<ChatMessage>,
+    currentUserId: String,
+    isNearBottom: Boolean
+): Int {
+    if (isNearBottom || previousLastMessageId.isNullOrBlank() || currentMessages.isEmpty()) return 0
+    val prevIndex = currentMessages.indexOfLast { it.id == previousLastMessageId }
+    if (prevIndex < 0 || prevIndex >= currentMessages.lastIndex) return 0
+    var count = 0
+    for (i in (prevIndex + 1) until currentMessages.size) {
+        val msg = currentMessages[i]
+        if (msg.senderId != currentUserId && msg.deletedForEveryone != true) {
+            count++
+        }
+    }
+    return count
+}
+
+internal fun formatScrollToBottomBadgeCount(unreadCount: Int): String? = when {
+    unreadCount <= 0 -> null
+    unreadCount > 99 -> "99+"
+    else -> unreadCount.toString()
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRoomScreen(
@@ -1410,6 +1590,12 @@ private fun ChatRoomScreen(
 
     val roomPrefsStore = remember(context) { PreferencesStore(context) }
     val hiddenMessageIds by roomPrefsStore.hiddenMessageIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val voicePlaybackSpeed by roomPrefsStore.voicePlaybackSpeed.collectAsStateWithLifecycle(initialValue = 1.0f)
+    val starredMessages by chatViewModel.starredMessages.collectAsStateWithLifecycle()
+    val starredMessageIds by chatViewModel.starredMessageIds.collectAsStateWithLifecycle()
+    val chatStarredMessages = remember(starredMessages, chat.id) {
+        starredMessages.filter { it.chatId == chat.id }
+    }
 
     var messageDraft by remember { mutableStateOf("") }
     var selectedBombSec by remember { mutableStateOf<Int?>(null) }
@@ -1439,7 +1625,15 @@ private fun ChatRoomScreen(
     var pendingStaticLocationShare by remember { mutableStateOf(false) }
     var showContactShareDialog by remember { mutableStateOf(false) }
     var showPollCreateDialog by remember { mutableStateOf(false) }
+    val allChatsState by chatViewModel.rawChatsState.collectAsStateWithLifecycle()
     var showChatOptionsMenu by remember { mutableStateOf(false) }
+    var isInChatSearchOpen by remember(chat.id) { mutableStateOf(false) }
+    var inChatSearchQuery by remember(chat.id) { mutableStateOf("") }
+    var currentSearchMatchCursor by remember(chat.id) { mutableIntStateOf(0) }
+    var showMediaGallerySheet by remember(chat.id) { mutableStateOf(false) }
+    var showStarredMessagesSheet by remember(chat.id) { mutableStateOf(false) }
+    var forwardingMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
+    var isForwardingMessage by remember(chat.id) { mutableStateOf(false) }
     var showChatWallpaperSheet by remember { mutableStateOf(false) }
     var showDeleteChatDialog by remember { mutableStateOf(false) }
     var showBlockPeerConfirmDialog by remember(chat.id) { mutableStateOf(false) }
@@ -1507,9 +1701,14 @@ private fun ChatRoomScreen(
 
     var voiceStage by remember { mutableStateOf(VoiceDraftStage.IDLE) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
-    var previewAudioFile by remember { mutableStateOf<File?>(null) }
-    var previewDurationSec by remember { mutableIntStateOf(0) }
-    val recorderSession = remember(context) { VoiceRecorderSession(context.applicationContext) }
+    var rawVoiceWavFile by remember(chat.id) { mutableStateOf<File?>(null) }
+    var previewAudioFile by remember(chat.id) { mutableStateOf<File?>(null) }
+    var previewDurationSec by remember(chat.id) { mutableIntStateOf(0) }
+    var selectedVoiceEffect by remember(chat.id) { mutableStateOf(VoiceEffectProfile.NORMAL) }
+    var showVoiceEffectPicker by remember(chat.id) { mutableStateOf(false) }
+    var isProcessingVoiceEffect by remember(chat.id) { mutableStateOf(false) }
+    var voiceEffectJob by remember(chat.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val recorderSession = remember(context) { PcmVoiceRecorderSession(context.applicationContext) }
     val playbackManager = remember { VoicePlaybackManager() }
     var activePlaybackKey by remember { mutableStateOf<String?>(null) }
     var playbackProgress by remember { mutableFloatStateOf(0f) }
@@ -1519,9 +1718,36 @@ private fun ChatRoomScreen(
 
     val canDeleteChat = currentUser.userId in chat.participantUids
 
+    fun cleanupVoiceDraftFiles(resetEffect: Boolean = true) {
+        voiceEffectJob?.cancel()
+        voiceEffectJob = null
+        isProcessingVoiceEffect = false
+        if (activePlaybackKey == "__preview__") {
+            playbackManager.stop()
+            activePlaybackKey = null
+            playbackProgress = 0f
+            playbackPositionSec = 0
+        }
+        val oldPreview = previewAudioFile
+        val oldRaw = rawVoiceWavFile
+        previewAudioFile = null
+        rawVoiceWavFile = null
+        previewDurationSec = 0
+        showVoiceEffectPicker = false
+        if (resetEffect) {
+            selectedVoiceEffect = VoiceEffectProfile.NORMAL
+        }
+        runCatching { oldPreview?.delete() }
+        if (oldRaw != null && oldRaw.absolutePath != oldPreview?.absolutePath) {
+            runCatching { oldRaw.delete() }
+        }
+    }
+
     fun startRecordingSession() {
+        cleanupVoiceDraftFiles(resetEffect = false)
         playbackManager.stop()
         activePlaybackKey = null
+        showVoiceEffectPicker = false
         if (recorderSession.start().isSuccess) {
             recordingSeconds = 0
             voiceStage = VoiceDraftStage.RECORDING
@@ -1530,12 +1756,89 @@ private fun ChatRoomScreen(
         }
     }
 
+    fun applyVoiceEffectToDraft(
+        profile: VoiceEffectProfile,
+        autoPlayAfter: Boolean
+    ) {
+        val baseWav = rawVoiceWavFile ?: return
+        selectedVoiceEffect = profile
+        if (activePlaybackKey == "__preview__") {
+            playbackManager.stop()
+            activePlaybackKey = null
+            playbackProgress = 0f
+            playbackPositionSec = 0
+        }
+        voiceEffectJob?.cancel()
+        voiceEffectJob = scope.launch {
+            isProcessingVoiceEffect = true
+            try {
+                val voiceDir = File(context.cacheDir, "voice").apply { mkdirs() }
+                val targetFile = File(voiceDir, "vyb_voice_${profile.id}_${System.currentTimeMillis()}.m4a")
+                val result = VoiceModulatorEngine.processWavToM4a(
+                    sourceWavFile = baseWav,
+                    outputM4aFile = targetFile,
+                    profile = profile
+                )
+                if (result.isSuccess) {
+                    val rendered = result.getOrThrow()
+                    val previousPreview = previewAudioFile
+                    previewAudioFile = rendered
+                    if (previousPreview != null &&
+                        previousPreview.absolutePath != rendered.absolutePath &&
+                        previousPreview.absolutePath != baseWav.absolutePath
+                    ) {
+                        runCatching { previousPreview.delete() }
+                    }
+                    if (autoPlayAfter && voiceStage == VoiceDraftStage.PREVIEW) {
+                        playbackManager.play(
+                            key = "__preview__",
+                            file = rendered,
+                            initialSeekFraction = 0f,
+                            playbackSpeed = voicePlaybackSpeed,
+                            onPreparedDurationMs = { _ ->
+                                playbackPositionSec = 0
+                            },
+                            onCompleted = {
+                                activePlaybackKey = null
+                                playbackProgress = 0f
+                                playbackPositionSec = 0
+                            },
+                            onError = { msg ->
+                                activePlaybackKey = null
+                                playbackProgress = 0f
+                                playbackPositionSec = 0
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        if (playbackManager.activeKey == "__preview__") {
+                            activePlaybackKey = "__preview__"
+                            playbackProgress = 0f
+                        }
+                    }
+                } else {
+                    Toast.makeText(
+                        context,
+                        result.exceptionOrNull()?.localizedMessage ?: "No se pudo aplicar el efecto de voz.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } finally {
+                isProcessingVoiceEffect = false
+            }
+        }
+    }
+
     fun finishRecordingToPreview() {
         val result = recorderSession.stopAndFinalize()
         if (result != null) {
+            rawVoiceWavFile = result.first
             previewAudioFile = result.first
             previewDurationSec = result.second
             voiceStage = VoiceDraftStage.PREVIEW
+            applyVoiceEffectToDraft(
+                profile = selectedVoiceEffect,
+                autoPlayAfter = selectedVoiceEffect != VoiceEffectProfile.NORMAL
+            )
         } else {
             voiceStage = VoiceDraftStage.IDLE
             Toast.makeText(context, "La grabación fue muy corta o no se guardó.", Toast.LENGTH_SHORT).show()
@@ -1556,6 +1859,7 @@ private fun ChatRoomScreen(
                 key = key,
                 file = file,
                 initialSeekFraction = clampedStart,
+                playbackSpeed = voicePlaybackSpeed,
                 onPreparedDurationMs = { durationMs ->
                     playbackPositionSec = ((durationMs * clampedStart) / 1000f).toInt().coerceAtLeast(0)
                 },
@@ -1574,6 +1878,15 @@ private fun ChatRoomScreen(
             if (playbackManager.activeKey == key) {
                 activePlaybackKey = key
             }
+        }
+    }
+
+    fun cycleVoicePlaybackSpeed() {
+        val nextSpeed = nextVoicePlaybackSpeed(voicePlaybackSpeed)
+        playbackManager.setPlaybackSpeed(nextSpeed)
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        scope.launch {
+            roomPrefsStore.setVoicePlaybackSpeed(nextSpeed)
         }
     }
 
@@ -1636,15 +1949,47 @@ private fun ChatRoomScreen(
     DisposableEffect(chat.id) {
         onDispose {
             reactionBarController.dismiss()
+            voiceEffectJob?.cancel()
             recorderSession.cancel()
             playbackManager.stop()
             runCatching { previewAudioFile?.delete() }
+            runCatching { rawVoiceWavFile?.delete() }
         }
     }
 
     BackHandler(enabled = spotlightTarget != null) {
         reactionBarController.dismiss()
         spotlightTarget = null
+    }
+
+    BackHandler(enabled = isInChatSearchOpen) {
+        isInChatSearchOpen = false
+        inChatSearchQuery = ""
+        currentSearchMatchCursor = 0
+    }
+
+    // Live typing & voice-recording emitter (throttled inside ChatViewModel)
+    LaunchedEffect(chat.id, voiceStage, messageDraft) {
+        when {
+            voiceStage == VoiceDraftStage.RECORDING -> {
+                while (voiceStage == VoiceDraftStage.RECORDING) {
+                    chatViewModel.setTypingStatus(chat.id, "recording")
+                    delay(3_500L)
+                }
+            }
+            messageDraft.isNotBlank() -> {
+                chatViewModel.setTypingStatus(chat.id, "typing")
+            }
+            else -> {
+                chatViewModel.setTypingStatus(chat.id, "idle")
+            }
+        }
+    }
+
+    DisposableEffect(chat.id) {
+        onDispose {
+            chatViewModel.setTypingStatus(chat.id, "idle")
+        }
     }
 
     LaunchedEffect(voiceStage) {
@@ -2137,12 +2482,90 @@ private fun ChatRoomScreen(
 
     var initialScrolledChatId by remember { mutableStateOf<String?>(null) }
     var prevLastMessageId by remember(chat.id) { mutableStateOf<String?>(null) }
+    var unreadWhileScrolledUpCount by remember(chat.id) { mutableIntStateOf(0) }
     val lastVisibleMessage = visibleMessages.lastOrNull()
     val lastVisibleMessageId = lastVisibleMessage?.id
+
+    val hasAnyRemoteTyping = remember(chat.typingStatus, currentUser.userId) {
+        chat.typingStatus.any { (uid, st) ->
+            uid != currentUser.userId && (st == "typing" || st == "recording")
+        }
+    }
+    var typingClockNowMs by remember(chat.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(chat.id, hasAnyRemoteTyping, chat.typingUpdatedAt) {
+        typingClockNowMs = System.currentTimeMillis()
+        while (hasAnyRemoteTyping) {
+            delay(3_000L)
+            typingClockNowMs = System.currentTimeMillis()
+        }
+    }
+    val activePeerTyping = remember(
+        chat.typingStatus,
+        chat.typingUpdatedAt,
+        chat.participantNames,
+        chat.chatType,
+        currentUser.userId,
+        typingClockNowMs
+    ) {
+        ChatViewModel.resolveActiveTypingIndicator(
+            chat = chat,
+            currentUid = currentUser.userId,
+            nowMillis = typingClockNowMs
+        )
+    }
+
+    val inChatSearchMatchIndices = remember(visibleMessages, inChatSearchQuery, isInChatSearchOpen) {
+        if (isInChatSearchOpen) {
+            findInChatSearchMatchIndices(visibleMessages, inChatSearchQuery)
+        } else {
+            emptyList()
+        }
+    }
+    LaunchedEffect(inChatSearchQuery) {
+        currentSearchMatchCursor = 0
+    }
+    val safeSearchCursor = if (inChatSearchMatchIndices.isEmpty()) {
+        0
+    } else {
+        currentSearchMatchCursor.coerceIn(0, inChatSearchMatchIndices.lastIndex)
+    }
+    val focusedSearchMessageId = inChatSearchMatchIndices.getOrNull(safeSearchCursor)
+        ?.let { visibleMessages.getOrNull(it)?.id }
+
+    suspend fun scrollToVisibleMessageIndex(msgIndex: Int) {
+        if (msgIndex !in visibleMessages.indices) return
+        val headerOffset = if (canLoadOlderMessages && visibleMessages.isNotEmpty()) 1 else 0
+        val targetLazyIndex = (msgIndex + headerOffset).coerceAtLeast(0)
+        runCatching { listState.animateScrollToItem(targetLazyIndex) }
+    }
+
+    LaunchedEffect(isInChatSearchOpen, inChatSearchQuery, safeSearchCursor, inChatSearchMatchIndices) {
+        if (isInChatSearchOpen && inChatSearchMatchIndices.isNotEmpty()) {
+            val targetMsgIdx = inChatSearchMatchIndices[safeSearchCursor]
+            scrollToVisibleMessageIndex(targetMsgIdx)
+        }
+    }
+
+    val showScrollToBottomButton by remember(listState, visibleMessages.size, initialScrolledChatId, chat.id) {
+        derivedStateOf {
+            initialScrolledChatId == chat.id && shouldShowScrollToBottomButton(
+                totalItemsCount = listState.layoutInfo.totalItemsCount,
+                lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                visibleMessagesCount = visibleMessages.size
+            )
+        }
+    }
+
+    LaunchedEffect(chat.id, showScrollToBottomButton) {
+        if (!showScrollToBottomButton) {
+            unreadWhileScrolledUpCount = 0
+        }
+    }
 
     // Immediate scroll kick as soon as the user taps Send (even while scrolled far up or at 50-msg page cap)
     LaunchedEffect(chat.id, sendScrollRequestSeq) {
         if (sendScrollRequestSeq > 0 && visibleMessages.isNotEmpty()) {
+            unreadWhileScrolledUpCount = 0
             scrollChatToBottom(animate = true)
         }
     }
@@ -2150,22 +2573,24 @@ private fun ChatRoomScreen(
     // Reliable bottom auto-scroll on initial open, local optimistic send, and Firebase snapshot updates
     LaunchedEffect(chat.id, lastVisibleMessageId, visibleMessages.size, canLoadOlderMessages) {
         if (visibleMessages.isEmpty()) return@LaunchedEffect
+        val nearBottom = isListNearBottom()
+        val prevId = prevLastMessageId
         val cmd = resolveChatAutoScrollCommand(
             chatId = chat.id,
             initialScrolledChatId = initialScrolledChatId,
-            prevLastMessageId = prevLastMessageId,
+            prevLastMessageId = prevId,
             newLastMessageId = lastVisibleMessageId,
             newLastMessageSenderId = lastVisibleMessage?.senderId,
             currentUserId = currentUser.userId,
             pendingForceScrollToBottom = pendingForceScrollToBottom,
-            isNearBottom = isListNearBottom()
+            isNearBottom = nearBottom
         )
-        val prevId = prevLastMessageId
         when (cmd) {
             ChatAutoScrollCommand.JUMP_TO_BOTTOM -> {
                 initialScrolledChatId = chat.id
                 prevLastMessageId = lastVisibleMessageId
                 pendingForceScrollToBottom = false
+                unreadWhileScrolledUpCount = 0
                 scrollChatToBottom(animate = false)
             }
             ChatAutoScrollCommand.ANIMATE_TO_BOTTOM -> {
@@ -2174,9 +2599,19 @@ private fun ChatRoomScreen(
                 if (arrivedNewLastMsg) {
                     pendingForceScrollToBottom = false
                 }
+                unreadWhileScrolledUpCount = 0
                 scrollChatToBottom(animate = true)
             }
             ChatAutoScrollCommand.NONE -> {
+                val newlyArrived = countNewIncomingMessagesWhileScrolledUp(
+                    previousLastMessageId = prevId,
+                    currentMessages = visibleMessages,
+                    currentUserId = currentUser.userId,
+                    isNearBottom = nearBottom
+                )
+                if (newlyArrived > 0) {
+                    unreadWhileScrolledUpCount += newlyArrived
+                }
                 prevLastMessageId = lastVisibleMessageId
             }
         }
@@ -2402,13 +2837,21 @@ private fun ChatRoomScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("chat_room_header_title")
                     )
-                    if (!presenceSubtitle.isNullOrBlank()) {
+                    val headerSubtitle = activePeerTyping?.label ?: presenceSubtitle
+                    if (!headerSubtitle.isNullOrBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (isDirectPeerOnline) {
+                            if (activePeerTyping != null) {
+                                Icon(
+                                    imageVector = if (activePeerTyping.isRecording) Icons.Filled.Mic else Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            } else if (isDirectPeerOnline) {
                                 Box(
                                     modifier = Modifier
                                         .size(6.dp)
@@ -2417,13 +2860,17 @@ private fun ChatRoomScreen(
                                 )
                             }
                             Text(
-                                text = presenceSubtitle,
+                                text = headerSubtitle,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.5.sp,
                                     lineHeight = 14.sp
                                 ),
-                                color = if (isDirectPeerOnline) vybColors.sageGreen else vybColors.secondaryText,
-                                fontWeight = if (isDirectPeerOnline) FontWeight.SemiBold else FontWeight.Normal,
+                                color = when {
+                                    activePeerTyping != null -> MaterialTheme.colorScheme.primary
+                                    isDirectPeerOnline -> vybColors.sageGreen
+                                    else -> vybColors.secondaryText
+                                },
+                                fontWeight = if (activePeerTyping != null || isDirectPeerOnline) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier
@@ -2525,6 +2972,43 @@ private fun ChatRoomScreen(
                                 dismissAnimated { requestSendBuzz() }
                             }
                         )
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Filled.Search,
+                            label = stringResource(R.string.chat_menu_search_in_chat),
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("chat_menu_search"),
+                            onClick = {
+                                dismissAnimated {
+                                    isInChatSearchOpen = true
+                                }
+                            }
+                        )
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Filled.PhotoLibrary,
+                            label = stringResource(R.string.chat_menu_media_gallery),
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.testTag("chat_menu_gallery"),
+                            onClick = {
+                                dismissAnimated {
+                                    showMediaGallerySheet = true
+                                }
+                            }
+                        )
+                        com.example.ui.components.VybSheetActionRow(
+                            icon = Icons.Outlined.StarOutline,
+                            label = if (chatStarredMessages.isNotEmpty()) {
+                                "Mensajes destacados (${chatStarredMessages.size})"
+                            } else {
+                                "Mensajes destacados"
+                            },
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("chat_menu_starred"),
+                            onClick = {
+                                dismissAnimated {
+                                    showStarredMessagesSheet = true
+                                }
+                            }
+                        )
 
                         com.example.ui.components.VybSheetSectionDivider()
                         com.example.ui.components.VybSheetCategoryLabel(title = "Inteligencia")
@@ -2616,6 +3100,36 @@ private fun ChatRoomScreen(
             }
         }
         HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+        // In-chat message search bar with match counter & up/down jump controls
+        AnimatedVisibility(
+            visible = isInChatSearchOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            ChatInChatSearchBar(
+                query = inChatSearchQuery,
+                onQueryChange = { inChatSearchQuery = it },
+                matchCount = inChatSearchMatchIndices.size,
+                currentMatchPosition = safeSearchCursor,
+                onPrevMatch = {
+                    if (inChatSearchMatchIndices.isNotEmpty()) {
+                        currentSearchMatchCursor = (safeSearchCursor + 1) % inChatSearchMatchIndices.size
+                    }
+                },
+                onNextMatch = {
+                    if (inChatSearchMatchIndices.isNotEmpty()) {
+                        currentSearchMatchCursor =
+                            (safeSearchCursor - 1 + inChatSearchMatchIndices.size) % inChatSearchMatchIndices.size
+                    }
+                },
+                onClose = {
+                    isInChatSearchOpen = false
+                    inChatSearchQuery = ""
+                    currentSearchMatchCursor = 0
+                }
+            )
+        }
 
         // Unknown-sender safety bar: allows instant direct chat with one-tap Save or Block
         AnimatedVisibility(
@@ -2945,8 +3459,9 @@ private fun ChatRoomScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = vybColors.subtleSurface.copy(alpha = 0.88f),
-                                border = BorderStroke(0.75.dp, vybColors.hairlineBorder),
+                                color = vybColors.glassPillSurface,
+                                border = BorderStroke(0.85.dp, vybColors.glassBorderBrush),
+                                shadowElevation = if (vybColors.isDark) 0.dp else 2.dp,
                                 modifier = Modifier.testTag("chat_date_divider_${groupMeta.dayKey}")
                             ) {
                                 Text(
@@ -2954,7 +3469,7 @@ private fun ChatRoomScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = vybColors.secondaryText,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -3115,6 +3630,11 @@ private fun ChatRoomScreen(
                                             downloadingAudioIds = downloadingAudioIds,
                                             downloadingDocIds = downloadingDocIds,
                                             isSpotlightPreview = false,
+                                            voicePlaybackSpeed = voicePlaybackSpeed,
+                                            onCycleVoiceSpeed = { cycleVoicePlaybackSpeed() },
+                                            isStarred = msg.id in starredMessageIds,
+                                            searchQuery = if (isInChatSearchOpen) inChatSearchQuery else "",
+                                            isSearchFocused = focusedSearchMessageId == msg.id,
                                             activeYouTubeMessageId = activeYouTubeMessageId,
                                             onToggleYouTubePlay = { targetId ->
                                                 if (targetId != null && activePlaybackKey != null) {
@@ -3268,7 +3788,15 @@ private fun ChatRoomScreen(
                     )
                 }
             }
-            if (visibleMessages.isNotEmpty() || pendingOutboxForChat.isNotEmpty()) {
+            if (activePeerTyping != null) {
+                item(key = "chat_live_typing_indicator", contentType = "typing_indicator") {
+                    LiveTypingIndicatorRow(
+                        label = activePeerTyping.label,
+                        isRecording = activePeerTyping.isRecording
+                    )
+                }
+            }
+            if (visibleMessages.isNotEmpty() || pendingOutboxForChat.isNotEmpty() || activePeerTyping != null) {
                 item(key = "chat_bottom_anchor", contentType = "bottom_anchor") {
                     Spacer(
                         modifier = Modifier
@@ -3278,6 +3806,75 @@ private fun ChatRoomScreen(
                     )
                 }
             }
+            }
+
+            // Floating circular scroll-to-bottom button with new-message counter (only inside this chat)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottomButton,
+                enter = fadeIn(tween(180)) + scaleIn(
+                    initialScale = 0.78f,
+                    animationSpec = spring(
+                        dampingRatio = 0.74f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp)
+            ) {
+                val badgeText = formatScrollToBottomBadgeCount(unreadWhileScrolledUpCount)
+                val scrollCd = if (unreadWhileScrolledUpCount > 0) {
+                    stringResource(R.string.chat_scroll_to_bottom_unread_cd, unreadWhileScrolledUpCount)
+                } else {
+                    stringResource(R.string.chat_scroll_to_bottom_cd)
+                }
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            unreadWhileScrolledUpCount = 0
+                            scope.launch { scrollChatToBottom(animate = true) }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                            alpha = if (vybColors.isDark) 0.94f else 0.96f
+                        ),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 0.dp,
+                        shadowElevation = if (vybColors.isDark) 10.dp else 8.dp,
+                        border = BorderStroke(0.95.dp, vybColors.glassBorderBrush),
+                        modifier = Modifier
+                            .padding(top = 6.dp, end = 4.dp)
+                            .size(48.dp)
+                            .testTag("chat_scroll_to_bottom_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = scrollCd,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    if (badgeText != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.testTag("chat_scroll_to_bottom_badge")
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
             }
             }
         }
@@ -3489,6 +4086,34 @@ private fun ChatRoomScreen(
             )
         }
 
+        // Compact Liquid Glass 9-profile Voice Modulator picker above composer or voice preview bar
+        AnimatedVisibility(
+            visible = showVoiceEffectPicker &&
+                pendingMediaUri == null &&
+                editingMessage == null &&
+                voiceStage != VoiceDraftStage.RECORDING,
+            enter = fadeIn(tween(160)) + slideInVertically { it / 3 } + expandVertically(
+                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+            ),
+            exit = fadeOut(tween(120)) + shrinkVertically()
+        ) {
+            VoiceEffectLiquidGlassPicker(
+                selectedProfile = selectedVoiceEffect,
+                isProcessing = isProcessingVoiceEffect,
+                isPreviewMode = voiceStage == VoiceDraftStage.PREVIEW,
+                onSelectProfile = { profile ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (voiceStage == VoiceDraftStage.PREVIEW && rawVoiceWavFile != null) {
+                        applyVoiceEffectToDraft(profile = profile, autoPlayAfter = true)
+                    } else {
+                        selectedVoiceEffect = profile
+                        showVoiceEffectPicker = false
+                    }
+                },
+                onClose = { showVoiceEffectPicker = false }
+            )
+        }
+
         // Active pre-typing mode banner (Mensaje con llave armed before typing)
         AnimatedVisibility(
             visible = armedComposeUnlockConfig != null && editingMessage == null && pendingMediaUri == null && voiceStage == VoiceDraftStage.IDLE,
@@ -3522,10 +4147,10 @@ private fun ChatRoomScreen(
             )
         }
 
-        HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+        HorizontalDivider(thickness = 0.75.dp, color = vybColors.glassBorderHighlight)
 
         // Input row or voice recorder bar with fluid AnimatedContent transition
-        Surface(color = vybColors.subtleSurface) {
+        Surface(color = vybColors.glassSurface) {
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -3713,15 +4338,15 @@ private fun ChatRoomScreen(
                                     cursorColor = MaterialTheme.colorScheme.primary,
                                     focusedPlaceholderColor = vybColors.secondaryText,
                                     unfocusedPlaceholderColor = vybColors.secondaryText,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    unfocusedContainerColor = if (vybColors.isDark) Color(0xFF14141C) else MaterialTheme.colorScheme.surface,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = vybColors.hairlineBorder
+                                    focusedContainerColor = vybColors.glassCardSurface,
+                                    unfocusedContainerColor = vybColors.glassSurface,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                                    unfocusedBorderColor = vybColors.hairlineBorder.copy(alpha = if (vybColors.isDark) 0.85f else 0.75f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("chat_message_input"),
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 maxLines = 4
                             )
                             androidx.compose.animation.AnimatedVisibility(
@@ -3797,6 +4422,7 @@ private fun ChatRoomScreen(
                             showAttachmentSheet = false
                             showBombTimerPicker = false
                             showSendQuickMenu = false
+                            showVoiceEffectPicker = false
                             val granted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
@@ -3810,6 +4436,9 @@ private fun ChatRoomScreen(
                         LaunchedEffect(messageDraft.isBlank()) {
                             if (messageDraft.isBlank() && showSendQuickMenu) {
                                 showSendQuickMenu = false
+                            }
+                            if (messageDraft.isNotBlank() && showVoiceEffectPicker) {
+                                showVoiceEffectPicker = false
                             }
                         }
                         Box(contentAlignment = Alignment.Center) {
@@ -3827,7 +4456,13 @@ private fun ChatRoomScreen(
                                 AnimatedContent(
                                     targetState = messageDraft.isNotBlank() || editingMessage != null,
                                     transitionSpec = {
-                                        fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                                        (fadeIn(tween(150)) + scaleIn(
+                                            initialScale = 0.78f,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.72f,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        )) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = 0.78f))
                                     },
                                     label = "send_or_mic"
                                 ) { hasText ->
@@ -3840,7 +4475,10 @@ private fun ChatRoomScreen(
                                                 .background(vybColors.accentBrush)
                                                 .combinedClickable(
                                                     enabled = messageDraft.isNotBlank(),
-                                                    onClick = { sendDraftWithOptionalUnlock(null) },
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        sendDraftWithOptionalUnlock(null)
+                                                    },
                                                     onLongClick = triggerSendLongPressMenu
                                                 )
                                                 .testTag("chat_send_button")
@@ -3852,26 +4490,45 @@ private fun ChatRoomScreen(
                                             )
                                         }
                                     } else {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(vybColors.accentBrush)
-                                                .combinedClickable(
-                                                    onClick = startVoiceNoteWithPermission,
-                                                    onLongClick = {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        startVoiceNoteWithPermission()
-                                                    }
-                                                )
-                                                .testTag("chat_mic_button")
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Icon(
-                                                Icons.Filled.Mic,
-                                                contentDescription = "Grabar nota de voz",
-                                                tint = Color.White
+                                            VoiceEffectToggleButton(
+                                                selectedProfile = selectedVoiceEffect,
+                                                isExpanded = showVoiceEffectPicker,
+                                                isProcessing = false,
+                                                enabled = true,
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    showBombTimerPicker = false
+                                                    showAttachmentSheet = false
+                                                    showSendQuickMenu = false
+                                                    showVoiceEffectPicker = !showVoiceEffectPicker
+                                                },
+                                                testTagName = "chat_voice_effect_pre_button"
                                             )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .background(vybColors.accentBrush)
+                                                    .combinedClickable(
+                                                        onClick = startVoiceNoteWithPermission,
+                                                        onLongClick = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            startVoiceNoteWithPermission()
+                                                        }
+                                                    )
+                                                    .testTag("chat_mic_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Mic,
+                                                    contentDescription = "Grabar nota de voz",
+                                                    tint = Color.White
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -3901,9 +4558,10 @@ private fun ChatRoomScreen(
                         label = "rec_dot_alpha"
                     )
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = vybColors.subtleSurface,
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(26.dp),
+                        color = vybColors.glassNavContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.58f)),
+                        shadowElevation = if (vybColors.isDark) 6.dp else 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -3925,9 +4583,15 @@ private fun ChatRoomScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Grabando nota de voz...",
+                                    text = if (selectedVoiceEffect != VoiceEffectProfile.NORMAL) {
+                                        "Grabando · ${selectedVoiceEffect.shortLabel}"
+                                    } else {
+                                        "Grabando nota de voz..."
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${formatVoiceDuration(recordingSeconds)} / 2:00",
@@ -3938,6 +4602,7 @@ private fun ChatRoomScreen(
                             IconButton(
                                 onClick = {
                                     recorderSession.cancel()
+                                    cleanupVoiceDraftFiles(resetEffect = false)
                                     voiceStage = VoiceDraftStage.IDLE
                                 },
                                 modifier = Modifier
@@ -3973,9 +4638,10 @@ private fun ChatRoomScreen(
                     val previewFile = previewAudioFile
                     val isPreviewPlaying = activePlaybackKey == "__preview__"
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = vybColors.subtleSurface,
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(26.dp),
+                        color = vybColors.glassNavContainer,
+                        border = BorderStroke(0.95.dp, vybColors.glassBorderBrush),
+                        shadowElevation = if (vybColors.isDark) 6.dp else 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -3992,16 +4658,24 @@ private fun ChatRoomScreen(
                                         toggleAudioPlayback("__preview__", previewFile)
                                     }
                                 },
-                                enabled = previewFile != null && !isSendingAudio,
+                                enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("voice_preview_play_button")
                             ) {
-                                Icon(
-                                    imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                if (isProcessingVoiceEffect) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -4009,11 +4683,23 @@ private fun ChatRoomScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val previewHeaderText = when {
+                                        isProcessingVoiceEffect -> "Aplicando ${selectedVoiceEffect.shortLabel}..."
+                                        selectedBombSec != null && selectedVoiceEffect != VoiceEffectProfile.NORMAL ->
+                                            "${selectedVoiceEffect.shortLabel} · Bomba ${selectedBombSec}s"
+                                        selectedBombSec != null -> "Vista previa · Bomba ${selectedBombSec}s"
+                                        selectedVoiceEffect != VoiceEffectProfile.NORMAL -> "Voz: ${selectedVoiceEffect.shortLabel}"
+                                        else -> "Vista previa"
+                                    }
                                     Text(
-                                        text = if (selectedBombSec != null) "Vista previa · Bomba ${selectedBombSec}s" else "Vista previa",
+                                        text = previewHeaderText,
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = if (isPreviewPlaying) {
                                             "${formatVoiceDuration(playbackPositionSec)} / ${formatVoiceDuration(previewDurationSec)}"
@@ -4035,26 +4721,31 @@ private fun ChatRoomScreen(
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                                     },
                                     onSeek = { fraction ->
-                                        if (previewFile != null) {
+                                        if (previewFile != null && !isProcessingVoiceEffect) {
                                             seekAudioPlayback("__preview__", previewFile, fraction)
                                         }
                                     },
-                                    barCount = 28,
+                                    barCount = 24,
                                     touchHeight = 48.dp,
                                     visualHeight = 22.dp,
-                                    enabled = previewFile != null && !isSendingAudio,
+                                    enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
                                     modifier = Modifier.testTag("voice_preview_waveform")
                                 )
                             }
+                            VoiceEffectToggleButton(
+                                selectedProfile = selectedVoiceEffect,
+                                isExpanded = showVoiceEffectPicker,
+                                isProcessing = isProcessingVoiceEffect,
+                                enabled = !isSendingAudio,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showVoiceEffectPicker = !showVoiceEffectPicker
+                                },
+                                testTagName = "voice_preview_effect_button"
+                            )
                             IconButton(
                                 onClick = {
-                                    if (isPreviewPlaying) {
-                                        playbackManager.stop()
-                                        activePlaybackKey = null
-                                    }
-                                    runCatching { previewAudioFile?.delete() }
-                                    previewAudioFile = null
-                                    previewDurationSec = 0
+                                    cleanupVoiceDraftFiles(resetEffect = true)
                                     voiceStage = VoiceDraftStage.IDLE
                                 },
                                 enabled = !isSendingAudio,
@@ -4070,12 +4761,14 @@ private fun ChatRoomScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    if (previewFile != null && !isSendingAudio) {
+                                    if (previewFile != null && !isSendingAudio && !isProcessingVoiceEffect) {
                                         if (isPreviewPlaying) {
                                             playbackManager.stop()
                                             activePlaybackKey = null
                                         }
+                                        showVoiceEffectPicker = false
                                         val bomb = selectedBombSec
+                                        val rawToClean = rawVoiceWavFile
                                         requestScrollToBottomAfterSend()
                                         chatViewModel.sendVoiceMessage(
                                             chat = chat,
@@ -4085,14 +4778,14 @@ private fun ChatRoomScreen(
                                             bombDurationSec = bomb,
                                             onSent = {
                                                 selectedBombSec = null
-                                                previewAudioFile = null
-                                                previewDurationSec = 0
+                                                runCatching { rawToClean?.delete() }
+                                                cleanupVoiceDraftFiles(resetEffect = true)
                                                 voiceStage = VoiceDraftStage.IDLE
                                             }
                                         )
                                     }
                                 },
-                                enabled = previewFile != null && !isSendingAudio,
+                                enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
@@ -4353,9 +5046,24 @@ private fun ChatRoomScreen(
                             message = targetMsg,
                             canDeleteForEveryone = canDeleteForEveryone,
                             canCopyText = canCopyText,
+                            canForward = ChatViewModel.canForwardMessage(targetMsg),
+                            isStarred = targetMsg.id in starredMessageIds,
+                            onToggleStar = if (targetMsg.deletedForEveryone != true && targetMsg.bombDurationSec == null) {
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    chatViewModel.toggleStarMessage(chat, title, targetMsg)
+                                    spotlightTarget = null
+                                }
+                            } else {
+                                null
+                            },
                             onReply = {
                                 editingMessage = null
                                 replyToMessage = targetMsg
+                                spotlightTarget = null
+                            },
+                            onForward = {
+                                forwardingMessage = targetMsg
                                 spotlightTarget = null
                             },
                             onCopy = {
@@ -4730,7 +5438,7 @@ private fun ChatRoomScreen(
     }
 
     if (showDeleteChatDialog) {
-        AlertDialog(
+        VybGlassAlertDialog(
             onDismissRequest = { showDeleteChatDialog = false },
             title = { Text("Eliminar conversación") },
             text = { Text("Este chat y todo su historial se borrarán por completo de tu cuenta. No volverán a aparecer mensajes anteriores.") },
@@ -4747,6 +5455,97 @@ private fun ChatRoomScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteChatDialog = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    if (showMediaGallerySheet) {
+        ChatMediaGallerySheet(
+            chatTitle = title,
+            messages = visibleMessages,
+            canLoadOlderMessages = canLoadOlderMessages,
+            isLoadingOlderMessages = isLoadingOlderMessages,
+            onLoadOlderMessages = { chatViewModel.loadOlderMessages() },
+            onOpenMediaMessage = { mediaMsg -> activeLightboxMsgId = mediaMsg.id },
+            onOpenDocumentMessage = { docMsg ->
+                chatViewModel.openDocumentAttachment(
+                    context = context,
+                    message = docMsg,
+                    loadFullMediaFile = loadFullMediaFile,
+                    onStatus = { loading ->
+                        downloadingDocIds = if (loading) {
+                            downloadingDocIds + (docMsg.mediaId ?: docMsg.id)
+                        } else {
+                            downloadingDocIds - (docMsg.mediaId ?: docMsg.id)
+                        }
+                    }
+                )
+            },
+            onJumpToMessage = { targetMsg ->
+                val idx = visibleMessages.indexOfFirst { it.id == targetMsg.id }
+                if (idx >= 0) {
+                    scope.launch { scrollToVisibleMessageIndex(idx) }
+                }
+            },
+            onDismiss = { showMediaGallerySheet = false }
+        )
+    }
+
+    if (showStarredMessagesSheet) {
+        StarredMessagesSheet(
+            title = "Mensajes destacados",
+            subtitle = title,
+            messages = chatStarredMessages,
+            showChatBadge = false,
+            onSelectMessage = { starredItem ->
+                showStarredMessagesSheet = false
+                val targetId = starredItem.messageId.ifBlank { starredItem.id }
+                val idx = visibleMessages.indexOfFirst { it.id == targetId }
+                if (idx >= 0) {
+                    scope.launch { scrollToVisibleMessageIndex(idx) }
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Mensaje anterior al historial cargado en pantalla.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onUnstar = { starredItem ->
+                chatViewModel.unstarMessage(starredItem.messageId.ifBlank { starredItem.id })
+            },
+            onDismiss = { showStarredMessagesSheet = false }
+        )
+    }
+
+    forwardingMessage?.let { srcMessage ->
+        val availableChats = (allChatsState as? UiState.Success)?.data ?: listOf(chat)
+        ForwardMessageSheet(
+            sourceMessage = srcMessage,
+            chats = availableChats,
+            currentUserId = currentUser.userId,
+            isForwarding = isForwardingMessage,
+            onConfirmForward = { targets ->
+                isForwardingMessage = true
+                chatViewModel.forwardMessageToChats(
+                    sourceMessage = srcMessage,
+                    targetChats = targets,
+                    sender = currentUser
+                ) { sentCount, _ ->
+                    isForwardingMessage = false
+                    forwardingMessage = null
+                    if (sentCount > 0) {
+                        val feedback = if (sentCount == 1) {
+                            "Mensaje reenviado a 1 chat"
+                        } else {
+                            "Mensaje reenviado a $sentCount chats"
+                        }
+                        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = {
+                if (!isForwardingMessage) forwardingMessage = null
             }
         )
     }
@@ -5717,7 +6516,7 @@ private fun CustomBombSecondsDialog(
     val parsed = secondsInput.toIntOrNull()
     val valid = parsed != null && parsed in 1..3600
 
-    AlertDialog(
+    VybGlassAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(
@@ -5801,7 +6600,12 @@ private fun ChatMessageBubbleBody(
     onToggleSenderQuickPreview: () -> Unit = {},
     onTapLockedCapsule: () -> Unit = {},
     activeYouTubeMessageId: String? = null,
-    onToggleYouTubePlay: (String?) -> Unit = {}
+    onToggleYouTubePlay: (String?) -> Unit = {},
+    searchQuery: String = "",
+    isSearchFocused: Boolean = false,
+    voicePlaybackSpeed: Float = 1.0f,
+    onCycleVoiceSpeed: (() -> Unit)? = null,
+    isStarred: Boolean = false
 ) {
     val vybColors = LocalVybColors.current
     when (msg.messageType) {
@@ -5914,6 +6718,14 @@ private fun ChatMessageBubbleBody(
                             modifier = if (isSpotlightPreview) Modifier else Modifier.testTag("msg_unlocked_badge_${msg.id}")
                         )
                     }
+                    if (isStarred) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Mensaje destacado",
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
                     if (msg.editedAt != null) {
                         Text(
                             text = "Editado ·",
@@ -6008,6 +6820,26 @@ private fun ChatMessageBubbleBody(
                         modifier = (if (isMine) Modifier.background(vybColors.senderBubbleBrush) else Modifier)
                             .padding(3.dp)
                     ) {
+                        if (msg.forwarded == true) {
+                            Row(
+                                modifier = Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Forward,
+                                    contentDescription = null,
+                                    tint = if (isMine) Color.White.copy(alpha = 0.82f) else vybColors.secondaryText,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.chat_forwarded_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                    color = if (isMine) Color.White.copy(alpha = 0.82f) else vybColors.secondaryText
+                                )
+                            }
+                        }
                         if (!isMine && chat.chatType == "group" && !groupMeta.isGroupedWithPrevious) {
                             Text(
                                 text = msg.senderName,
@@ -6114,8 +6946,18 @@ private fun ChatMessageBubbleBody(
                                     .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 5.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
+                                val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+                                val highlightedCaption = remember(customMediaCaption, searchQuery, highlightBg, highlightFg) {
+                                    buildHighlightedSearchAnnotatedString(
+                                        text = customMediaCaption,
+                                        query = searchQuery,
+                                        highlightBackground = highlightBg,
+                                        highlightTextColor = highlightFg
+                                    )
+                                }
                                 Text(
-                                    text = customMediaCaption,
+                                    text = highlightedCaption,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
                                 )
@@ -6132,6 +6974,26 @@ private fun ChatMessageBubbleBody(
             } else {
             val bubbleInnerContent: @Composable () -> Unit = {
                 Column {
+                    if (msg.forwarded == true) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Forward,
+                                contentDescription = null,
+                                tint = if (isMine) Color.White.copy(alpha = 0.80f) else vybColors.secondaryText,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.chat_forwarded_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                color = if (isMine) Color.White.copy(alpha = 0.80f) else vybColors.secondaryText
+                            )
+                        }
+                    }
                     if (!isMine && chat.chatType == "group" && !groupMeta.isGroupedWithPrevious) {
                         Text(
                             text = msg.senderName,
@@ -6206,6 +7068,8 @@ private fun ChatMessageBubbleBody(
                                 } else {
                                     formatVoiceDuration(totalSecs)
                                 },
+                                playbackSpeed = voicePlaybackSpeed,
+                                onCycleSpeed = if (isSpotlightPreview) null else onCycleVoiceSpeed,
                                 onTogglePlay = { if (!isSpotlightPreview) onToggleAudioPlay(msg) },
                                 onSeek = { fraction -> if (!isSpotlightPreview) onSeekAudio(msg, fraction) }
                             )
@@ -6354,14 +7218,16 @@ private fun ChatMessageBubbleBody(
                                                     senderPreviewTextContent = {
                                                         QuotedOrPlainMessageText(
                                                             rawText = displayBodyText,
-                                                            useDarkGlassForeground = useDarkGlassForeground
+                                                            useDarkGlassForeground = useDarkGlassForeground,
+                                                            searchQuery = searchQuery
                                                         )
                                                     }
                                                 )
                                             } else {
                                                 QuotedOrPlainMessageText(
                                                     rawText = displayBodyText,
-                                                    useDarkGlassForeground = useDarkGlassForeground
+                                                    useDarkGlassForeground = useDarkGlassForeground,
+                                                    searchQuery = searchQuery
                                                 )
                                             }
                                         }
@@ -6375,7 +7241,8 @@ private fun ChatMessageBubbleBody(
                                                 if (ytLink.accompanyingText.isNotBlank()) {
                                                     QuotedOrPlainMessageText(
                                                         rawText = ytLink.accompanyingText,
-                                                        useDarkGlassForeground = useDarkGlassForeground
+                                                        useDarkGlassForeground = useDarkGlassForeground,
+                                                        searchQuery = searchQuery
                                                     )
                                                 }
                                                 YouTubeInlineChatCard(
@@ -6393,7 +7260,8 @@ private fun ChatMessageBubbleBody(
                                         } else {
                                             QuotedOrPlainMessageText(
                                                 rawText = displayBodyText,
-                                                useDarkGlassForeground = useDarkGlassForeground
+                                                useDarkGlassForeground = useDarkGlassForeground,
+                                                searchQuery = searchQuery
                                             )
                                         }
                                     }
@@ -6434,6 +7302,7 @@ private fun ChatMessageBubbleBody(
                     shape = bubbleShape,
                     color = if (isMine) Color.Transparent else incomingTextBubbleBg,
                     border = when {
+                        isSearchFocused -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                         isMine -> BorderStroke(0.85.dp, vybColors.senderBubbleBorder)
                         else -> BorderStroke(1.dp, vybColors.incomingBubbleBorder)
                     },
@@ -6487,15 +7356,27 @@ fun parseQuotedReplyText(raw: String): ParsedQuotedReply? {
 @Composable
 private fun QuotedOrPlainMessageText(
     rawText: String,
-    useDarkGlassForeground: Boolean
+    useDarkGlassForeground: Boolean,
+    searchQuery: String = ""
 ) {
     val vybColors = LocalVybColors.current
     val parsed = remember(rawText) { parseQuotedReplyText(rawText) }
     val primaryTextColor = if (useDarkGlassForeground) Color.White else MaterialTheme.colorScheme.onSurface
 
+    val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
+    val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+
     if (parsed == null) {
+        val highlighted = remember(rawText, searchQuery, highlightBg, highlightFg) {
+            buildHighlightedSearchAnnotatedString(
+                text = rawText,
+                query = searchQuery,
+                highlightBackground = highlightBg,
+                highlightTextColor = highlightFg
+            )
+        }
         Text(
-            text = rawText,
+            text = highlighted,
             style = MaterialTheme.typography.bodyMedium,
             color = primaryTextColor
         )
@@ -6578,8 +7459,16 @@ private fun QuotedOrPlainMessageText(
                 }
             }
         }
+        val highlightedBody = remember(parsed.bodyText, searchQuery, highlightBg, highlightFg) {
+            buildHighlightedSearchAnnotatedString(
+                text = parsed.bodyText,
+                query = searchQuery,
+                highlightBackground = highlightBg,
+                highlightTextColor = highlightFg
+            )
+        }
         Text(
-            text = parsed.bodyText,
+            text = highlightedBody,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = primaryTextColor

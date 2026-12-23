@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -45,6 +46,7 @@ class PreferencesStore(private val context: Context) {
         val UNREAD_BADGE_COUNT = intPreferencesKey("unread_badge_count")
         val SEND_LONG_PRESS_TOOLTIP_DISMISSED = booleanPreferencesKey("send_long_press_tooltip_dismissed")
         val INSTANT_BG_ALERTS_ENABLED = booleanPreferencesKey("instant_bg_alerts_enabled")
+        val VOICE_PLAYBACK_SPEED = floatPreferencesKey("voice_playback_speed")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -103,6 +105,10 @@ class PreferencesStore(private val context: Context) {
 
     val instantBackgroundAlertsEnabled: Flow<Boolean> = safeData.map { prefs ->
         prefs[Keys.INSTANT_BG_ALERTS_ENABLED] ?: true
+    }
+
+    val voicePlaybackSpeed: Flow<Float> = safeData.map { prefs ->
+        normalizeVoicePlaybackSpeed(prefs[Keys.VOICE_PLAYBACK_SPEED] ?: 1.0f)
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -357,5 +363,12 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun isInstantBackgroundAlertsEnabled(): Boolean {
         return safeData.first()[Keys.INSTANT_BG_ALERTS_ENABLED] ?: true
+    }
+
+    suspend fun setVoicePlaybackSpeed(speed: Float) {
+        val safe = normalizeVoicePlaybackSpeed(speed)
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.VOICE_PLAYBACK_SPEED] = safe
+        }
     }
 }
