@@ -460,6 +460,7 @@ fun VybGlassAlertDialog(
                         ProvideTextStyle(value = MaterialTheme.typography.bodyMedium) {
                             Box(
                                 modifier = Modifier
+                                    .weight(1f, fill = false)
                                     .fillMaxWidth()
                                     .padding(bottom = 20.dp)
                             ) {
