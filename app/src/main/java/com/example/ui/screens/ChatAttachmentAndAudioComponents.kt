@@ -1,9 +1,19 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +51,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PermMedia
@@ -78,8 +89,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -89,6 +102,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.core.BitmapMemoryCache
 import com.example.core.formatVoicePlaybackSpeed
 import com.example.data.model.ChatMessage
@@ -937,6 +951,8 @@ internal fun AudioMessageContent(
     isLoading: Boolean,
     progress: Float,
     durationLabel: String,
+    senderAvatarUrl: String? = null,
+    senderName: String = "",
     playbackSpeed: Float = 1.0f,
     onCycleSpeed: (() -> Unit)? = null,
     onTogglePlay: () -> Unit,
@@ -956,6 +972,26 @@ internal fun AudioMessageContent(
     }
     val speedLabel = formatVoicePlaybackSpeed(playbackSpeed)
     val isBoostedSpeed = playbackSpeed > 1.05f
+    val idleBadgeBg = if (isMine) Color.White else vybColors.linkAccent
+    val playingNeutralBadgeBg = if (vybColors.isDark) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        Color.White
+    }
+    val badgeBgColor by animateColorAsState(
+        targetValue = if (isPlaying) playingNeutralBadgeBg else idleBadgeBg,
+        animationSpec = tween(durationMillis = 220),
+        label = "voice_avatar_badge_bg"
+    )
+    val activeWaveGreen = if (vybColors.isDark) vybColors.sageGreen else Color(0xFF10B981)
+    val micBadgeIconTint = if (isMine) vybColors.senderBubbleColors.first() else Color.White
+    val micBadgeBorder = if (isMine) {
+        vybColors.senderBubbleColors.first()
+    } else if (vybColors.isDark) {
+        Color(0xFF13192A)
+    } else {
+        Color.White
+    }
 
     Row(
         modifier = Modifier.widthIn(min = 216.dp, max = 268.dp),
@@ -966,25 +1002,32 @@ internal fun AudioMessageContent(
             enabled = !isLoading,
             modifier = Modifier
                 .size(48.dp)
-                .clip(CircleShape)
-                .background(pillColor)
                 .testTag("voice_play_button_$seedKey")
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    color = iconTint,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Pausar nota de voz" else "Reproducir nota de voz",
-                    tint = iconTint
-                )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(pillColor)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = iconTint,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(17.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (isPlaying) "Pausar nota de voz" else "Reproducir nota de voz",
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(2.dp))
         Column(modifier = Modifier.weight(1f)) {
             VoiceNoteWaveform(
                 seedKey = seedKey,
@@ -993,82 +1036,190 @@ internal fun AudioMessageContent(
                 activeBarColor = iconTint,
                 inactiveBarColor = inactiveWaveColor,
                 onSeek = onSeek,
-                barCount = 30,
-                touchHeight = 48.dp,
-                visualHeight = 26.dp,
+                barCount = 28,
+                touchHeight = 28.dp,
+                visualHeight = 19.dp,
                 enabled = !isLoading,
                 modifier = Modifier.testTag("voice_waveform_$seedKey")
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.GraphicEq,
-                        contentDescription = null,
-                        tint = iconTint.copy(alpha = 0.88f),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = durationLabel,
-                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                        color = if (isPlaying) contentTint else subTint,
-                        fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Medium
-                    )
-                }
-                if (onCycleSpeed != null) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clickable(onClick = onCycleSpeed)
-                            .semantics {
-                                contentDescription = "Velocidad de nota de voz $speedLabel, tocar para cambiar"
-                            }
-                            .testTag("voice_speed_button_$seedKey"),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = when {
-                                isMine && isBoostedSpeed -> Color.White.copy(alpha = 0.28f)
-                                isMine -> Color.White.copy(alpha = 0.16f)
-                                isBoostedSpeed -> vybColors.linkAccent.copy(alpha = 0.18f)
-                                else -> MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (vybColors.isDark) 0.10f else 0.07f
-                                )
-                            },
-                            border = BorderStroke(
-                                0.75.dp,
-                                when {
-                                    isMine -> Color.White.copy(alpha = if (isBoostedSpeed) 0.45f else 0.22f)
-                                    isBoostedSpeed -> vybColors.linkAccent.copy(alpha = 0.42f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                }
-                            )
-                        ) {
-                            Text(
-                                text = speedLabel,
-                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMine) Color.White else if (isBoostedSpeed) vybColors.linkAccent else contentTint,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                Icon(
+                    Icons.Filled.GraphicEq,
+                    contentDescription = null,
+                    tint = iconTint.copy(alpha = 0.84f),
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = durationLabel,
+                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle).copy(
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp
+                    ),
+                    color = if (isPlaying) contentTint else subTint,
+                    fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+        if (onCycleSpeed != null) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onCycleSpeed)
+                    .semantics {
+                        contentDescription = "Velocidad de nota de voz $speedLabel, tocar para cambiar"
                     }
-                } else {
+                    .testTag("voice_speed_button_$seedKey"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = when {
+                        isMine && isBoostedSpeed -> Color.White.copy(alpha = 0.28f)
+                        isMine -> Color.White.copy(alpha = 0.16f)
+                        isBoostedSpeed -> vybColors.linkAccent.copy(alpha = 0.18f)
+                        else -> MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (vybColors.isDark) 0.10f else 0.07f
+                        )
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        when {
+                            isMine -> Color.White.copy(alpha = if (isBoostedSpeed) 0.45f else 0.22f)
+                            isBoostedSpeed -> vybColors.linkAccent.copy(alpha = 0.42f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    )
+                ) {
                     Text(
-                        text = "Nota de voz",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentTint.copy(alpha = 0.85f),
-                        fontWeight = FontWeight.Medium
+                        text = speedLabel,
+                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle).copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = if (isMine) Color.White else if (isBoostedSpeed) vybColors.linkAccent else contentTint,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
+        } else {
+            Spacer(Modifier.width(8.dp))
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .testTag("voice_sender_avatar_$seedKey"),
+            contentAlignment = Alignment.Center
+        ) {
+            VybAvatar(
+                avatarUrl = senderAvatarUrl,
+                displayName = senderName.ifBlank { "Usuario" },
+                size = 38.dp
+            )
+            Surface(
+                shape = CircleShape,
+                color = badgeBgColor,
+                border = BorderStroke(1.5.dp, micBadgeBorder),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .size(17.dp)
+                    .testTag("voice_sender_mic_badge_$seedKey")
+            ) {
+                Crossfade(
+                    targetState = isPlaying,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "voice_avatar_badge_crossfade"
+                ) { playing ->
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (playing) {
+                            VoiceAvatarPlayingWaveIndicator(
+                                barColor = activeWaveGreen,
+                                modifier = Modifier
+                                    .semantics {
+                                        contentDescription = "Reproduciendo nota de voz"
+                                    }
+                                    .testTag("voice_sender_playing_wave_$seedKey")
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = "Nota de voz",
+                                tint = micBadgeIconTint,
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .testTag("voice_sender_mic_icon_$seedKey")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceAvatarPlayingWaveIndicator(
+    barColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "voice_avatar_wave_transition")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.86f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 410, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "voice_avatar_wave_bar_1"
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.36f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = StartOffset(130)
+        ),
+        label = "voice_avatar_wave_bar_2"
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.24f,
+        targetValue = 0.82f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = StartOffset(240)
+        ),
+        label = "voice_avatar_wave_bar_3"
+    )
+
+    Canvas(modifier = modifier.size(10.dp)) {
+        val strokePx = 1.8.dp.toPx()
+        val usableHeight = (size.height - strokePx).coerceAtLeast(1f)
+        val centerY = size.height / 2f
+        val xPositions = floatArrayOf(size.width * 0.2f, size.width * 0.5f, size.width * 0.8f)
+        val levels = floatArrayOf(bar1, bar2, bar3)
+
+        for (i in 0 until 3) {
+            val halfBar = (usableHeight * levels[i] * 0.5f).coerceAtLeast(0.6f)
+            drawLine(
+                color = barColor,
+                start = Offset(xPositions[i], centerY - halfBar),
+                end = Offset(xPositions[i], centerY + halfBar),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
         }
     }
 }

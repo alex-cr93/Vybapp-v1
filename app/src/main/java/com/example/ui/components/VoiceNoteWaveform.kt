@@ -2,9 +2,12 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -23,6 +26,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,17 +34,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Generates a deterministic, natural-looking voice amplitude envelope (values in [0.18f, 1.0f])
- * seeded by [seedKey] so every voice note keeps its own realistic vocal silhouette.
+ * seeded by [seedKey] so every voice note keeps its own crisp, organic vocal silhouette.
  */
 internal fun generateVoiceWaveformAmplitudes(
     seedKey: String,
-    barCount: Int = 34
+    barCount: Int = 36
 ): List<Float> {
     val safeCount = barCount.coerceIn(8, 72)
     var state = seedKey.hashCode().toLong() * 6364136223846793005L + 1442695040888963407L
@@ -54,21 +59,19 @@ internal fun generateVoiceWaveformAmplitudes(
     val phrasePhase2 = nextFloat() * 2f * PI.toFloat()
     val raw = FloatArray(safeCount) { i ->
         val t = if (safeCount > 1) i.toFloat() / (safeCount - 1) else 0.5f
-        // Soft start/end taper like real speech onset and release
-        val edgeEnvelope = sin(t * PI.toFloat()).coerceAtLeast(0.28f)
-        // Multi-syllable modulation
-        val syllable = 0.55f + 0.30f * sin(t * 11.5f + phrasePhase1) +
-            0.18f * sin(t * 23.0f + phrasePhase2)
-        val microJitter = 0.72f + nextFloat() * 0.48f
-        (edgeEnvelope * syllable * microJitter).coerceIn(0.18f, 1.0f)
+        val edgeEnvelope = sin(t * PI.toFloat()).coerceAtLeast(0.24f)
+        val syllable = 0.52f + 0.32f * sin(t * 12.0f + phrasePhase1) +
+            0.20f * sin(t * 25.0f + phrasePhase2)
+        val microDetail = 0.66f + nextFloat() * 0.54f
+        (edgeEnvelope * syllable * microDetail).coerceIn(0.18f, 1.0f)
     }
 
-    // Light 3-tap smoothing so neighboring bars curve organically without harsh noise
+    // Gentle 3-tap smoothing for refined, stylized peaks
     return List(safeCount) { i ->
         val prev = raw[(i - 1).coerceAtLeast(0)]
         val curr = raw[i]
         val next = raw[(i + 1).coerceAtMost(safeCount - 1)]
-        (prev * 0.22f + curr * 0.56f + next * 0.22f).coerceIn(0.18f, 1.0f)
+        (prev * 0.18f + curr * 0.64f + next * 0.18f).coerceIn(0.18f, 1.0f)
     }
 }
 
@@ -81,8 +84,8 @@ internal fun computeWaveformSeekFraction(touchX: Float, widthPx: Float): Float {
 }
 
 /**
- * Interactive, organic voice-note waveform with live animated playback ripple
- * and tactile tap/drag scrubbing. Keeps a 48dp minimum touch target for accessibility.
+ * Compact, crisp voice-note waveform with fine stylized bars, fluid interpolated playhead sweep,
+ * dual-harmonic living motion during playback, and tactile tap/drag scrubbing.
  */
 @Composable
 fun VoiceNoteWaveform(
@@ -93,9 +96,9 @@ fun VoiceNoteWaveform(
     inactiveBarColor: Color,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    barCount: Int = 32,
-    touchHeight: Dp = 48.dp,
-    visualHeight: Dp = 26.dp,
+    barCount: Int = 36,
+    touchHeight: Dp = 30.dp,
+    visualHeight: Dp = 19.dp,
     enabled: Boolean = true
 ) {
     val amplitudes = remember(seedKey, barCount) {
@@ -107,15 +110,29 @@ fun VoiceNoteWaveform(
     val latestOnSeek by rememberUpdatedState(onSeek)
     val latestEnabled by rememberUpdatedState(enabled)
 
-    val displayProgress = if (isScrubbing) scrubFraction else progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 120, easing = LinearEasing),
+        label = "vyb_voice_smooth_progress"
+    )
+    val displayProgress = if (isScrubbing) scrubFraction else animatedProgress
 
-    val wavePhase = if (isPlaying) {
+    val playEnergy by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "vyb_voice_play_energy"
+    )
+
+    val wavePhase = if (isPlaying || playEnergy > 0.01f) {
         val infiniteTransition = rememberInfiniteTransition(label = "vyb_voice_wave_pulse")
         val phase by infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                animation = tween(durationMillis = 1050, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "vyb_voice_wave_phase"
@@ -163,7 +180,7 @@ fun VoiceNoteWaveform(
                         change.consume()
                         val fraction = computeWaveformSeekFraction(change.position.x, size.width.toFloat())
                         scrubFraction = fraction
-                        if (abs(fraction - lastDispatchedSeek) >= 0.025f) {
+                        if (abs(fraction - lastDispatchedSeek) >= 0.02f) {
                             lastDispatchedSeek = fraction
                             latestOnSeek(fraction)
                         }
@@ -175,11 +192,12 @@ fun VoiceNoteWaveform(
         if (count <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
 
         val maxBarHeightPx = visualHeight.toPx().coerceAtMost(size.height)
-        val minBarHeightPx = (maxBarHeightPx * 0.22f).coerceAtLeast(3.dp.toPx())
+        val minBarHeightPx = (maxBarHeightPx * 0.19f).coerceAtLeast(2.4.dp.toPx())
         val centerY = size.height / 2f
 
         val slotWidth = size.width / count.toFloat()
-        val barWidth = (slotWidth * 0.56f).coerceIn(2.dp.toPx(), 4.2.dp.toPx())
+        // Finer, sharper stylized pill strokes
+        val barWidth = (slotWidth * 0.44f).coerceIn(1.75.dp.toPx(), 2.45.dp.toPx())
         val cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
         val exactProgressIndex = displayProgress * count.toFloat()
 
@@ -187,18 +205,21 @@ fun VoiceNoteWaveform(
             val baseAmp = amplitudes[i]
             val distFromHead = abs(i.toFloat() - exactProgressIndex)
 
-            // Subtle living vocal pulse concentrated near the active playhead while playing
-            val liveRipple = if (isPlaying) {
-                val headInfluence = exp((-distFromHead * distFromHead) / 14f)
-                val gentleWave = sin(wavePhase + i * 0.58f) * (0.06f + 0.16f * headInfluence)
-                gentleWave
-            } else if (isScrubbing && distFromHead < 1.2f) {
-                0.14f
+            val liveRipple = if (playEnergy > 0.01f) {
+                val headFocus = exp((-distFromHead * distFromHead) / 11f)
+                val primaryWave = sin(wavePhase + i * 0.48f)
+                val harmonicWave = cos(wavePhase * 1.6f - i * 0.29f)
+                val fluidMotion = (primaryWave * 0.65f + harmonicWave * 0.35f) *
+                    (0.055f + 0.19f * headFocus)
+                val headLift = 0.08f * headFocus
+                (fluidMotion + headLift) * playEnergy
+            } else if (isScrubbing && distFromHead < 1.35f) {
+                0.15f * (1f - distFromHead / 1.35f)
             } else {
                 0f
             }
 
-            val animatedAmp = (baseAmp + liveRipple).coerceIn(0.18f, 1.0f)
+            val animatedAmp = (baseAmp + liveRipple).coerceIn(0.16f, 1.0f)
             val barHeight = (minBarHeightPx + (maxBarHeightPx - minBarHeightPx) * animatedAmp)
                 .coerceIn(minBarHeightPx, maxBarHeightPx)
 
@@ -209,16 +230,21 @@ fun VoiceNoteWaveform(
             val barColor = when {
                 barCoverage >= 0.99f -> activeBarColor
                 barCoverage <= 0.01f -> inactiveBarColor
-                else -> androidx.compose.ui.graphics.lerp(inactiveBarColor, activeBarColor, barCoverage)
+                else -> lerp(inactiveBarColor, activeBarColor, barCoverage)
             }
 
-            // Soft highlight behind the active playhead bar while playing or scrubbing
-            if ((isPlaying || isScrubbing) && distFromHead < 0.75f) {
+            // Crisp soft halo around the active playhead bar
+            if ((playEnergy > 0.05f || isScrubbing) && distFromHead < 0.85f) {
+                val glowAlpha = (if (isScrubbing) 0.28f else 0.22f * playEnergy) *
+                    (1f - distFromHead / 0.85f)
                 drawRoundRect(
-                    color = activeBarColor.copy(alpha = 0.24f),
-                    topLeft = Offset(left - 1.5.dp.toPx(), top - 2.dp.toPx()),
-                    size = Size(barWidth + 3.dp.toPx(), barHeight + 4.dp.toPx()),
-                    cornerRadius = CornerRadius((barWidth + 3.dp.toPx()) / 2f, (barWidth + 3.dp.toPx()) / 2f)
+                    color = activeBarColor.copy(alpha = glowAlpha),
+                    topLeft = Offset(left - 1.25.dp.toPx(), top - 1.75.dp.toPx()),
+                    size = Size(barWidth + 2.5.dp.toPx(), barHeight + 3.5.dp.toPx()),
+                    cornerRadius = CornerRadius(
+                        (barWidth + 2.5.dp.toPx()) / 2f,
+                        (barWidth + 2.5.dp.toPx()) / 2f
+                    )
                 )
             }
 

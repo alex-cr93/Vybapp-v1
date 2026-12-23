@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -317,93 +318,51 @@ fun CallsScreen(
                         LazyColumn(
                             state = callsListState,
                             modifier = Modifier
-                                .widthIn(max = if (isExpanded) 1040.dp else 720.dp)
-                                .fillMaxSize(),
+                                .widthIn(max = if (isExpanded) 860.dp else 720.dp)
+                                .fillMaxSize()
+                                .testTag("calls_history_list"),
                             contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 12.dp,
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 10.dp,
                                 bottom = 136.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (isExpanded) {
-                                items(filteredCalls.chunked(2), key = { it.first().id }) { rowCalls ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        rowCalls.forEach { call ->
-                                            val peerUid = if (call.callerId == currentUser.userId) call.calleeId else call.callerId
-                                            val resolvedGroupChat = if (call.groupCall) {
-                                                activeChats.firstOrNull { it.id == call.chatId }
-                                                    ?: Chat(
-                                                        id = call.chatId ?: call.calleeId,
-                                                        title = call.groupTitle ?: call.calleeName,
-                                                        participantUids = call.participantUids,
-                                                        chatType = "group"
-                                                    )
-                                            } else null
-                                            CallHistoryCard(
-                                                call = call,
-                                                currentUid = currentUser.userId,
-                                                livePeer = if (call.groupCall) null else peerProfiles[peerUid],
-                                                onCallAudio = { uid, peerName, peerAvatar ->
-                                                    if (resolvedGroupChat != null) {
-                                                        onRequestGroupCallWithPermissions(resolvedGroupChat, false)
-                                                    } else {
-                                                        onRequestCallWithPermissions(uid, peerName, peerAvatar, false)
-                                                    }
-                                                },
-                                                onCallVideo = { uid, peerName, peerAvatar ->
-                                                    if (resolvedGroupChat != null) {
-                                                        onRequestGroupCallWithPermissions(resolvedGroupChat, true)
-                                                    } else {
-                                                        onRequestCallWithPermissions(uid, peerName, peerAvatar, true)
-                                                    }
-                                                },
-                                                onJoinGroupCall = { onJoinGroupCallWithPermissions(call) },
-                                                modifier = Modifier.weight(1f)
-                                            )
+                            itemsIndexed(
+                                items = filteredCalls,
+                                key = { _, call -> call.id }
+                            ) { _, call ->
+                                val peerUid = if (call.callerId == currentUser.userId) call.calleeId else call.callerId
+                                val resolvedGroupChat = if (call.groupCall) {
+                                    activeChats.firstOrNull { it.id == call.chatId }
+                                        ?: Chat(
+                                            id = call.chatId ?: call.calleeId,
+                                            title = call.groupTitle ?: call.calleeName,
+                                            participantUids = call.participantUids,
+                                            chatType = "group"
+                                        )
+                                } else null
+                                CallHistoryCard(
+                                    call = call,
+                                    currentUid = currentUser.userId,
+                                    livePeer = if (call.groupCall) null else peerProfiles[peerUid],
+                                    onCallAudio = { uid, peerName, peerAvatar ->
+                                        if (resolvedGroupChat != null) {
+                                            onRequestGroupCallWithPermissions(resolvedGroupChat, false)
+                                        } else {
+                                            onRequestCallWithPermissions(uid, peerName, peerAvatar, false)
                                         }
-                                        if (rowCalls.size == 1) {
-                                            Spacer(Modifier.weight(1f))
+                                    },
+                                    onCallVideo = { uid, peerName, peerAvatar ->
+                                        if (resolvedGroupChat != null) {
+                                            onRequestGroupCallWithPermissions(resolvedGroupChat, true)
+                                        } else {
+                                            onRequestCallWithPermissions(uid, peerName, peerAvatar, true)
                                         }
-                                    }
-                                }
-                            } else {
-                                items(filteredCalls, key = { it.id }) { call ->
-                                    val peerUid = if (call.callerId == currentUser.userId) call.calleeId else call.callerId
-                                    val resolvedGroupChat = if (call.groupCall) {
-                                        activeChats.firstOrNull { it.id == call.chatId }
-                                            ?: Chat(
-                                                id = call.chatId ?: call.calleeId,
-                                                title = call.groupTitle ?: call.calleeName,
-                                                participantUids = call.participantUids,
-                                                chatType = "group"
-                                            )
-                                    } else null
-                                    CallHistoryCard(
-                                        call = call,
-                                        currentUid = currentUser.userId,
-                                        livePeer = if (call.groupCall) null else peerProfiles[peerUid],
-                                        onCallAudio = { uid, peerName, peerAvatar ->
-                                            if (resolvedGroupChat != null) {
-                                                onRequestGroupCallWithPermissions(resolvedGroupChat, false)
-                                            } else {
-                                                onRequestCallWithPermissions(uid, peerName, peerAvatar, false)
-                                            }
-                                        },
-                                        onCallVideo = { uid, peerName, peerAvatar ->
-                                            if (resolvedGroupChat != null) {
-                                                onRequestGroupCallWithPermissions(resolvedGroupChat, true)
-                                            } else {
-                                                onRequestCallWithPermissions(uid, peerName, peerAvatar, true)
-                                            }
-                                        },
-                                        onJoinGroupCall = { onJoinGroupCallWithPermissions(call) }
-                                    )
-                                }
+                                    },
+                                    onJoinGroupCall = { onJoinGroupCallWithPermissions(call) }
+                                )
                             }
 
                             if (canLoadMoreCalls) {
@@ -502,208 +461,189 @@ private fun CallHistoryCard(
         else -> receivedGreenTint
     }
     val isVideoCall = call.callType == "video"
-
-    val liquidGlassContainer = if (vybColors.isDark) {
-        Color(0xFF151824).copy(alpha = 0.72f)
-    } else {
-        Color.White.copy(alpha = 0.76f)
-    }
-    val liquidGlassBorder = Brush.verticalGradient(
-        colors = if (vybColors.isDark) {
-            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f))
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.92f),
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f)
-            )
-        }
-    )
-    val liquidGlassSheen = Brush.verticalGradient(
-        colors = if (vybColors.isDark) {
-            listOf(Color.White.copy(alpha = 0.05f), Color.Transparent)
-        } else {
-            listOf(Color.White.copy(alpha = 0.48f), Color.Transparent)
-        }
+    val uniformCardColor = MaterialTheme.colorScheme.surface
+    val uniformCardBorder = MaterialTheme.colorScheme.outlineVariant.copy(
+        alpha = if (vybColors.isDark) 0.65f else 0.72f
     )
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = liquidGlassContainer,
+        shape = RoundedCornerShape(20.dp),
+        color = uniformCardColor,
         tonalElevation = 0.dp,
-        shadowElevation = if (vybColors.isDark) 0.dp else 1.5.dp,
-        border = BorderStroke(0.9.dp, liquidGlassBorder),
+        shadowElevation = if (vybColors.isDark) 0.dp else 1.dp,
+        border = BorderStroke(0.85.dp, uniformCardBorder),
         modifier = modifier
+            .fillMaxWidth()
+            .testTag("call_item_${call.id}")
     ) {
-        Box(modifier = Modifier.background(liquidGlassSheen)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(contentAlignment = Alignment.BottomEnd) {
-                    VybAvatar(
-                        avatarUrl = peerAvatar,
-                        displayName = peerName,
-                        size = 48.dp,
-                        statusText = null
-                    )
-                    if (call.groupCall) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainer),
-                            modifier = Modifier.size(20.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Group,
-                                    contentDescription = "Llamada grupal",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(contentAlignment = Alignment.BottomEnd) {
+                VybAvatar(
+                    avatarUrl = peerAvatar,
+                    displayName = peerName,
+                    size = 50.dp,
+                    statusText = null
+                )
+                if (call.groupCall) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.5.dp, uniformCardColor),
+                        modifier = Modifier.size(20.dp)
                     ) {
-                        Text(
-                            text = peerName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = formatRelativeTime(call.createdAt),
-                            style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                            color = vybColors.secondaryText,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.testTag("call_timestamp_${call.id}")
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = directionIcon,
-                            contentDescription = when {
-                                isMissedOrRejected -> "Llamada perdida o rechazada"
-                                isOutgoing -> "Llamada saliente"
-                                else -> "Llamada recibida"
-                            },
-                            tint = directionTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        val prefixText = if (call.groupCall) {
-                            "Grupo (${call.participantUids.size}) · ${if (isVideoCall) "Video" else "Audio"} · "
-                        } else {
-                            "${if (isVideoCall) "Video" else "Audio"} · "
-                        }
-                        Text(
-                            text = prefixText,
-                            style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                            color = if (!isOutgoing && !isMissedOrRejected) {
-                                receivedGreenTint
-                            } else {
-                                vybColors.secondaryText
-                            },
-                            fontWeight = if (!isOutgoing && !isMissedOrRejected) FontWeight.Medium else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (isMissed) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = vybColors.missedAccent.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
-                                    color = vybColors.missedAccent,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier
-                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                        .testTag("call_missed_label_${call.id}")
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
-                                color = if (call.status == "rejected") vybColors.missedAccent else vybColors.secondaryText,
-                                maxLines = 1,
-                                softWrap = false
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Group,
+                                contentDescription = "Llamada grupal",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(12.dp)
                             )
                         }
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                if (isJoinableGroup) {
-                    Button(
-                        onClick = onJoinGroupCall,
-                        colors = ButtonDefaults.buttonColors(containerColor = receivedGreenTint),
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("call_history_join_${call.id}")
-                    ) {
-                        Text("Unirse", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    val actionPillBg = if (vybColors.isDark) {
-                        Color.White.copy(alpha = 0.08f)
-                    } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                    }
-                    val actionPillBorder = if (vybColors.isDark) {
-                        Color.White.copy(alpha = 0.16f)
-                    } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-                    }
-                    val actionIconTint = if (vybColors.isDark) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        vybColors.linkAccent
-                    }
-                    IconButton(
-                        onClick = {
-                            if (isVideoCall) {
-                                onCallVideo(peerUid, peerName, peerAvatar)
-                            } else {
-                                onCallAudio(peerUid, peerName, peerAvatar)
-                            }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isMissedOrRejected) vybColors.missedAccent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formatRelativeTime(call.createdAt),
+                        style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                        color = vybColors.secondaryText,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("call_timestamp_${call.id}")
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = directionIcon,
+                        contentDescription = when {
+                            isMissedOrRejected -> "Llamada perdida o rechazada"
+                            isOutgoing -> "Llamada saliente"
+                            else -> "Llamada recibida"
                         },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag(if (isVideoCall) "call_video_button_${call.id}" else "call_audio_button_${call.id}")
-                    ) {
+                        tint = directionTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    val prefixText = if (call.groupCall) {
+                        "Grupo (${call.participantUids.size}) · ${if (isVideoCall) "Video" else "Audio"} · "
+                    } else {
+                        "${if (isVideoCall) "Video" else "Audio"} · "
+                    }
+                    Text(
+                        text = prefixText,
+                        style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
+                        color = if (!isOutgoing && !isMissedOrRejected) {
+                            receivedGreenTint
+                        } else {
+                            vybColors.secondaryText
+                        },
+                        fontWeight = if (!isOutgoing && !isMissedOrRejected) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isMissed) {
                         Surface(
-                            shape = CircleShape,
-                            color = actionPillBg,
-                            border = BorderStroke(0.85.dp, actionPillBorder),
-                            modifier = Modifier.size(38.dp)
+                            shape = RoundedCornerShape(6.dp),
+                            color = vybColors.missedAccent.copy(alpha = 0.14f)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isVideoCall) Icons.Filled.Videocam else Icons.Filled.Call,
-                                    contentDescription = if (isVideoCall) "Devolver videollamada" else "Devolver llamada de voz",
-                                    tint = actionIconTint,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall.merge(VybMonoTabularStyle),
+                                color = vybColors.missedAccent,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    .testTag("call_missed_label_${call.id}")
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall.merge(VybMonoTabularStyle),
+                            color = if (call.status == "rejected") vybColors.missedAccent else vybColors.secondaryText,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            if (isJoinableGroup) {
+                Button(
+                    onClick = onJoinGroupCall,
+                    colors = ButtonDefaults.buttonColors(containerColor = receivedGreenTint),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("call_history_join_${call.id}")
+                ) {
+                    Text("Unirse", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                val actionPillBg = if (vybColors.isDark) {
+                    Color.White.copy(alpha = 0.08f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                }
+                val actionPillBorder = if (vybColors.isDark) {
+                    Color.White.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                }
+                val actionIconTint = if (vybColors.isDark) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    vybColors.linkAccent
+                }
+                IconButton(
+                    onClick = {
+                        if (isVideoCall) {
+                            onCallVideo(peerUid, peerName, peerAvatar)
+                        } else {
+                            onCallAudio(peerUid, peerName, peerAvatar)
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag(if (isVideoCall) "call_video_button_${call.id}" else "call_audio_button_${call.id}")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = actionPillBg,
+                        border = BorderStroke(0.85.dp, actionPillBorder),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isVideoCall) Icons.Filled.Videocam else Icons.Filled.Call,
+                                contentDescription = if (isVideoCall) "Devolver videollamada" else "Devolver llamada de voz",
+                                tint = actionIconTint,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }

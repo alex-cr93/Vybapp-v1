@@ -85,6 +85,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -147,17 +148,23 @@ import kotlin.random.Random
 
 /**
  * Floating mini menu anchored right above the Send button on 400ms long-press.
+ * Provides direct Bomb Message timer options (for text messages) alongside Locked Message.
  */
 @Composable
 fun SendLongPressQuickMenu(
     visible: Boolean,
+    selectedBombSec: Int? = null,
     onDismiss: () -> Unit,
+    onSelectBombDurationAndSend: (Int) -> Unit = {},
+    onOpenCustomBombDialog: () -> Unit = {},
+    onClearBombMode: () -> Unit = {},
     onSelectLockedMessage: () -> Unit
 ) {
     if (!visible) return
     val density = LocalDensity.current
     val yOffsetPx = with(density) { (-62).dp.roundToPx() }
     val vybColors = LocalVybColors.current
+    val bombPresets = listOf(5, 15, 30, 60)
 
     Popup(
         alignment = Alignment.BottomEnd,
@@ -166,16 +173,155 @@ fun SendLongPressQuickMenu(
         properties = PopupProperties(focusable = true)
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, vybColors.hairlineBorder),
             tonalElevation = 8.dp,
             shadowElevation = 12.dp,
             modifier = Modifier
-                .widthIn(min = 216.dp, max = 256.dp)
+                .widthIn(min = 248.dp, max = 296.dp)
                 .testTag("send_long_press_menu")
         ) {
-            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                // Bomb Message section
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "💣",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Mensaje bomba",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (selectedBombSec != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onClearBombMode()
+                                    }
+                                    .testTag("send_menu_bomb_clear")
+                            ) {
+                                Text(
+                                    text = "Quitar ${selectedBombSec}s",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        bombPresets.forEach { secs ->
+                            val isSelected = selectedBombSec == secs
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(
+                                        alpha = if (vybColors.isDark) 0.16f else 0.11f
+                                    )
+                                },
+                                border = BorderStroke(
+                                    0.85.dp,
+                                    MaterialTheme.colorScheme.primary.copy(
+                                        alpha = if (isSelected) 0.9f else 0.35f
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onSelectBombDurationAndSend(secs)
+                                    }
+                                    .testTag("send_menu_bomb_${secs}s")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${secs}s",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant.copy(
+                                    alpha = if (vybColors.isDark) 0.45f else 0.7f
+                                )
+                            )
+                            .clickable {
+                                onDismiss()
+                                onOpenCustomBombDialog()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("send_menu_bomb_custom"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Tiempo personalizado...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "⏱",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    thickness = 0.75.dp,
+                    color = vybColors.hairlineBorder
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -184,7 +330,7 @@ fun SendLongPressQuickMenu(
                             onDismiss()
                             onSelectLockedMessage()
                         }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                         .testTag("send_menu_locked_message"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -236,7 +382,7 @@ fun SendLongPressFirstTimeTooltip(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Mantén presionado Enviar para poner llave al mensaje",
+                    text = "Mantén presionado Enviar para Mensaje Bomba o con llave",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                     maxLines = 2,
@@ -246,7 +392,7 @@ fun SendLongPressFirstTimeTooltip(
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(48.dp)
                         .testTag("send_long_press_tooltip_dismiss")
                 ) {
                     Icon(
