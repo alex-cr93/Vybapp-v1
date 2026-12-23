@@ -36,22 +36,98 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.emoji2.emojipicker.EmojiPickerView
 import com.example.ui.theme.LocalVybColors
-import java.text.BreakIterator
 
 /**
- * Deletes the last complete Unicode grapheme cluster (including ZWJ sequences,
- * skin-tone modifiers, and regional indicator flags) without corrupting UTF-16 pairs.
+ * Deletes the last complete Unicode extended grapheme cluster (including ZWJ sequences,
+ * skin-tone modifiers, variation selectors, keycap sequences, tag sequences, combining marks,
+ * CRLF pairs, and regional indicator flags) deterministically across all JDK & Android versions.
  */
 internal fun deleteLastGraphemeCluster(text: String): String {
     if (text.isEmpty()) return text
-    val iterator = BreakIterator.getCharacterInstance()
-    iterator.setText(text)
-    val end = iterator.last()
-    val prev = iterator.previous()
-    return if (prev != BreakIterator.DONE && prev >= 0 && prev < end) {
-        text.substring(0, prev)
-    } else {
-        text.dropLast(1)
+    var index = text.length
+
+    // 1. Handle CRLF (\r\n) as a single grapheme cluster
+    if (index >= 2 && text[index - 1] == '\n' && text[index - 2] == '\r') {
+        return text.substring(0, index - 2)
+    }
+
+    val lastCp = Character.codePointBefore(text, index)
+
+    // 2. Handle Regional Indicator flag pairs (e.g., 🇨🇷, 🇺🇸🇨🇷)
+    if (isRegionalIndicator(lastCp)) {
+        var riStart = index
+        var riCount = 0
+        while (riStart > 0) {
+            val cp = Character.codePointBefore(text, riStart)
+            if (isRegionalIndicator(cp)) {
+                riStart -= Character.charCount(cp)
+                riCount++
+            } else {
+                break
+            }
+        }
+        val toRemove = if (riCount >= 2 && riCount % 2 == 0) 2 else 1
+        var cut = index
+        repeat(toRemove) {
+            val cp = Character.codePointBefore(text, cut)
+            cut -= Character.charCount(cp)
+        }
+        return text.substring(0, cut)
+    }
+
+    // 3. Handle Emoji Tag Sequences (e.g., subdivision flags ending in U+E007F)
+    if (lastCp == 0xE007F) {
+        index -= Character.charCount(lastCp)
+        while (index > 0) {
+            val cp = Character.codePointBefore(text, index)
+            if (cp in 0xE0020..0xE007E) {
+                index -= Character.charCount(cp)
+            } else {
+                break
+            }
+        }
+        if (index > 0) {
+            val baseCp = Character.codePointBefore(text, index)
+            index -= Character.charCount(baseCp)
+        }
+        return text.substring(0, index)
+    }
+
+    // 4. Consume trailing extenders/modifiers, base code point, and any preceding ZWJ chain
+    while (index > 0) {
+        while (index > 0) {
+            val cp = Character.codePointBefore(text, index)
+            if (isGraphemeExtender(cp)) {
+                index -= Character.charCount(cp)
+            } else {
+                break
+            }
+        }
+        if (index > 0) {
+            val baseCp = Character.codePointBefore(text, index)
+            index -= Character.charCount(baseCp)
+        }
+        // If preceded by Zero Width Joiner (U+200D), consume ZWJ and continue walking back
+        if (index > 0 && Character.codePointBefore(text, index) == 0x200D) {
+            index -= 1 // U+200D is 1 UTF-16 char
+        } else {
+            break
+        }
+    }
+
+    return text.substring(0, index.coerceAtLeast(0))
+}
+
+private fun isRegionalIndicator(cp: Int): Boolean = cp in 0x1F1E6..0x1F1FF
+
+private fun isGraphemeExtender(cp: Int): Boolean {
+    if (cp == 0xFE0E || cp == 0xFE0F || cp == 0x20E3) return true
+    if (cp in 0x1F3FB..0x1F3FF) return true // Fitzpatrick skin tone modifiers
+    return when (Character.getType(cp)) {
+        Character.NON_SPACING_MARK.toInt(),
+        Character.COMBINING_SPACING_MARK.toInt(),
+        Character.ENCLOSING_MARK.toInt() -> true
+        else -> false
     }
 }
 

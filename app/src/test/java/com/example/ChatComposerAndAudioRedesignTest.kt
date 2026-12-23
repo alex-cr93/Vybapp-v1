@@ -30,7 +30,11 @@ class ChatComposerAndAudioRedesignTest : BaseRobolectricTest() {
     fun `deleteLastGraphemeCluster removes simple and compound Unicode emojis safely`() {
         assertEquals("Hola ", deleteLastGraphemeCluster("Hola 😀"))
         assertEquals("Hola", deleteLastGraphemeCluster("Hola🇨🇷"))
+        assertEquals("🇺🇸", deleteLastGraphemeCluster("🇺🇸🇨🇷"))
         assertEquals("Test ", deleteLastGraphemeCluster("Test 👨‍👩‍👧‍👦"))
+        assertEquals("Ok ", deleteLastGraphemeCluster("Ok 👍🏽"))
+        assertEquals("Amor ", deleteLastGraphemeCluster("Amor ❤️"))
+        assertEquals("Num ", deleteLastGraphemeCluster("Num 1️⃣"))
         assertEquals("ab", deleteLastGraphemeCluster("abc"))
         assertEquals("", deleteLastGraphemeCluster(""))
     }
