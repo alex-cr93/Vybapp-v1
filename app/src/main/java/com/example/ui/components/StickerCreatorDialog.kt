@@ -75,16 +75,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToLong
 
+private enum class StickerSaveAction {
+    SAVE_ONLY,
+    SAVE_AND_SEND
+}
+
 /**
- * In-app VYB Sticker Creator dialog allowing users to convert any picked video (with optional sound,
+ * In-app VYB Sticker Creator dialog allowing users to convert any picked clip (with optional sound,
  * trimmed up to 6s) or transparent image into a reusable VYB sticker.
+ * All heavy processing runs asynchronously on [Dispatchers.IO] after releasing the preview decoder
+ * so the UI never freezes.
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun StickerCreatorDialog(
     sourceUri: Uri,
     onDismiss: () -> Unit,
-    onStickerCreated: (record: CustomStickerRecord, sendImmediately: Boolean) -> Unit
+    onStickerCreated: (record: CustomStickerRecord, sendImmediately: Boolean) -> Unit,
+    createStickerOverride: (
+        suspend (isVideo: Boolean, label: String, startMs: Long, endMs: Long, keepSound: Boolean) -> Result<CustomStickerRecord>
+    )? = null
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -98,14 +108,15 @@ fun StickerCreatorDialog(
     var endSec by remember(sourceUri) { mutableStateOf(6f) }
     var keepSound by remember(sourceUri) { mutableStateOf(true) }
     var stickerLabel by remember(sourceUri) { mutableStateOf("") }
-    var isExporting by remember { mutableStateOf(false) }
+    var savingAction by remember { mutableStateOf<StickerSaveAction?>(null) }
+    val isSaving = savingAction != null
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(sourceUri) {
         inspecting = true
-        val info = MediaUtils.inspectMediaUri(context, sourceUri)
-        isVideo = info.isVideo
-        if (info.isVideo) {
+        val info = runCatching { MediaUtils.inspectMediaUri(context, sourceUri) }.getOrNull()
+        isVideo = info?.isVideo == true
+        if (isVideo) {
             val dur = withContext(Dispatchers.IO) {
                 MediaUtils.readVideoDurationMs(context, sourceUri)
             }.coerceAtLeast(1_000L)
@@ -118,18 +129,21 @@ fun StickerCreatorDialog(
 
     val previewPlayer = remember(sourceUri, isVideo) {
         if (!isVideo) null
-        else ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-            playWhenReady = true
-        }
+        else runCatching {
+            ExoPlayer.Builder(context).build().apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = true
+            }
+        }.getOrNull()
     }
 
     DisposableEffect(previewPlayer) {
-        onDispose { previewPlayer?.release() }
+        onDispose { runCatching { previewPlayer?.release() } }
     }
 
-    LaunchedEffect(previewPlayer, sourceUri, startSec, endSec, isVideo) {
+    LaunchedEffect(previewPlayer, sourceUri, startSec, endSec, isVideo, isSaving) {
         val player = previewPlayer ?: return@LaunchedEffect
+        if (isSaving) return@LaunchedEffect
         val startMs = (startSec * 1000f).roundToLong().coerceAtLeast(0L)
         val endMs = (endSec * 1000f).roundToLong()
             .coerceAtLeast(startMs + StickerCreatorEngine.MIN_VIDEO_STICKER_DURATION_MS)
@@ -155,7 +169,7 @@ fun StickerCreatorDialog(
     val cardBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (vybColors.isDark) 0.45f else 0.7f)
 
     Dialog(
-        onDismissRequest = { if (!isExporting) onDismiss() },
+        onDismissRequest = { if (!isSaving) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -207,7 +221,7 @@ fun StickerCreatorDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isVideo) "Sticker animado de video" else "Sticker transparente",
+                                text = if (isVideo && keepSound) "Sticker con sonido" else "Sticker",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = vybColors.secondaryText
                             )
@@ -215,7 +229,7 @@ fun StickerCreatorDialog(
                     }
 
                     IconButton(
-                        onClick = { if (!isExporting) onDismiss() },
+                        onClick = { if (!isSaving) onDismiss() },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("sticker_creator_close_button")
@@ -296,7 +310,7 @@ fun StickerCreatorDialog(
                     }
                 }
 
-                // Video trim & audio controls
+                // Trim & sound controls for animated clips
                 if (isVideo && !inspecting) {
                     val maxSec = (totalDurationMs / 1000f).coerceAtLeast(1f)
                     if (maxSec > 1.2f) {
@@ -307,7 +321,7 @@ fun StickerCreatorDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Recorte del video (máx. 6 s)",
+                                    text = "Duración del sticker (máx. 6 s)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = vybColors.secondaryText
                                 )
@@ -334,6 +348,7 @@ fun StickerCreatorDialog(
                                     endSec = newEnd
                                 },
                                 valueRange = 0f..maxSec,
+                                enabled = !isSaving,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("sticker_creator_trim_slider")
@@ -381,6 +396,7 @@ fun StickerCreatorDialog(
                             }
                             Switch(
                                 checked = keepSound,
+                                enabled = !isSaving,
                                 onCheckedChange = { keepSound = it },
                                 colors = SwitchDefaults.colors(
                                     checkedTrackColor = MaterialTheme.colorScheme.primary
@@ -391,12 +407,13 @@ fun StickerCreatorDialog(
                     }
                 }
 
-                // Tag / name input
+                // Optional tag / name input
                 OutlinedTextField(
                     value = stickerLabel,
                     onValueChange = { if (it.length <= 40) stickerLabel = it },
+                    enabled = !isSaving,
                     singleLine = true,
-                    label = { Text("Nombre o etiqueta (para buscar)") },
+                    label = { Text("Nombre o etiqueta (opcional)") },
                     placeholder = { Text("Ej. risa, saludo, sorpresa...") },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -408,37 +425,69 @@ fun StickerCreatorDialog(
                     Text(
                         text = err,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("sticker_creator_error_text")
                     )
                 }
 
-                // Actions
-                fun performSave(sendNow: Boolean) {
-                    if (isExporting) return
-                    isExporting = true
+                // Async non-blocking save flow on Dispatchers.IO
+                fun performSave(action: StickerSaveAction) {
+                    if (isSaving || inspecting) return
+                    savingAction = action
                     errorMessage = null
+
+                    // Release preview hardware decoder immediately before Media3 export begins
+                    runCatching {
+                        previewPlayer?.playWhenReady = false
+                        previewPlayer?.stop()
+                        previewPlayer?.clearMediaItems()
+                    }
+
+                    val sendNow = action == StickerSaveAction.SAVE_AND_SEND
+                    val startMs = (startSec * 1000f).roundToLong().coerceAtLeast(0L)
+                    val endMs = (endSec * 1000f).roundToLong().coerceAtLeast(startMs + 1_000L)
+                    val clipIsVideo = isVideo
+                    val labelSnapshot = stickerLabel
+                    val soundSnapshot = keepSound
+
                     scope.launch {
-                        val result = if (isVideo) {
-                            StickerCreatorEngine.createVideoSticker(
-                                context = context,
-                                sourceUri = sourceUri,
-                                label = stickerLabel,
-                                startMs = (startSec * 1000f).roundToLong(),
-                                endMs = (endSec * 1000f).roundToLong(),
-                                keepSound = keepSound
-                            )
-                        } else {
-                            StickerCreatorEngine.createImageSticker(
-                                context = context,
-                                sourceUri = sourceUri,
-                                label = stickerLabel
-                            )
+                        val result = try {
+                            withContext(Dispatchers.IO) {
+                                if (createStickerOverride != null) {
+                                    createStickerOverride(
+                                        clipIsVideo,
+                                        labelSnapshot,
+                                        startMs,
+                                        endMs,
+                                        soundSnapshot
+                                    )
+                                } else if (clipIsVideo) {
+                                    StickerCreatorEngine.createVideoSticker(
+                                        context = context.applicationContext,
+                                        sourceUri = sourceUri,
+                                        label = labelSnapshot,
+                                        startMs = startMs,
+                                        endMs = endMs,
+                                        keepSound = soundSnapshot
+                                    )
+                                } else {
+                                    StickerCreatorEngine.createImageSticker(
+                                        context = context.applicationContext,
+                                        sourceUri = sourceUri,
+                                        label = labelSnapshot
+                                    )
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            Result.failure(t)
                         }
-                        isExporting = false
+
                         result.onSuccess { record ->
+                            savingAction = null
                             onStickerCreated(record, sendNow)
                         }.onFailure { ex ->
-                            errorMessage = ex.message ?: "No se pudo crear el sticker."
+                            savingAction = null
+                            errorMessage = ex.message ?: "No se pudo guardar el sticker."
                         }
                     }
                 }
@@ -448,38 +497,50 @@ fun StickerCreatorDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { performSave(sendNow = false) },
-                        enabled = !isExporting && !inspecting,
+                        onClick = { performSave(StickerSaveAction.SAVE_ONLY) },
+                        enabled = !isSaving && !inspecting,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
                             .testTag("sticker_creator_save_only_button")
                     ) {
-                        Text(
-                            text = "Solo guardar",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        if (savingAction == StickerSaveAction.SAVE_ONLY) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .testTag("sticker_creator_saving_indicator")
+                            )
+                        } else {
+                            Text(
+                                text = "Guardar",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
 
                     Button(
-                        onClick = { performSave(sendNow = true) },
-                        enabled = !isExporting && !inspecting,
+                        onClick = { performSave(StickerSaveAction.SAVE_AND_SEND) },
+                        enabled = !isSaving && !inspecting,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary
                         ),
                         modifier = Modifier
-                            .weight(1.15f)
+                            .weight(1.2f)
                             .height(48.dp)
                             .testTag("sticker_creator_save_send_button")
                     ) {
-                        if (isExporting) {
+                        if (savingAction == StickerSaveAction.SAVE_AND_SEND) {
                             CircularProgressIndicator(
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .testTag("sticker_creator_saving_indicator")
                             )
                         } else {
                             Icon(

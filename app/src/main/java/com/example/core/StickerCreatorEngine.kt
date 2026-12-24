@@ -23,6 +23,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -43,15 +44,30 @@ object StickerCreatorEngine {
 
     const val MAX_VIDEO_STICKER_DURATION_MS = 6_000L
     const val MIN_VIDEO_STICKER_DURATION_MS = 1_000L
-    private const val MAX_STICKER_VIDEO_BYTES = 3_500_000
+    private const val EXPORT_TIMEOUT_MS = 15_000L
+    private const val MAX_STICKER_IMAGE_BYTES = 3_500_000
     private const val MAX_STICKER_IMAGE_DIM = 512
 
     fun stickersDirectory(context: Context): File =
         File(context.filesDir, "vyb_stickers").apply { mkdirs() }
 
     /**
-     * Trims and optimizes a user-selected video into a lightweight VYB video sticker (up to 6s),
+     * Normalizes optional custom sticker labels while stripping legacy generic placeholder text.
+     */
+    fun displayLabelOrNull(rawLabel: String?): String? {
+        val trimmed = rawLabel?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower == "sticker de video" || lower == "mi sticker" || lower == "sticker") {
+            return null
+        }
+        return trimmed
+    }
+
+    /**
+     * Trims and optimizes a user-selected clip into a lightweight VYB sticker (up to 6s),
      * preserving AAC audio when [keepSound] is true, and generating a square PNG preview thumbnail.
+     * Runs strictly on [Dispatchers.IO] with a bounded timeout so the UI never hangs.
      */
     @OptIn(UnstableApi::class)
     suspend fun createVideoSticker(
@@ -77,40 +93,47 @@ object StickerCreatorEngine {
                 clampedStart + MAX_VIDEO_STICKER_DURATION_MS
             }
             val clampedEnd = rawEnd.coerceIn(
-                (clampedStart + MIN_VIDEO_STICKER_DURATION_MS).coerceAtMost(maxAllowedEnd.coerceAtLeast(MIN_VIDEO_STICKER_DURATION_MS)),
+                (clampedStart + MIN_VIDEO_STICKER_DURATION_MS).coerceAtMost(
+                    maxAllowedEnd.coerceAtLeast(MIN_VIDEO_STICKER_DURATION_MS)
+                ),
                 maxAllowedEnd.coerceAtLeast(clampedStart + MIN_VIDEO_STICKER_DURATION_MS)
             )
             val durationSec = ((clampedEnd - clampedStart).coerceAtLeast(1_000L) / 1000.0)
                 .roundToInt()
                 .coerceIn(1, 6)
 
-            val transformed = exportVideoStickerClip(
-                context = context,
-                sourceUri = sourceUri,
-                outputFile = outputFile,
-                startMs = clampedStart,
-                endMs = clampedEnd,
-                keepSound = keepSound
-            )
+            val transformed = withTimeoutOrNull(EXPORT_TIMEOUT_MS) {
+                exportVideoStickerClip(
+                    context = context,
+                    sourceUri = sourceUri,
+                    outputFile = outputFile,
+                    startMs = clampedStart,
+                    endMs = clampedEnd,
+                    keepSound = keepSound
+                )
+            } ?: false
 
             if (!transformed || !outputFile.exists() || outputFile.length() == 0L) {
-                // Safe fallback: if the source video is already short and compact, copy it directly
+                runCatching { if (outputFile.exists()) outputFile.delete() }
                 val copiedBytes = context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("No se pudo leer el video seleccionado.")
+                    ?: throw IllegalStateException("No se pudo leer el archivo seleccionado.")
+                if (copiedBytes.isEmpty()) {
+                    throw IllegalStateException("El archivo seleccionado está vacío.")
+                }
                 if (copiedBytes.size > MediaUtils.MAX_MEDIA_BYTES) {
-                    throw IllegalStateException("El video es demasiado grande para convertirlo en sticker.")
+                    throw IllegalStateException("El clip es demasiado grande para guardarlo como sticker.")
                 }
                 outputFile.writeBytes(copiedBytes)
             }
 
             if (outputFile.length() > MediaUtils.MAX_MEDIA_BYTES) {
-                outputFile.delete()
+                runCatching { outputFile.delete() }
                 throw IllegalStateException("El sticker resultante supera el límite permitido.")
             }
 
             extractVideoPreviewPng(outputFile, previewFile)
 
-            val cleanLabel = label.trim().ifBlank { "Sticker de video" }.take(40)
+            val cleanLabel = label.trim().take(40)
             CustomStickerRecord(
                 id = id,
                 label = cleanLabel,
@@ -151,13 +174,11 @@ object StickerCreatorEngine {
             val outputExt: String
             val finalBytes: ByteArray
 
-            if (isAnimatedContainer && rawBytes.size <= MAX_STICKER_VIDEO_BYTES) {
-                // Keep exact WebP/GIF bytes so transparency and animation stay 100% intact
+            if (isAnimatedContainer && rawBytes.size <= MAX_STICKER_IMAGE_BYTES) {
                 outputMime = detectedMime
                 outputExt = if (detectedMime == "image/gif") "gif" else "webp"
                 finalBytes = rawBytes
             } else {
-                // Decode with ARGB_8888 alpha channel and scale cleanly to <= 512px PNG
                 val opts = BitmapFactory.Options().apply {
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
@@ -185,7 +206,7 @@ object StickerCreatorEngine {
             val outputFile = File(dir, "$id.$outputExt")
             outputFile.writeBytes(finalBytes)
 
-            val cleanLabel = label.trim().ifBlank { "Mi sticker" }.take(40)
+            val cleanLabel = label.trim().take(40)
             CustomStickerRecord(
                 id = id,
                 label = cleanLabel,
@@ -219,7 +240,6 @@ object StickerCreatorEngine {
                     null
                 }
             } else {
-                // Keep transparent PNG/WebP or compact GIF preview data URI if small enough
                 val direct = encodeSmallImageToDataUri(fullBytes, record.mimeType)
                 direct ?: buildTransparentThumbnailDataUri(fullBytes)
             }

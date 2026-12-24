@@ -23,24 +23,28 @@ data class GiphyGifItem(
 
 sealed interface GiphyLoadResult {
     data class Success(val items: List<GiphyGifItem>) : GiphyLoadResult
-    data object MissingApiKey : GiphyLoadResult
     data class Error(val message: String) : GiphyLoadResult
 }
 
 /**
  * Lightweight GIPHY v1 API client for real trending & instant GIF search inside VYB.
- * Uses [BuildConfig.GIPHY_API_KEY] injected from the Secrets panel / .env.
+ * Reads [BuildConfig.GIPHY_API_KEY] injected at compile time (env / GitHub Actions Secrets / .env).
  */
 class GiphyRepository(
     private val apiKeyProvider: () -> String = { BuildConfig.GIPHY_API_KEY }
 ) {
     private val jsonParser = Json { ignoreUnknownKeys = true }
 
-    fun hasApiKey(): Boolean = apiKeyProvider().trim().isNotEmpty()
+    private fun resolvedApiKey(): String =
+        apiKeyProvider().trim().trim('"', '\'')
 
     suspend fun fetchTrending(limit: Int = 24): GiphyLoadResult = withContext(Dispatchers.IO) {
-        val key = apiKeyProvider().trim()
-        if (key.isEmpty()) return@withContext GiphyLoadResult.MissingApiKey
+        val key = resolvedApiKey()
+        if (key.isEmpty()) {
+            return@withContext GiphyLoadResult.Error(
+                "El servicio de GIFs no está disponible en esta compilación."
+            )
+        }
         val safeLimit = limit.coerceIn(1, 40)
         val endpoint =
             "https://api.giphy.com/v1/gifs/trending?api_key=${encodeParam(key)}&limit=$safeLimit&rating=pg-13"
@@ -48,8 +52,12 @@ class GiphyRepository(
     }
 
     suspend fun searchGifs(query: String, limit: Int = 24): GiphyLoadResult = withContext(Dispatchers.IO) {
-        val key = apiKeyProvider().trim()
-        if (key.isEmpty()) return@withContext GiphyLoadResult.MissingApiKey
+        val key = resolvedApiKey()
+        if (key.isEmpty()) {
+            return@withContext GiphyLoadResult.Error(
+                "El servicio de GIFs no está disponible en esta compilación."
+            )
+        }
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext fetchTrending(limit)
         val safeLimit = limit.coerceIn(1, 40)
@@ -68,13 +76,20 @@ class GiphyRepository(
                 setRequestProperty("Accept", "application/json")
             }
             val code = connection.responseCode
-            if (code in 200..299) {
-                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                GiphyLoadResult.Success(parseGiphyResponse(body, jsonParser))
-            } else if (code == 401 || code == 403) {
-                GiphyLoadResult.Error("Clave GIPHY inválida o sin permisos (HTTP $code).")
-            } else {
-                GiphyLoadResult.Error("No se pudieron cargar los GIFs (HTTP $code).")
+            when {
+                code in 200..299 -> {
+                    val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    GiphyLoadResult.Success(parseGiphyResponse(body, jsonParser))
+                }
+                code == 401 || code == 403 -> {
+                    GiphyLoadResult.Error("No se pudo autenticar el servicio de GIFs (HTTP $code).")
+                }
+                code == 429 -> {
+                    GiphyLoadResult.Error("Límite temporal de búsquedas de GIFs alcanzado. Intenta en un momento.")
+                }
+                else -> {
+                    GiphyLoadResult.Error("No se pudieron cargar los GIFs (HTTP $code).")
+                }
             }
         } catch (_: Exception) {
             GiphyLoadResult.Error("Sin conexión para cargar GIFs en este momento.")
@@ -142,7 +157,6 @@ class GiphyRepository(
 
         private fun extractBestGifUrl(rendition: JsonObject?): String? {
             if (rendition == null) return null
-            // Prefer animated WebP when present for smoother decoding, falling back to standard GIF URL
             val webp = rendition["webp"]?.jsonPrimitive?.contentOrNull?.trim()
             if (!webp.isNullOrBlank() && webp.startsWith("http")) return webp
             val gif = rendition["url"]?.jsonPrimitive?.contentOrNull?.trim()

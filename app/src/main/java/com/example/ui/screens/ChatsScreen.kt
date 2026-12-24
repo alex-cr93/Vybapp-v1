@@ -165,9 +165,9 @@ import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -186,7 +186,6 @@ import com.example.ui.components.LiveTypingIndicatorRow
 import com.example.ui.components.LockUnlockAnimatorView
 import com.example.ui.components.LockedMessageCapsuleContent
 import com.example.ui.components.StickerCreatorDialog
-import com.example.ui.components.VybIntegratedKeyboard
 import com.example.ui.components.VybMultimediaTab
 import com.example.ui.components.deleteLastGraphemeCluster
 import com.example.ui.components.LockedMessageConfigSheet
@@ -198,7 +197,6 @@ import com.example.ui.components.buildHighlightedSearchAnnotatedString
 import com.example.ui.components.computeSpotlightVerticalPlacement
 import com.example.ui.components.findInChatSearchMatchIndices
 import com.example.ui.components.VybGlassAlertDialog
-import kotlinx.coroutines.awaitCancellation
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1595,7 +1593,6 @@ private fun ChatRoomScreen(
     val selectedEffect by roomPrefsStore.selectedVoiceEffect.collectAsStateWithLifecycle(initialValue = VoiceEffectId.ORIGINAL)
     val recentEmojis by roomPrefsStore.recentEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
     val customStickers by roomPrefsStore.customStickers.collectAsStateWithLifecycle(initialValue = emptyList())
-    val useVybIntegratedKeyboard by roomPrefsStore.useVybIntegratedKeyboard.collectAsStateWithLifecycle(initialValue = true)
     val giphyRepository = remember { GiphyRepository() }
     val starredMessages by chatViewModel.starredMessages.collectAsStateWithLifecycle()
     val starredMessageIds by chatViewModel.starredMessageIds.collectAsStateWithLifecycle()
@@ -1621,9 +1618,8 @@ private fun ChatRoomScreen(
     var showBombTimerPicker by remember { mutableStateOf(false) }
     var showCustomBombDialog by remember { mutableStateOf(false) }
     var showEmojiPanel by remember(chat.id) { mutableStateOf(false) }
-    var showVybKeyboard by remember(chat.id) { mutableStateOf(false) }
     var activeMultimediaTab by remember(chat.id) { mutableStateOf(VybMultimediaTab.EMOJIS) }
-    var allowSystemImeSession by remember(chat.id) { mutableStateOf(false) }
+    val chatInputFocusRequester = remember { FocusRequester() }
     var pendingStickerCreatorUri by remember { mutableStateOf<Uri?>(null) }
     var activeSoundStickerMsgId by remember(chat.id) { mutableStateOf<String?>(null) }
     val stickerMediaPicker = rememberLauncherForActivityResult(
@@ -1996,9 +1992,8 @@ private fun ChatRoomScreen(
         }
     }
 
-    BackHandler(enabled = showEmojiPanel || showVybKeyboard) {
+    BackHandler(enabled = showEmojiPanel) {
         showEmojiPanel = false
-        showVybKeyboard = false
     }
 
     BackHandler(enabled = showEffectsSheet) {
@@ -2669,14 +2664,24 @@ private fun ChatRoomScreen(
         }
     }
 
-    // Keep the newest message fully visible above the composer when the soft keyboard (IME) opens/expands
+    // Keep the newest message fully visible when opening the keyboard, focusing composer, typing, or opening the multimedia panel
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     var prevImeBottomPx by remember(chat.id) { mutableIntStateOf(0) }
     LaunchedEffect(chat.id, imeBottomPx) {
         val imeExpanded = imeBottomPx > prevImeBottomPx
         prevImeBottomPx = imeBottomPx
-        if (imeExpanded && visibleMessages.isNotEmpty() && (isListNearBottom() || pendingForceScrollToBottom)) {
+        if (imeExpanded && visibleMessages.isNotEmpty()) {
             scrollChatToBottom(animate = false)
+        }
+    }
+    LaunchedEffect(chat.id, showEmojiPanel, isInputFocused) {
+        if ((showEmojiPanel || isInputFocused) && visibleMessages.isNotEmpty()) {
+            scrollChatToBottom(animate = true)
+        }
+    }
+    LaunchedEffect(chat.id, messageDraft) {
+        if (messageDraft.isNotEmpty() && visibleMessages.isNotEmpty()) {
+            scrollChatToBottom(animate = true)
         }
     }
 
@@ -4347,7 +4352,6 @@ private fun ChatRoomScreen(
                             showAttachmentSheet = false
                             showBombTimerPicker = false
                             showEmojiPanel = false
-                            showVybKeyboard = false
                             showSendQuickMenu = true
                         }
                     }
@@ -4356,7 +4360,6 @@ private fun ChatRoomScreen(
                         showBombTimerPicker = false
                         showSendQuickMenu = false
                         showEmojiPanel = false
-                        showVybKeyboard = false
                         showEffectsSheet = false
                         val granted = ContextCompat.checkSelfPermission(
                             context,
@@ -4406,15 +4409,9 @@ private fun ChatRoomScreen(
                                         showSendQuickMenu = false
                                         if (showEmojiPanel) {
                                             showEmojiPanel = false
-                                            if (useVybIntegratedKeyboard && !allowSystemImeSession) {
-                                                keyboardController?.hide()
-                                                showVybKeyboard = true
-                                            } else {
-                                                showVybKeyboard = false
-                                                keyboardController?.show()
-                                            }
+                                            chatInputFocusRequester.requestFocus()
+                                            keyboardController?.show()
                                         } else {
-                                            showVybKeyboard = false
                                             focusManager.clearFocus()
                                             keyboardController?.hide()
                                             showEmojiPanel = true
@@ -4444,6 +4441,7 @@ private fun ChatRoomScreen(
                                                 val clipMime = transferableContent.clipMetadata.clipDescription
                                                     .takeIf { it.mimeTypeCount > 0 }
                                                     ?.getMimeType(0)
+                                                requestScrollToBottomAfterSend()
                                                 chatViewModel.sendExternalRichMediaUri(
                                                     context = context,
                                                     chat = chat,
@@ -4478,43 +4476,26 @@ private fun ChatRoomScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    @OptIn(ExperimentalComposeUiApi::class)
-                                    InterceptPlatformTextInput(
-                                        interceptor = { request, nextHandler ->
-                                            if (useVybIntegratedKeyboard && !allowSystemImeSession) {
-                                                showAttachmentSheet = false
-                                                showEmojiPanel = false
-                                                showVybKeyboard = true
-                                                awaitCancellation()
-                                            } else {
-                                                nextHandler.startInputMethod(request)
-                                            }
-                                        }
-                                    ) {
-                                        BasicTextField(
-                                            state = messageFieldState,
-                                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            ),
-                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .contentReceiver(externalContentReceiver)
-                                                .onFocusChanged { focusState ->
-                                                    isInputFocused = focusState.isFocused
-                                                    if (focusState.isFocused) {
-                                                        if (showAttachmentSheet) showAttachmentSheet = false
-                                                        if (showEmojiPanel) showEmojiPanel = false
-                                                        if (useVybIntegratedKeyboard && !allowSystemImeSession) {
-                                                            keyboardController?.hide()
-                                                            showVybKeyboard = true
-                                                        }
-                                                    }
+                                    BasicTextField(
+                                        state = messageFieldState,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(chatInputFocusRequester)
+                                            .contentReceiver(externalContentReceiver)
+                                            .onFocusChanged { focusState ->
+                                                isInputFocused = focusState.isFocused
+                                                if (focusState.isFocused) {
+                                                    if (showAttachmentSheet) showAttachmentSheet = false
+                                                    if (showEmojiPanel) showEmojiPanel = false
                                                 }
-                                                .testTag("chat_message_input")
-                                        )
-                                    }
+                                            }
+                                            .testTag("chat_message_input")
+                                    )
                                 }
 
                                 // Right inside capsule: Compact Attach/Share + VYB Strategist icons
@@ -4526,7 +4507,6 @@ private fun ChatRoomScreen(
                                         onClick = {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             showEmojiPanel = false
-                                            showVybKeyboard = false
                                             showSendQuickMenu = false
                                             keyboardController?.hide()
                                             showAttachmentSheet = true
@@ -4552,7 +4532,6 @@ private fun ChatRoomScreen(
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 showAttachmentSheet = false
                                                 showEmojiPanel = false
-                                                showVybKeyboard = false
                                                 showSendQuickMenu = false
                                                 keyboardController?.hide()
                                                 assistantViewModel.clearStrategist()
@@ -4987,7 +4966,7 @@ private fun ChatRoomScreen(
         }
 
         AnimatedVisibility(
-            visible = (showEmojiPanel || showVybKeyboard) && !isPeerBlocked && voiceStage == VoiceDraftStage.IDLE,
+            visible = showEmojiPanel && !isPeerBlocked && voiceStage == VoiceDraftStage.IDLE,
             enter = expandVertically(
                 animationSpec = spring(
                     dampingRatio = 0.86f,
@@ -4996,93 +4975,46 @@ private fun ChatRoomScreen(
             ) + fadeIn(tween(150)),
             exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
         ) {
-            AnimatedContent(
-                targetState = showEmojiPanel,
-                transitionSpec = {
-                    fadeIn(tween(150)) togetherWith fadeOut(tween(110))
+            ChatUnicodeEmojiPanel(
+                activeTab = activeMultimediaTab,
+                onSelectTab = { activeMultimediaTab = it },
+                recentEmojis = recentEmojis,
+                customStickers = customStickers,
+                giphyRepository = giphyRepository,
+                onEmojiSelected = { emoji ->
+                    messageDraft += emoji
+                    scope.launch { roomPrefsStore.recordRecentEmoji(emoji) }
                 },
-                label = "vyb_keyboard_multimedia_dock_transition"
-            ) { showingMultimedia ->
-                if (showingMultimedia) {
-                    ChatUnicodeEmojiPanel(
-                        activeTab = activeMultimediaTab,
-                        onSelectTab = { activeMultimediaTab = it },
-                        recentEmojis = recentEmojis,
-                        customStickers = customStickers,
-                        giphyRepository = giphyRepository,
-                        onEmojiSelected = { emoji ->
-                            messageDraft += emoji
-                            scope.launch { roomPrefsStore.recordRecentEmoji(emoji) }
-                        },
-                        onGifSelected = { gif ->
-                            chatViewModel.sendGifAttachment(chat, currentUser, gif)
-                            showEmojiPanel = false
-                        },
-                        onStickerSelected = { sticker ->
-                            chatViewModel.sendCustomSticker(chat, currentUser, sticker)
-                            showEmojiPanel = false
-                        },
-                        onRequestCreateSticker = {
-                            stickerMediaPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        },
-                        onDeleteCustomSticker = { sticker ->
-                            StickerCreatorEngine.deleteStickerFiles(sticker)
-                            scope.launch { roomPrefsStore.deleteCustomSticker(sticker.id) }
-                        },
-                        onBackspace = {
-                            if (messageDraft.isNotEmpty()) {
-                                messageDraft = deleteLastGraphemeCluster(messageDraft)
-                            }
-                        },
-                        onSwitchToKeyboard = {
-                            showEmojiPanel = false
-                            if (useVybIntegratedKeyboard && !allowSystemImeSession) {
-                                keyboardController?.hide()
-                                showVybKeyboard = true
-                            } else {
-                                showVybKeyboard = false
-                                keyboardController?.show()
-                            }
-                        }
+                onGifSelected = { gif ->
+                    requestScrollToBottomAfterSend()
+                    chatViewModel.sendGifAttachment(chat, currentUser, gif)
+                    showEmojiPanel = false
+                },
+                onStickerSelected = { sticker ->
+                    requestScrollToBottomAfterSend()
+                    chatViewModel.sendCustomSticker(chat, currentUser, sticker)
+                    showEmojiPanel = false
+                },
+                onRequestCreateSticker = {
+                    stickerMediaPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                     )
-                } else {
-                    VybIntegratedKeyboard(
-                        hasDraftText = messageDraft.isNotBlank() || editingMessage != null,
-                        onInsertText = { text ->
-                            messageDraft += text
-                        },
-                        onBackspace = {
-                            if (messageDraft.isNotEmpty()) {
-                                messageDraft = deleteLastGraphemeCluster(messageDraft)
-                            }
-                        },
-                        onEnterOrSend = {
-                            if (messageDraft.isNotBlank() || editingMessage != null) {
-                                sendDraftWithOptionalUnlock(null)
-                            } else {
-                                messageDraft += "\n"
-                            }
-                        },
-                        onOpenMultimediaTab = { tab ->
-                            activeMultimediaTab = tab
-                            showVybKeyboard = false
-                            showEmojiPanel = true
-                        },
-                        onSwitchToSystemKeyboard = {
-                            allowSystemImeSession = true
-                            showVybKeyboard = false
-                            showEmojiPanel = false
-                            keyboardController?.show()
-                        },
-                        onHideKeyboard = {
-                            showVybKeyboard = false
-                            focusManager.clearFocus()
-                        }
-                    )
+                },
+                onDeleteCustomSticker = { sticker ->
+                    StickerCreatorEngine.deleteStickerFiles(sticker)
+                    scope.launch { roomPrefsStore.deleteCustomSticker(sticker.id) }
+                },
+                onBackspace = {
+                    if (messageDraft.isNotEmpty()) {
+                        messageDraft = deleteLastGraphemeCluster(messageDraft)
+                    }
+                },
+                onSwitchToKeyboard = {
+                    showEmojiPanel = false
+                    chatInputFocusRequester.requestFocus()
+                    keyboardController?.show()
                 }
-            }
+            )
         }
         }
     }
@@ -5097,8 +5029,12 @@ private fun ChatRoomScreen(
                     roomPrefsStore.saveCustomSticker(record)
                 }
                 if (sendImmediately) {
+                    requestScrollToBottomAfterSend()
                     chatViewModel.sendCustomSticker(chat, currentUser, record)
                     showEmojiPanel = false
+                } else {
+                    activeMultimediaTab = VybMultimediaTab.STICKERS
+                    showEmojiPanel = true
                 }
             }
         )

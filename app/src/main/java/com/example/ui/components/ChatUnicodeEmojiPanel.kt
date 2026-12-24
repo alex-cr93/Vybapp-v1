@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,7 +52,6 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -98,6 +96,7 @@ import com.example.core.CustomStickerRecord
 import com.example.core.GiphyGifItem
 import com.example.core.GiphyLoadResult
 import com.example.core.GiphyRepository
+import com.example.core.StickerCreatorEngine
 import com.example.ui.theme.LocalVybColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -301,8 +300,8 @@ fun ChatUnicodeEmojiPanel(
 
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    // Standard ~310dp total keyboard-like height when browsing; compact when system IME opens
-    val contentHeight = if (isImeVisible) 136.dp else 212.dp
+    // Standard ~310dp total keyboard-like height when browsing; compact above native IME when searching
+    val contentHeight = if (isImeVisible) 118.dp else 212.dp
 
     val panelSurfaceColor = if (vybColors.isDark) Color(0xFF0A0B10) else MaterialTheme.colorScheme.surfaceContainerLow
     val searchFieldBgColor = if (vybColors.isDark) Color(0xFF151822) else MaterialTheme.colorScheme.surface
@@ -329,7 +328,6 @@ fun ChatUnicodeEmojiPanel(
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .testTag("chat_unicode_emoji_panel")
     ) {
         Column(
@@ -452,6 +450,7 @@ fun ChatUnicodeEmojiPanel(
                                 recentEmojis = recentEmojis,
                                 onEmojiSelected = { latestOnEmojiSelected.value(it) },
                                 onResetSearch = { searchQuery = "" },
+                                showCategoryJumpBar = !isImeVisible,
                                 isDark = vybColors.isDark,
                                 secondaryTextColor = vybColors.secondaryText
                             )
@@ -485,71 +484,73 @@ fun ChatUnicodeEmojiPanel(
                 }
             }
 
-            HorizontalDivider(thickness = 0.65.dp, color = dividerColor)
+            if (!isImeVisible) {
+                HorizontalDivider(thickness = 0.65.dp, color = dividerColor)
 
-            // Bottom utility bar (Keyboard icon left, Backspace right)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 6.dp)
-                    .testTag("emoji_panel_bottom_bar"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = onSwitchToKeyboard,
+                // Bottom utility bar (Keyboard icon left, Backspace right)
+                Row(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("emoji_panel_keyboard_button")
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 6.dp)
+                        .testTag("emoji_panel_bottom_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Keyboard,
-                        contentDescription = "Volver al teclado",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                    IconButton(
+                        onClick = onSwitchToKeyboard,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("emoji_panel_keyboard_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Keyboard,
+                            contentDescription = "Volver al teclado",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
 
-                when {
-                    currentTab == VybMultimediaTab.EMOJIS && searchQuery.isNotBlank() && emojiSearchResults.isNotEmpty() -> {
-                        Text(
-                            text = if (emojiSearchResults.size == 1) "1 emoji" else "${emojiSearchResults.size} emojis",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = vybColors.secondaryText
-                        )
+                    when {
+                        currentTab == VybMultimediaTab.EMOJIS && searchQuery.isNotBlank() && emojiSearchResults.isNotEmpty() -> {
+                            Text(
+                                text = if (emojiSearchResults.size == 1) "1 emoji" else "${emojiSearchResults.size} emojis",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = vybColors.secondaryText
+                            )
+                        }
+                        currentTab == VybMultimediaTab.GIFS -> {
+                            Text(
+                                text = "Powered by GIPHY",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.secondaryText.copy(alpha = 0.72f)
+                            )
+                        }
+                        currentTab == VybMultimediaTab.STICKERS -> {
+                            Text(
+                                text = if (customStickers.isEmpty()) "Stickers VYB" else "${customStickers.size} stickers",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = vybColors.secondaryText.copy(alpha = 0.78f)
+                            )
+                        }
+                        else -> {
+                            Spacer(Modifier.width(1.dp))
+                        }
                     }
-                    currentTab == VybMultimediaTab.GIFS -> {
-                        Text(
-                            text = "Powered by GIPHY",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = vybColors.secondaryText.copy(alpha = 0.72f)
-                        )
-                    }
-                    currentTab == VybMultimediaTab.STICKERS -> {
-                        Text(
-                            text = if (customStickers.isEmpty()) "Stickers VYB" else "${customStickers.size} stickers",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = vybColors.secondaryText.copy(alpha = 0.78f)
-                        )
-                    }
-                    else -> {
-                        Spacer(Modifier.width(1.dp))
-                    }
-                }
 
-                IconButton(
-                    onClick = onBackspace,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("emoji_panel_backspace_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Backspace,
-                        contentDescription = "Borrar último carácter o emoji",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    IconButton(
+                        onClick = onBackspace,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("emoji_panel_backspace_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Backspace,
+                            contentDescription = "Borrar último carácter o emoji",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -658,6 +659,7 @@ private fun SpanishEmojiBrowserContent(
     recentEmojis: List<String>,
     onEmojiSelected: (String) -> Unit,
     onResetSearch: () -> Unit,
+    showCategoryJumpBar: Boolean,
     isDark: Boolean,
     secondaryTextColor: Color
 ) {
@@ -808,44 +810,46 @@ private fun SpanishEmojiBrowserContent(
         }
 
         // Compact category quick-jump strip with 48dp accessible touch height
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .background(if (isDark) Color(0xFF0E1018) else MaterialTheme.colorScheme.surfaceContainer)
-                .testTag("emoji_category_jump_bar")
-        ) {
-            item(key = "jump_recents") {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            coroutineScope.launch { gridState.animateScrollToItem(0) }
-                        }
-                        .semantics { contentDescription = "Ir a uso de emojis recientes" }
-                ) {
-                    Text(text = "🕒", fontSize = 17.sp)
-                }
-            }
-            itemsIndexed(categories, key = { _, s -> "jump_${s.id}" }) { idx, section ->
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            coroutineScope.launch {
-                                gridState.animateScrollToItem(categoryScrollIndices[idx])
+        if (showCategoryJumpBar) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .background(if (isDark) Color(0xFF0E1018) else MaterialTheme.colorScheme.surfaceContainer)
+                    .testTag("emoji_category_jump_bar")
+            ) {
+                item(key = "jump_recents") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                coroutineScope.launch { gridState.animateScrollToItem(0) }
                             }
-                        }
-                        .semantics { contentDescription = "Ir a ${section.titleEs}" }
-                ) {
-                    Text(text = section.iconEmoji, fontSize = 17.sp)
+                            .semantics { contentDescription = "Ir a uso de emojis recientes" }
+                    ) {
+                        Text(text = "🕒", fontSize = 17.sp)
+                    }
+                }
+                itemsIndexed(categories, key = { _, s -> "jump_${s.id}" }) { idx, section ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                coroutineScope.launch {
+                                    gridState.animateScrollToItem(categoryScrollIndices[idx])
+                                }
+                            }
+                            .semantics { contentDescription = "Ir a ${section.titleEs}" }
+                    ) {
+                        Text(text = section.iconEmoji, fontSize = 17.sp)
+                    }
                 }
             }
         }
@@ -906,32 +910,6 @@ private fun GiphyBrowserContent(
             }
         }
 
-        result is GiphyLoadResult.MissingApiKey -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp)
-                    .testTag("gif_panel_missing_key"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "Configura GIPHY_API_KEY en el panel de Secrets para buscar GIFs aquí",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "También puedes enviar GIFs directamente desde Gboard o Samsung Keyboard.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = secondaryTextColor,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-
         result is GiphyLoadResult.Error -> {
             Column(
                 modifier = Modifier
@@ -948,7 +926,10 @@ private fun GiphyBrowserContent(
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
-                TextButton(onClick = onRetry) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("gif_panel_retry_button")
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = null,
@@ -1063,7 +1044,7 @@ private fun StickersBrowserContent(
             .fillMaxSize()
             .testTag("stickers_results_grid")
     ) {
-        // First card: "+ Crear sticker" from video or image
+        // First card: "+ Crear"
         item(key = "create_sticker_tile") {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -1074,7 +1055,7 @@ private fun StickersBrowserContent(
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(16.dp))
                     .clickable(onClick = onRequestCreateSticker)
-                    .semantics { contentDescription = "Crear sticker desde video o imagen" }
+                    .semantics { contentDescription = "Crear sticker" }
                     .testTag("sticker_create_button")
             ) {
                 Column(
@@ -1090,19 +1071,12 @@ private fun StickersBrowserContent(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "Crear",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "Video / Foto",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.sp,
-                        color = secondaryTextColor,
                         maxLines = 1
                     )
                 }
@@ -1122,7 +1096,7 @@ private fun StickersBrowserContent(
                 ) {
                     Text(
                         text = if (totalStickerCount == 0) {
-                            "Crea stickers con sonido desde tus videos"
+                            "Crea stickers personalizados"
                         } else {
                             "Sin stickers para \"${searchQuery.trim()}\""
                         },
@@ -1133,7 +1107,7 @@ private fun StickersBrowserContent(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = if (totalStickerCount == 0) {
-                            "Toca \"Crear\" para elegir un video o imagen transparente, o envía stickers desde Gboard y Samsung."
+                            "Toca \"Crear\" para hacer uno con o sin sonido, o envía stickers desde Gboard y Samsung."
                         } else {
                             "Prueba con otra etiqueta o crea un nuevo sticker."
                         },
@@ -1150,6 +1124,9 @@ private fun StickersBrowserContent(
                 val previewFile = remember(sticker.previewPath, sticker.filePath) {
                     val p = sticker.previewPath?.takeIf { File(it).exists() } ?: sticker.filePath
                     File(p)
+                }
+                val customLabel = remember(sticker.label) {
+                    StickerCreatorEngine.displayLabelOrNull(sticker.label)
                 }
                 val isDeletingThis = stickerIdPendingDelete == sticker.id
 
@@ -1171,7 +1148,13 @@ private fun StickersBrowserContent(
                                 stickerIdPendingDelete = if (isDeletingThis) null else sticker.id
                             }
                         )
-                        .semantics { contentDescription = "Enviar sticker ${sticker.label}" }
+                        .semantics {
+                            contentDescription = if (customLabel != null) {
+                                "Enviar sticker $customLabel"
+                            } else {
+                                "Enviar sticker"
+                            }
+                        }
                         .testTag("sticker_item_${sticker.id}")
                 ) {
                     AsyncImage(
@@ -1179,15 +1162,15 @@ private fun StickersBrowserContent(
                             .data(previewFile)
                             .build(),
                         imageLoader = animatedLoader,
-                        contentDescription = sticker.label,
+                        contentDescription = customLabel ?: "Sticker",
                         contentScale = if (sticker.isVideo) ContentScale.Crop else ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(if (sticker.isVideo) 0.dp else 4.dp)
                     )
 
-                    // Sound / video badge
-                    if (sticker.isVideo) {
+                    // Sound badge only when sticker has audio
+                    if (sticker.hasSound) {
                         Surface(
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.68f),
@@ -1198,33 +1181,36 @@ private fun StickersBrowserContent(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = if (sticker.hasSound) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Videocam,
-                                    contentDescription = if (sticker.hasSound) "Sticker con sonido" else "Sticker de video",
-                                    tint = if (sticker.hasSound) MaterialTheme.colorScheme.primary else Color.White,
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "Sticker con sonido",
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
                     }
 
-                    // Label scrim at bottom
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.56f))
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = sticker.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 9.sp,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    // Show custom label scrim ONLY if user explicitly typed a name
+                    if (customLabel != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .testTag("sticker_item_label_${sticker.id}")
+                        ) {
+                            Text(
+                                text = customLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
 
                     // Long-press delete confirmation overlay

@@ -336,7 +336,7 @@ internal fun ChatVideoSoundStickerMessageContent(
                         if (isSoundPlaying) "Sticker con sonido reproduciéndose, toca para silenciar"
                         else "Sticker con sonido silenciado, toca para reproducir audio"
                     } else {
-                        "Sticker de video"
+                        "Sticker"
                     }
                 }
         ) {
@@ -362,7 +362,7 @@ internal fun ChatVideoSoundStickerMessageContent(
                 AsyncImage(
                     model = ImageRequest.Builder(context).data(previewModel).build(),
                     imageLoader = animatedLoader,
-                    contentDescription = msg.text.ifBlank { "Sticker de video" },
+                    contentDescription = msg.text.ifBlank { "Sticker" },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )

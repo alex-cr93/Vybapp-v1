@@ -61,6 +61,7 @@ jobs:
           TURN_SERVER_URLS: ${{ secrets.TURN_SERVER_URLS }}
           TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
           TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+          GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
         run: |
           if [ -n "$MAPS_API_KEY" ]; then
             printf 'MAPS_API_KEY=%s\n' "$MAPS_API_KEY" > .env
@@ -83,6 +84,12 @@ jobs:
           fi
           if [ -n "$TURN_CREDENTIAL" ]; then
             printf 'TURN_CREDENTIAL=%s\n' "$TURN_CREDENTIAL" >> .env
+          fi
+          if [ -n "$GIPHY_API_KEY" ]; then
+            printf 'GIPHY_API_KEY=%s\n' "$GIPHY_API_KEY" >> .env
+            echo "GIPHY_KEY_STATUS=Configurada en BuildConfig (GitHub Secret GIPHY_API_KEY)" >> "$GITHUB_ENV"
+          else
+            echo "GIPHY_KEY_STATUS=⚠️ No configurada (agrega GIPHY_API_KEY en GitHub Secrets)" >> "$GITHUB_ENV"
           fi
           if [ -n "$TURN_SERVER_URLS" ] && [ -n "$TURN_USERNAME" ] && [ -n "$TURN_CREDENTIAL" ]; then
             echo "TURN_RELAY_STATUS=ExpressTURN / TURN configurado (TURN_SERVER_URLS)" >> "$GITHUB_ENV"
@@ -397,6 +404,7 @@ jobs:
           KEY_PASSWORD: ${{ env.RESOLVED_KEY_PASSWORD }}
           VYB_VERSION_CODE: ${{ env.VYB_VERSION_CODE }}
           VYB_VERSION_NAME: ${{ env.VYB_VERSION_NAME }}
+          GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
         run: |
           if [ "$BUILD_VARIANT" = "release" ]; then
             export KEYSTORE_PATH="$ACTIVE_KEYSTORE_PATH"
@@ -517,6 +525,7 @@ jobs:
             echo "| Origen de firma | ${SIGNING_SOURCE} |"
             echo "| App Check IA | ${APP_CHECK_STATUS} |"
             echo "| Llamadas TURN | ${TURN_RELAY_STATUS:-Solo STUN} |"
+            echo "| Buscador GIFs | ${GIPHY_KEY_STATUS:-Sin verificar} |"
             echo "| SHA-1 Bloqueado | \`${EXPECTED_SHA1_LOCK}\` |"
             echo "| SHA-1 Verificado en APK | \`${APK_SHA1}\` |"
             echo "| SHA-256 Verificado en APK | \`${APK_SHA256}\` |"

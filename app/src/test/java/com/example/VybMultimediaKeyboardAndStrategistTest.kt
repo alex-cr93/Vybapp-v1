@@ -1,5 +1,6 @@
 package com.example
 
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,15 +10,21 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.core.CustomStickerRecord
+import com.example.core.GiphyLoadResult
 import com.example.core.GiphyRepository
+import com.example.core.StickerCreatorEngine
 import com.example.data.model.ThemeMode
 import com.example.ui.components.ChatUnicodeEmojiPanel
-import com.example.ui.components.VybIntegratedKeyboard
+import com.example.ui.components.StickerCreatorDialog
 import com.example.ui.components.VybMultimediaTab
 import com.example.ui.screens.resolveStrategistOptionAccent
 import com.example.ui.theme.VYBTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,7 +62,7 @@ class VybMultimediaKeyboardAndStrategistTest : BaseRobolectricTest() {
     }
 
     @Test
-    fun `multimedia panel updates dynamic Spanish search placeholders across Emojis GIFs and Stickers tabs`() {
+    fun `multimedia panel updates dynamic Spanish search placeholders and hides default sticker labels`() {
         var activeTab by mutableStateOf(VybMultimediaTab.EMOJIS)
         var createClicked = false
 
@@ -66,12 +73,28 @@ class VybMultimediaKeyboardAndStrategistTest : BaseRobolectricTest() {
                     onSelectTab = { activeTab = it },
                     customStickers = listOf(
                         CustomStickerRecord(
-                            id = "stk_test_1",
+                            id = "stk_custom_1",
                             label = "risa viral",
-                            filePath = "/tmp/fake.mp4",
+                            filePath = "/tmp/fake1.mp4",
                             isVideo = true,
                             hasSound = true,
                             durationSec = 3
+                        ),
+                        CustomStickerRecord(
+                            id = "stk_blank_2",
+                            label = "",
+                            filePath = "/tmp/fake2.mp4",
+                            isVideo = true,
+                            hasSound = false,
+                            durationSec = 2
+                        ),
+                        CustomStickerRecord(
+                            id = "stk_legacy_3",
+                            label = "Sticker de video",
+                            filePath = "/tmp/fake3.mp4",
+                            isVideo = true,
+                            hasSound = false,
+                            durationSec = 2
                         )
                     ),
                     giphyRepository = GiphyRepository(apiKeyProvider = { "" }),
@@ -88,17 +111,37 @@ class VybMultimediaKeyboardAndStrategistTest : BaseRobolectricTest() {
         composeRule.onNodeWithTag("multimedia_tab_gifs").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Buscar GIFs...").assertIsDisplayed()
+        // Never mentions Secrets panel in runtime UI; shows clean error + Retry button
+        composeRule.onNodeWithText("Secrets", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("gif_panel_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("gif_panel_retry_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("multimedia_tab_stickers").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Buscar stickers...").assertIsDisplayed()
+        composeRule.onNodeWithText("Video / Foto", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Sticker de video", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("sticker_create_button").assertIsDisplayed().performClick()
         assertTrue(createClicked)
-        composeRule.onNodeWithTag("sticker_item_stk_test_1").assertIsDisplayed()
+
+        // Custom label is shown ONLY for stk_custom_1; blank and legacy default labels stay icon-only
+        composeRule.onNodeWithTag("sticker_item_stk_custom_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("sticker_item_label_stk_custom_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("risa viral", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sticker_item_stk_blank_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("sticker_item_label_stk_blank_2", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("sticker_item_stk_legacy_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("sticker_item_label_stk_legacy_3", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
-    fun `giphyRepository parses trending and search JSON payloads cleanly`() {
+    fun `giphyRepository returns clean Spanish error without Secrets text when key is blank and parses JSON cleanly`() {
+        val repoWithoutKey = GiphyRepository(apiKeyProvider = { "" })
+        val result = runBlocking { repoWithoutKey.fetchTrending() }
+        assertTrue(result is GiphyLoadResult.Error)
+        val errorMsg = (result as GiphyLoadResult.Error).message
+        assertFalse(errorMsg.contains("Secrets", ignoreCase = true))
+
         val sampleJson = """
             {
               "data": [
@@ -134,58 +177,60 @@ class VybMultimediaKeyboardAndStrategistTest : BaseRobolectricTest() {
     }
 
     @Test
-    fun `vybIntegratedKeyboard renders number row quick tabs shift symbols enter and bottom controls`() {
-        var typed by mutableStateOf("")
-        var openedTab: VybMultimediaTab? = null
-        var sentCount = 0
-        var switchedToSystem = false
+    fun `stickerCreatorEngine displayLabelOrNull strips legacy defaults and keeps user custom labels`() {
+        assertNull(StickerCreatorEngine.displayLabelOrNull(""))
+        assertNull(StickerCreatorEngine.displayLabelOrNull("   "))
+        assertNull(StickerCreatorEngine.displayLabelOrNull("Sticker de video"))
+        assertNull(StickerCreatorEngine.displayLabelOrNull("Mi sticker"))
+        assertNull(StickerCreatorEngine.displayLabelOrNull("Sticker"))
+        assertEquals("fuego", StickerCreatorEngine.displayLabelOrNull("  fuego  "))
+    }
+
+    @Test
+    fun `stickerCreatorDialog Guardar executes async save shows spinner and delivers saved sticker`() {
+        val gate = CompletableDeferred<Result<CustomStickerRecord>>()
+        var savedRecord: CustomStickerRecord? = null
+        var sentFlag: Boolean? = null
+
+        val expected = CustomStickerRecord(
+            id = "stk_saved_1",
+            label = "",
+            filePath = "/tmp/saved.webp",
+            isVideo = false,
+            hasSound = false,
+            durationSec = 0
+        )
 
         composeRule.setContent {
             VYBTheme(themeMode = ThemeMode.AMOLED) {
-                VybIntegratedKeyboard(
-                    hasDraftText = typed.isNotBlank(),
-                    onInsertText = { typed += it },
-                    onBackspace = { if (typed.isNotEmpty()) typed = typed.dropLast(1) },
-                    onEnterOrSend = { sentCount++ },
-                    onOpenMultimediaTab = { openedTab = it },
-                    onSwitchToSystemKeyboard = { switchedToSystem = true },
-                    onHideKeyboard = {}
+                StickerCreatorDialog(
+                    sourceUri = Uri.parse("content://vyb.test/sample.png"),
+                    onDismiss = {},
+                    onStickerCreated = { record, sendImmediately ->
+                        savedRecord = record
+                        sentFlag = sendImmediately
+                    },
+                    createStickerOverride = { _, _, _, _, _ ->
+                        gate.await()
+                    }
                 )
             }
         }
 
-        // Number row 1-0 present
-        composeRule.onNodeWithTag("vyb_kb_number_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("vyb_kb_key_1").performClick()
-        composeRule.onNodeWithTag("vyb_kb_key_0").performClick()
-        assertEquals("10", typed)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sticker de video", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("sticker_creator_save_only_button").assertIsDisplayed().performClick()
 
-        // Initial Shift is active for sentence-start uppercase -> typing H then lowercases next letter
-        composeRule.onNodeWithTag("vyb_kb_key_H").performClick()
-        composeRule.onNodeWithTag("vyb_kb_key_o").performClick()
-        assertEquals("10Ho", typed)
+        // While async save is running, spinner is shown and dialog does not freeze
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sticker_creator_saving_indicator").assertIsDisplayed()
 
-        // Symbols toggle (?123 -> ABC)
-        composeRule.onNodeWithTag("vyb_kb_symbols").performClick()
-        composeRule.onNodeWithText("ABC").assertIsDisplayed()
-        composeRule.onNodeWithTag("vyb_kb_symbols").performClick()
-        composeRule.onNodeWithText("?123").assertIsDisplayed()
+        // Complete async save -> callback fires with sendImmediately = false
+        gate.complete(Result.success(expected))
+        composeRule.waitUntil(timeoutMillis = 5_000L) { savedRecord != null }
 
-        // Adaptive Enter sends when draft is non-empty
-        composeRule.onNodeWithTag("vyb_kb_enter").performClick()
-        assertEquals(1, sentCount)
-
-        // Quick-access tabs (Emojis / GIFs / Stickers)
-        composeRule.onNodeWithTag("vyb_kb_tab_gifs").performClick()
-        assertEquals(VybMultimediaTab.GIFS, openedTab)
-        composeRule.onNodeWithTag("vyb_kb_tab_stickers").performClick()
-        assertEquals(VybMultimediaTab.STICKERS, openedTab)
-
-        // Bottom bar preserves keyboard icon (left) and backspace (right)
-        composeRule.onNodeWithTag("vyb_kb_bottom_keyboard_button").performClick()
-        assertTrue(switchedToSystem)
-        composeRule.onNodeWithTag("vyb_kb_bottom_backspace_button").performClick()
-        assertEquals("10H", typed)
+        assertEquals(expected, savedRecord)
+        assertEquals(false, sentFlag)
     }
 
     @Test
