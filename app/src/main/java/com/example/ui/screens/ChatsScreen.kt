@@ -147,7 +147,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Summarize
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -314,13 +313,9 @@ import com.example.reactions.ReactionCatalog
 import com.example.reactions.ReactionFirestoreHelper
 import com.example.reactions.ReactionFloatingBarController
 import com.example.data.model.AiModelChoice
-import com.example.data.model.AiTargetLanguage
-import com.example.data.model.AiTranslationResult
-import com.example.data.model.AiVoiceTranscription
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
-import com.example.data.model.DisappearingDurationOption
 import com.example.data.model.MessageUnlockConfig
 import com.example.data.model.MessageUnlockType
 import com.example.data.model.PrivacyVisibility
@@ -330,31 +325,20 @@ import com.example.data.model.SavedContact
 import com.example.data.model.Story
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
-import com.example.data.model.VybNote
-import com.example.ui.components.ArchivedChatsBannerRow
 import com.example.ui.components.COSTA_RICA_TIME_ZONE
 import com.example.ui.components.CallLogEventCard
-import com.example.ui.components.ChatFoldersStrip
 import com.example.ui.components.ChatListShimmerSkeleton
 import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.ChatWallpaperPattern
 import com.example.ui.components.ChatWallpaperPickerSheet
-import com.example.ui.components.CreateChatFolderSheet
-import com.example.ui.components.DisappearingMessagesSheet
 import com.example.ui.components.EmptyIllustrationKind
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.GroupControlsSheet
-import com.example.ui.components.InlineAiTranslationCard
-import com.example.ui.components.InlineVoiceTranscriptionCard
-import com.example.ui.components.PinnedMessageBanner
 import com.example.ui.components.StarredMessagesSheet
-import com.example.ui.components.StructuredReplyQuoteCard
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.resolveVisibleUserStatus
 import com.example.ui.components.VoiceEffectFloatingGlassMenu
 import com.example.ui.components.VoiceEffectWavesButton
 import com.example.ui.components.VoiceNoteWaveform
-import com.example.ui.components.VybAiCopilotSheet
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
 import com.example.ui.components.VybBombMessageContainer
@@ -365,9 +349,6 @@ import com.example.ui.components.VybAppLockOverlay
 import com.example.ui.components.VybPinSetupSheet
 import com.example.ui.components.VybSafetyCodeDialog
 import com.example.ui.components.VybMusicShareBottomSheet
-import com.example.ui.components.VybNoteComposerSheet
-import com.example.ui.components.VybNoteDetailSheet
-import com.example.ui.components.VybNotesStrip
 import com.example.ui.components.VybPrimaryGradientButton
 import com.example.ui.components.YouTubeInlineChatCard
 import com.example.ui.components.YouTubeLinkParser
@@ -680,9 +661,6 @@ fun ChatsScreen(
                         initialMessage = text
                     )
                 },
-                onVotePoll = { story, optIdx ->
-                    feedViewModel.voteStoryPoll(story, optIdx)
-                },
                 onDismiss = { viewingStoryAuthorId = null }
             )
         } else {
@@ -746,15 +724,12 @@ private fun ChatListView(
     val prefsStore = remember(context) { PreferencesStore(context) }
     val pinnedChatIds by prefsStore.pinnedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val mutedChatIds by prefsStore.mutedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
-    val archivedChatIds by prefsStore.archivedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val lockedChatIds by prefsStore.lockedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val hasConfiguredPin by prefsStore.hasConfiguredAppLockPin.collectAsStateWithLifecycle(initialValue = false)
     val biometricUnlockEnabled by prefsStore.biometricUnlockEnabled.collectAsStateWithLifecycle(initialValue = true)
     val appLockTimeoutSec by prefsStore.appLockTimeoutSec.collectAsStateWithLifecycle(initialValue = 0L)
     val pinFailedAttempts by prefsStore.pinFailedAttempts.collectAsStateWithLifecycle(initialValue = 0)
     val pinLockoutUntilMs by prefsStore.pinLockoutUntilMs.collectAsStateWithLifecycle(initialValue = 0L)
-    val chatFolders by prefsStore.chatFolders.collectAsStateWithLifecycle(initialValue = emptyList())
-    val activeVybNotes by chatViewModel.activeVybNotes.collectAsStateWithLifecycle()
     val vybColors = LocalVybColors.current
     val haptic = LocalHapticFeedback.current
     val chatsState by chatViewModel.filteredChatsState.collectAsStateWithLifecycle()
@@ -764,17 +739,11 @@ private fun ChatListView(
     val peerProfiles by chatViewModel.peerProfiles.collectAsStateWithLifecycle()
 
     var showContactsSheet by remember { mutableStateOf(false) }
-    var showingArchived by remember { mutableStateOf(false) }
     var showingLockedVault by remember { mutableStateOf(false) }
     var showVaultUnlockGate by remember { mutableStateOf(false) }
     var vaultUnlockError by remember { mutableStateOf<String?>(null) }
     var pendingLockChatId by remember { mutableStateOf<String?>(null) }
     var showQuickPinSetupForVault by remember { mutableStateOf(false) }
-    var selectedFolderId by remember { mutableStateOf<String?>(null) }
-    var showCreateFolderSheet by remember { mutableStateOf(false) }
-    var ownNoteComposerInitial by remember { mutableStateOf<VybNote?>(null) }
-    var showOwnNoteComposer by remember { mutableStateOf(false) }
-    var selectedContactNote by remember { mutableStateOf<VybNote?>(null) }
     var contextMenuChat by remember { mutableStateOf<Chat?>(null) }
     var blockTargetChat by remember { mutableStateOf<Chat?>(null) }
     var deleteDirectConfirmChat by remember { mutableStateOf<Chat?>(null) }
@@ -1005,27 +974,6 @@ private fun ChatListView(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "vyb_notes_strip_item") {
-                VybNotesStrip(
-                    currentUser = currentUser,
-                    notes = activeVybNotes,
-                    onClickOwnNote = { existing ->
-                        ownNoteComposerInitial = existing
-                        showOwnNoteComposer = true
-                    },
-                    onClickContactNote = { note ->
-                        selectedContactNote = note
-                    }
-                )
-            }
-            item(key = "chat_folders_strip_item") {
-                ChatFoldersStrip(
-                    folders = chatFolders,
-                    selectedFolderId = selectedFolderId,
-                    onSelectFolder = { selectedFolderId = it },
-                    onCreateFolderClick = { showCreateFolderSheet = true }
-                )
-            }
             when (val state = chatsState) {
                     UiState.Loading -> {
                         item {
@@ -1064,30 +1012,8 @@ private fun ChatListView(
                                 )
                             }
                         }
-                        val archivedCountInState = state.data.count { it.id in archivedChatIds && it.id !in lockedChatIds }
-                        if (!showingLockedVault && (archivedCountInState > 0 || showingArchived)) {
-                            item(key = "archived_banner_item") {
-                                ArchivedChatsBannerRow(
-                                    archivedCount = archivedCountInState,
-                                    showingArchived = showingArchived,
-                                    onToggleShowArchived = { showingArchived = !showingArchived }
-                                )
-                            }
-                        }
-                        val activeFolder = chatFolders.firstOrNull { it.id == selectedFolderId }
                         val scopedChats = state.data.filter { chat ->
-                            if (showingLockedVault) {
-                                chat.id in lockedChatIds
-                            } else {
-                                val notLocked = chat.id !in lockedChatIds
-                                val matchesArchive = if (showingArchived) {
-                                    chat.id in archivedChatIds
-                                } else {
-                                    chat.id !in archivedChatIds
-                                }
-                                val matchesFolder = activeFolder == null || chat.id in activeFolder.chatIds
-                                notLocked && matchesArchive && matchesFolder
-                            }
+                            if (showingLockedVault) chat.id in lockedChatIds else chat.id !in lockedChatIds
                         }
                         if (scopedChats.isEmpty()) {
                             item {
@@ -1095,21 +1021,17 @@ private fun ChatListView(
                                     EmptyStateView(
                                         title = when {
                                             showingLockedVault -> "No tienes chats protegidos"
-                                            showingArchived -> "No tienes chats archivados"
-                                            activeFolder != null -> "Carpeta \"${activeFolder.name}\" vacía"
                                             searchQuery.isNotBlank() -> "Sin coincidencias"
                                             else -> "Aún no tienes chats activos"
                                         },
                                         subtitle = when {
                                             showingLockedVault -> "Mantén presionado cualquier chat para ocultarlo en tu bóveda con PIN o huella."
-                                            showingArchived -> "Mantén presionado cualquier chat para archivarlo y mantener tu bandeja limpia."
-                                            activeFolder != null -> "Agrega conversaciones a esta carpeta o toca el chip para ver todos tus chats."
                                             searchQuery.isNotBlank() -> "No encontramos chats con \"$searchQuery\" por nombre, @usuario o texto."
                                             else -> "Busca a tus amigos por @usuario o número +506 para chatear al instante."
                                         },
                                         illustration = EmptyIllustrationKind.CHATS,
-                                        actionLabel = if (searchQuery.isNotBlank() || showingArchived || showingLockedVault || activeFolder != null) null else "Buscar contactos",
-                                        onAction = if (searchQuery.isNotBlank() || showingArchived || showingLockedVault || activeFolder != null) null else {
+                                        actionLabel = if (searchQuery.isNotBlank() || showingLockedVault) null else "Buscar contactos",
+                                        onAction = if (searchQuery.isNotBlank() || showingLockedVault) null else {
                                             { showContactsSheet = true }
                                         }
                                     )
@@ -1459,7 +1381,6 @@ private fun ChatListView(
             remainingBuzzes = remainingBuzzes,
             isPinned = targetChat.id in pinnedChatIds,
             isMuted = targetChat.id in mutedChatIds,
-            isArchived = targetChat.id in archivedChatIds,
             isLocked = targetChat.id in lockedChatIds,
             onTogglePin = {
                 scope.launch {
@@ -1474,23 +1395,9 @@ private fun ChatListView(
             onToggleMute = {
                 scope.launch {
                     val muted = prefsStore.toggleMutedChat(targetChat.id)
-                    val updatedMuted = prefsStore.getMutedChatIds()
-                    chatViewModel.syncMutedChatIds(updatedMuted)
                     Toast.makeText(
                         context,
                         if (muted) "Conversación silenciada" else "Notificaciones activadas",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            },
-            onToggleArchive = {
-                scope.launch {
-                    val archived = prefsStore.toggleArchivedChat(targetChat.id)
-                    val updatedArchived = prefsStore.getArchivedChatIds()
-                    chatViewModel.syncArchivedChatIds(updatedArchived)
-                    Toast.makeText(
-                        context,
-                        if (archived) "Conversación archivada" else "Conversación desarchivada",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -1595,61 +1502,6 @@ private fun ChatListView(
             onCancel = {
                 vaultUnlockError = null
                 showVaultUnlockGate = false
-            }
-        )
-    }
-
-    if (showOwnNoteComposer) {
-        VybNoteComposerSheet(
-            existingNote = ownNoteComposerInitial,
-            onDismiss = { showOwnNoteComposer = false },
-            onPublish = { noteText, moodEmoji, musicTrack ->
-                chatViewModel.publishVybNote(
-                    author = currentUser,
-                    text = noteText,
-                    moodEmoji = moodEmoji,
-                    musicTrackLabel = musicTrack
-                )
-            },
-            onDelete = {
-                chatViewModel.deleteOwnVybNote()
-            }
-        )
-    }
-
-    selectedContactNote?.let { note ->
-        VybNoteDetailSheet(
-            note = note,
-            currentUserId = currentUser.userId,
-            onDismiss = { selectedContactNote = null },
-            onReact = { reactionKey ->
-                chatViewModel.toggleVybNoteReaction(note, reactionKey)
-            },
-            onSendDirectReply = { replyText ->
-                val targetUid = note.userId.ifBlank { note.id }
-                chatViewModel.startDirectChat(
-                    currentUser = currentUser,
-                    peerUid = targetUid,
-                    peerName = note.authorName,
-                    peerAvatar = note.authorAvatarUrl,
-                    initialMessage = replyText
-                )
-            }
-        )
-    }
-
-    if (showCreateFolderSheet) {
-        val chatChoices = ((chatsState as? UiState.Success)?.data ?: emptyList()).map { c ->
-            c.id to ChatViewModel.resolveChatDisplayTitle(c, currentUser.userId)
-        }
-        CreateChatFolderSheet(
-            availableChats = chatChoices,
-            onDismiss = { showCreateFolderSheet = false },
-            onSaveFolder = { folder ->
-                scope.launch {
-                    prefsStore.saveChatFolder(folder)
-                    Toast.makeText(context, "Carpeta \"${folder.name}\" creada", Toast.LENGTH_SHORT).show()
-                }
             }
         )
     }
@@ -1939,6 +1791,7 @@ private fun ChatRoomScreen(
     var forwardingMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
     var isForwardingMessage by remember(chat.id) { mutableStateOf(false) }
     var showChatWallpaperSheet by remember { mutableStateOf(false) }
+    var showSafetyCodeDialog by remember(chat.id) { mutableStateOf(false) }
     var showDeleteChatDialog by remember { mutableStateOf(false) }
     var showBlockPeerConfirmDialog by remember(chat.id) { mutableStateOf(false) }
     val chatWallpaperPhotoPicker = rememberLauncherForActivityResult(
@@ -1960,24 +1813,9 @@ private fun ChatRoomScreen(
     var downloadingDocIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val readReceiptsEnabled = privateUser?.readReceipts != false
-    val assistantUiState by assistantViewModel.uiState.collectAsStateWithLifecycle()
-    var showDisappearingSheet by remember(chat.id) { mutableStateOf(false) }
-    var showGroupControlsSheet by remember(chat.id) { mutableStateOf(false) }
-    var showCopilotSheet by remember(chat.id) { mutableStateOf(false) }
-    var showSafetyCodeDialog by remember(chat.id) { mutableStateOf(false) }
-    var jumpedHighlightMessageId by remember(chat.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(jumpedHighlightMessageId) {
-        if (jumpedHighlightMessageId != null) {
-            delay(2_200L)
-            jumpedHighlightMessageId = null
-        }
-    }
     val messages = (messagesState as? UiState.Success)?.data ?: emptyList()
     val visibleMessages = remember(messages, hiddenMessageIds) {
-        val nowMs = System.currentTimeMillis()
-        messages.filter { msg ->
-            msg.id !in hiddenMessageIds && !msg.isDisappearingExpired(nowMs)
-        }
+        if (hiddenMessageIds.isEmpty()) messages else messages.filterNot { it.id in hiddenMessageIds }
     }
     val pendingOutboxByChat by chatViewModel.pendingOutboxByChat.collectAsStateWithLifecycle()
     val pendingOutboxForChat = remember(pendingOutboxByChat, chat.id) {
@@ -2717,19 +2555,16 @@ private fun ChatRoomScreen(
             return
         }
         if (rawInput.isBlank()) return
-        if (!chat.canUserSendMessages(currentUser.userId)) {
-            Toast.makeText(
-                context,
-                "Solo los administradores pueden enviar mensajes en este grupo.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
         val effectiveUnlockConfig = unlockConfig ?: armedComposeUnlockConfig
         if (effectiveUnlockConfig != null || overrideBombDurationSec != null) {
             dismissSendTooltipPermanently()
         }
-        val activeReplyTarget = replyToMessage
+        val replyPrefix = replyToMessage?.let { target ->
+            val cleanBase = parseQuotedReplyText(target.text)?.bodyText ?: target.text
+            val snippet = MessageUnlockEvaluator.maskedReplySnippet(target, cleanBase)
+            "↩ ${target.senderName.ifBlank { "Contacto" }}: \"$snippet\"\n"
+        }.orEmpty()
+        val txt = replyPrefix + rawInput
         replyToMessage = null
         val bomb = if (effectiveUnlockConfig != null) null else (overrideBombDurationSec ?: selectedBombSec)
         selectedBombSec = null
@@ -2740,11 +2575,10 @@ private fun ChatRoomScreen(
             chat = chat,
             sender = currentUser,
             senderPhone = privateUser?.phone,
-            rawText = rawInput,
+            rawText = txt,
             bombDurationSec = bomb,
             senderBank = "",
             unlockConfig = effectiveUnlockConfig,
-            replyToMessage = activeReplyTarget,
             onMentionAssistant = { prompt ->
                 assistantViewModel.clearTools()
                 inChatAiState = InChatAiLaunchState(
@@ -2756,18 +2590,6 @@ private fun ChatRoomScreen(
     }
 
     val listState = rememberLazyListState()
-    fun jumpToMessageById(targetMsgId: String?) {
-        if (targetMsgId.isNullOrBlank()) return
-        val idx = visibleMessages.indexOfFirst { it.id == targetMsgId }
-        if (idx >= 0) {
-            jumpedHighlightMessageId = targetMsgId
-            scope.launch {
-                runCatching { listState.animateScrollToItem(idx) }
-            }
-        } else {
-            Toast.makeText(context, "Mensaje original fuera del historial cargado", Toast.LENGTH_SHORT).show()
-        }
-    }
 
     suspend fun playBuzzShake() = coroutineScope {
         launch {
@@ -3403,26 +3225,9 @@ private fun ChatRoomScreen(
                                 }
                             }
                         )
-                        com.example.ui.components.VybSheetActionRow(
-                            icon = Icons.Filled.Bolt,
-                            label = "Copiloto VYB (IA)",
-                            subtitle = "Respuestas rápidas, acciones SINPE y reescritura",
-                            iconTint = VybViolet,
-                            modifier = Modifier.testTag("chat_menu_copilot"),
-                            onClick = {
-                                dismissAnimated {
-                                    showCopilotSheet = true
-                                    assistantViewModel.loadChatCopilot(
-                                        modelChoice = aiModelChoice,
-                                        messages = visibleMessages,
-                                        currentUserId = currentUser.userId
-                                    )
-                                }
-                            }
-                        )
 
                         com.example.ui.components.VybSheetSectionDivider()
-                        com.example.ui.components.VybSheetCategoryLabel(title = "Personalización y control")
+                        com.example.ui.components.VybSheetCategoryLabel(title = "Personalización")
 
                         com.example.ui.components.VybSheetActionRow(
                             icon = Icons.Outlined.Wallpaper,
@@ -3433,28 +3238,6 @@ private fun ChatRoomScreen(
                                 dismissAnimated { showChatWallpaperSheet = true }
                             }
                         )
-                        com.example.ui.components.VybSheetActionRow(
-                            icon = Icons.Filled.Timer,
-                            label = "Mensajes temporales",
-                            subtitle = DisappearingDurationOption.fromSeconds(chat.disappearingDurationSec).label,
-                            iconTint = VybViolet,
-                            modifier = Modifier.testTag("chat_menu_disappearing"),
-                            onClick = {
-                                dismissAnimated { showDisappearingSheet = true }
-                            }
-                        )
-                        if (chat.chatType == "group") {
-                            com.example.ui.components.VybSheetActionRow(
-                                icon = Icons.Filled.AdminPanelSettings,
-                                label = "Controles del grupo",
-                                subtitle = if (chat.onlyAdminsCanSend) "Modo anuncios activo" else "Admins, descripción e invitación",
-                                iconTint = VybElectricBlue,
-                                modifier = Modifier.testTag("chat_menu_group_controls"),
-                                onClick = {
-                                    dismissAnimated { showGroupControlsSheet = true }
-                                }
-                            )
-                        }
                         com.example.ui.components.VybSheetActionRow(
                             icon = Icons.Filled.VerifiedUser,
                             label = "Código de seguridad",
@@ -3763,49 +3546,6 @@ private fun ChatRoomScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = chat.hasPinnedMessage(),
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            PinnedMessageBanner(
-                senderName = chat.pinnedMessageSenderName.orEmpty().ifBlank { "Chat" },
-                previewText = chat.pinnedMessagePreview.orEmpty(),
-                onJumpToMessage = { jumpToMessageById(chat.pinnedMessageId) },
-                onUnpin = { chatViewModel.unpinMessage(chat.id) }
-            )
-        }
-
-        if (chat.disappearingDurationSec > 0L) {
-            val opt = DisappearingDurationOption.fromSeconds(chat.disappearingDurationSec)
-            Surface(
-                color = VybViolet.copy(alpha = 0.12f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showDisappearingSheet = true }
-                    .testTag("disappearing_active_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Timer,
-                        contentDescription = null,
-                        tint = VybViolet,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Mensajes temporales activos (${opt.label}) · Toca para cambiar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VybViolet,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
         // Messages list over customizable VYB global chat wallpaper (default VYB signature pattern)
         Box(
             modifier = Modifier
@@ -4103,51 +3843,7 @@ private fun ChatRoomScreen(
                                             onCycleVoiceSpeed = { cycleVoicePlaybackSpeed() },
                                             isStarred = msg.id in starredMessageIds,
                                             searchQuery = if (isInChatSearchOpen) inChatSearchQuery else "",
-                                            isSearchFocused = focusedSearchMessageId == msg.id || jumpedHighlightMessageId == msg.id,
-                                            onJumpToMessage = { targetId -> jumpToMessageById(targetId) },
-                                            aiTranslation = assistantUiState.translationsByMessageId[msg.id],
-                                            isTranslating = msg.id in assistantUiState.translatingMessageIds,
-                                            translationError = assistantUiState.translationErrorsByMessageId[msg.id],
-                                            onTranslateToLanguage = { lang ->
-                                                assistantViewModel.translateChatMessage(
-                                                    modelChoice = aiModelChoice,
-                                                    messageId = msg.id,
-                                                    text = msg.text,
-                                                    targetLanguage = lang
-                                                )
-                                            },
-                                            onDismissTranslation = {
-                                                assistantViewModel.dismissMessageTranslation(msg.id)
-                                            },
-                                            voiceTranscription = assistantUiState.transcriptionsByMessageId[msg.id],
-                                            isTranscribingVoice = msg.id in assistantUiState.transcribingMessageIds,
-                                            voiceTranscriptionError = assistantUiState.transcriptionErrorsByMessageId[msg.id],
-                                            onRequestTranscribeVoice = {
-                                                val mediaId = msg.mediaId
-                                                if (!mediaId.isNullOrBlank()) {
-                                                    assistantViewModel.transcribeVoiceNoteMessage(
-                                                        modelChoice = aiModelChoice,
-                                                        messageId = msg.id,
-                                                        loadAudioBytes = {
-                                                            val audioFile = loadFullMediaFile(mediaId)
-                                                            if (audioFile != null && audioFile.exists()) {
-                                                                val mime = when (audioFile.extension.lowercase()) {
-                                                                    "wav" -> "audio/wav"
-                                                                    "ogg", "opus" -> "audio/ogg"
-                                                                    "mp3" -> "audio/mpeg"
-                                                                    else -> "audio/mp4"
-                                                                }
-                                                                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                    audioFile.readBytes()
-                                                                }
-                                                                mime to bytes
-                                                            } else {
-                                                                null
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                            },
+                                            isSearchFocused = focusedSearchMessageId == msg.id,
                                             activeYouTubeMessageId = activeYouTubeMessageId,
                                             onToggleYouTubePlay = { targetId ->
                                                 if (targetId != null) {
@@ -5728,33 +5424,6 @@ private fun ChatRoomScreen(
                             canCopyText = canCopyText,
                             canForward = ChatViewModel.canForwardMessage(targetMsg),
                             isStarred = targetMsg.id in starredMessageIds,
-                            isPinned = chat.pinnedMessageId == targetMsg.id,
-                            onTogglePin = if (targetMsg.deletedForEveryone != true && targetMsg.bombDurationSec == null) {
-                                {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (chat.pinnedMessageId == targetMsg.id) {
-                                        chatViewModel.unpinMessage(chat.id)
-                                    } else {
-                                        chatViewModel.pinMessage(chat.id, targetMsg)
-                                    }
-                                    spotlightTarget = null
-                                }
-                            } else {
-                                null
-                            },
-                            onTranslate = if (canCopyText && targetMsg.text.isNotBlank()) {
-                                {
-                                    assistantViewModel.translateChatMessage(
-                                        modelChoice = aiModelChoice,
-                                        messageId = targetMsg.id,
-                                        text = targetMsg.text,
-                                        targetLanguage = AiTargetLanguage.SPANISH
-                                    )
-                                    spotlightTarget = null
-                                }
-                            } else {
-                                null
-                            },
                             onToggleStar = if (targetMsg.deletedForEveryone != true && targetMsg.bombDurationSec == null) {
                                 {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -5906,6 +5575,15 @@ private fun ChatRoomScreen(
             onDismiss = { showChatWallpaperSheet = false },
             currentGradientPresetKey = currentUser.profileGradientPreset,
             onSelectGradientPreset = onSelectChatGradientPreset
+        )
+    }
+
+    if (showSafetyCodeDialog) {
+        VybSafetyCodeDialog(
+            chatTitle = title,
+            chatId = chat.id,
+            participantUids = chat.participantUids,
+            onDismiss = { showSafetyCodeDialog = false }
         )
     }
 
@@ -6125,111 +5803,6 @@ private fun ChatRoomScreen(
             onDismiss = {
                 showStrategistSheet = false
                 assistantViewModel.clearStrategist()
-            }
-        )
-    }
-
-    if (showDisappearingSheet) {
-        DisappearingMessagesSheet(
-            currentDurationSec = chat.disappearingDurationSec,
-            onDismiss = { showDisappearingSheet = false },
-            onSelectOption = { option ->
-                chatViewModel.setDisappearingDuration(chat.id, option)
-            }
-        )
-    }
-
-    if (showSafetyCodeDialog) {
-        VybSafetyCodeDialog(
-            chatTitle = title,
-            chatId = chat.id,
-            participantUids = chat.participantUids,
-            onDismiss = { showSafetyCodeDialog = false }
-        )
-    }
-
-    if (showGroupControlsSheet && chat.chatType == "group") {
-        GroupControlsSheet(
-            chat = chat,
-            currentUserId = currentUser.userId,
-            onDismiss = { showGroupControlsSheet = false },
-            onSaveControls = { desc, onlyAdmins, admins ->
-                chatViewModel.updateGroupControls(
-                    chatId = chat.id,
-                    groupDescription = desc,
-                    onlyAdminsCanSend = onlyAdmins,
-                    adminUids = admins
-                )
-            },
-            onRegenerateInviteCode = {
-                chatViewModel.updateGroupControls(
-                    chatId = chat.id,
-                    regenerateInviteCode = true
-                )
-            },
-            onCopyInviteCode = { link ->
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Enlace VYB", link))
-                Toast.makeText(context, "Enlace de invitación copiado", Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-
-    if (showCopilotSheet) {
-        VybAiCopilotSheet(
-            draftText = messageDraft,
-            isLoadingSuggestions = assistantUiState.isCopilotLoading,
-            isRewritingDraft = assistantUiState.isRewritingDraft,
-            suggestions = assistantUiState.copilotSuggestions,
-            errorMessage = assistantUiState.copilotError,
-            onDismiss = { showCopilotSheet = false },
-            onRefreshSuggestions = {
-                assistantViewModel.loadChatCopilot(
-                    modelChoice = aiModelChoice,
-                    messages = visibleMessages,
-                    currentUserId = currentUser.userId
-                )
-            },
-            onInsertReply = { reply ->
-                messageDraft = reply
-            },
-            onSendReplyNow = { reply ->
-                requestScrollToBottomAfterSend()
-                chatViewModel.sendMessageOrCommand(
-                    chat = chat,
-                    sender = currentUser,
-                    senderPhone = privateUser?.phone,
-                    rawText = reply,
-                    bombDurationSec = null,
-                    senderBank = "",
-                    onMentionAssistant = {}
-                )
-            },
-            onRewriteDraft = { mode ->
-                assistantViewModel.rewriteComposerDraft(
-                    modelChoice = aiModelChoice,
-                    draftText = messageDraft,
-                    mode = mode,
-                    onRewritten = { rewritten -> messageDraft = rewritten }
-                )
-            },
-            onTriggerSinpeAction = { action ->
-                val amount = action.amountColones ?: 0L
-                if (amount > 0L) {
-                    requestScrollToBottomAfterSend()
-                    chatViewModel.sendBillSplit(
-                        chat = chat,
-                        sender = currentUser,
-                        title = action.title,
-                        subtotalColones = amount,
-                        includeServiceTenPercent = false,
-                        splitCount = chat.participantUids.size.coerceAtLeast(2),
-                        itemBreakdown = emptyList(),
-                        receiptPreviewData = null
-                    )
-                } else {
-                    showBillSplitterSheet = true
-                }
             }
         )
     }
@@ -7421,17 +6994,7 @@ private fun ChatMessageBubbleBody(
     isSearchFocused: Boolean = false,
     voicePlaybackSpeed: Float = 1.0f,
     onCycleVoiceSpeed: (() -> Unit)? = null,
-    isStarred: Boolean = false,
-    onJumpToMessage: (String) -> Unit = {},
-    aiTranslation: AiTranslationResult? = null,
-    isTranslating: Boolean = false,
-    translationError: String? = null,
-    onTranslateToLanguage: (AiTargetLanguage) -> Unit = {},
-    onDismissTranslation: () -> Unit = {},
-    voiceTranscription: AiVoiceTranscription? = null,
-    isTranscribingVoice: Boolean = false,
-    voiceTranscriptionError: String? = null,
-    onRequestTranscribeVoice: () -> Unit = {}
+    isStarred: Boolean = false
 ) {
     val vybColors = LocalVybColors.current
     when (msg.messageType) {
@@ -7922,35 +7485,24 @@ private fun ChatMessageBubbleBody(
                             val isThisPlaying = activePlaybackKey == msg.id
                             val isLoadingAudio = msg.mediaId in downloadingAudioIds
                             val totalSecs = (msg.audioDurationSec ?: 1L).toInt().coerceAtLeast(1)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AudioMessageContent(
-                                    seedKey = msg.id,
-                                    isMine = useDarkGlassForeground,
-                                    isPlaying = isThisPlaying,
-                                    isLoading = isLoadingAudio,
-                                    progress = if (isThisPlaying) playbackProgress else 0f,
-                                    durationLabel = if (isThisPlaying) {
-                                        "${formatVoiceDuration(playbackPositionSec)} / ${formatVoiceDuration(totalSecs)}"
-                                    } else {
-                                        formatVoiceDuration(totalSecs)
-                                    },
-                                    senderAvatarUrl = senderAvatarUrl,
-                                    senderName = senderDisplayName.ifBlank { msg.senderName },
-                                    playbackSpeed = voicePlaybackSpeed,
-                                    onCycleSpeed = if (isSpotlightPreview) null else onCycleVoiceSpeed,
-                                    onTogglePlay = { if (!isSpotlightPreview) onToggleAudioPlay(msg) },
-                                    onSeek = { fraction -> if (!isSpotlightPreview) onSeekAudio(msg, fraction) }
-                                )
-                                if (!isSpotlightPreview && !msg.mediaId.isNullOrBlank()) {
-                                    InlineVoiceTranscriptionCard(
-                                        transcription = voiceTranscription,
-                                        isLoading = isTranscribingVoice,
-                                        errorMessage = voiceTranscriptionError,
-                                        isFromMe = useDarkGlassForeground,
-                                        onRequestTranscribe = onRequestTranscribeVoice
-                                    )
-                                }
-                            }
+                            AudioMessageContent(
+                                seedKey = msg.id,
+                                isMine = useDarkGlassForeground,
+                                isPlaying = isThisPlaying,
+                                isLoading = isLoadingAudio,
+                                progress = if (isThisPlaying) playbackProgress else 0f,
+                                durationLabel = if (isThisPlaying) {
+                                    "${formatVoiceDuration(playbackPositionSec)} / ${formatVoiceDuration(totalSecs)}"
+                                } else {
+                                    formatVoiceDuration(totalSecs)
+                                },
+                                senderAvatarUrl = senderAvatarUrl,
+                                senderName = senderDisplayName.ifBlank { msg.senderName },
+                                playbackSpeed = voicePlaybackSpeed,
+                                onCycleSpeed = if (isSpotlightPreview) null else onCycleVoiceSpeed,
+                                onTogglePlay = { if (!isSpotlightPreview) onToggleAudioPlay(msg) },
+                                onSeek = { fraction -> if (!isSpotlightPreview) onSeekAudio(msg, fraction) }
+                            )
                         }
                         else -> {
                             val isMediaAttachment = msg.messageType == "media" &&
@@ -8062,19 +7614,6 @@ private fun ChatMessageBubbleBody(
                             } else {
                                 msg.text
                             }
-                            if (msg.hasStructuredReply()) {
-                                StructuredReplyQuoteCard(
-                                    senderName = msg.replyToSenderName.orEmpty(),
-                                    previewText = msg.replyToPreview.orEmpty(),
-                                    isFromMe = useDarkGlassForeground,
-                                    onClick = {
-                                        if (!isSpotlightPreview) {
-                                            msg.replyToMessageId?.let(onJumpToMessage)
-                                        }
-                                    }
-                                )
-                                Spacer(Modifier.height(6.dp))
-                            }
                             if (displayBodyText.isNotBlank()) {
                                 val unlockCfg = msg.unlockConfig
                                 when {
@@ -8156,17 +7695,6 @@ private fun ChatMessageBubbleBody(
                                             )
                                         }
                                     }
-                                }
-                                if (!isSpotlightPreview && (isTranslating || aiTranslation != null || !translationError.isNullOrBlank())) {
-                                    Spacer(Modifier.height(6.dp))
-                                    InlineAiTranslationCard(
-                                        result = aiTranslation,
-                                        isLoading = isTranslating,
-                                        errorMessage = translationError,
-                                        isFromMe = useDarkGlassForeground,
-                                        onChangeLanguage = onTranslateToLanguage,
-                                        onDismiss = onDismissTranslation
-                                    )
                                 }
                             }
                         }

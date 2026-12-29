@@ -64,8 +64,6 @@
         "chatWallpaperPreset": { "type": "string" },
         "chatWallpaperUrl": { "type": "string" },
         "closeCircleUids": { "type": "array" },
-        "mutedChatIds": { "type": "array" },
-        "archivedChatIds": { "type": "array" },
         "lockedChatIds": { "type": "array" },
         "hideNotificationPreviews": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -459,25 +457,6 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "year", "month", "day", "dateKey", "type", "visibility", "allowedUids", "viewCount", "createdAt", "updatedAt"]
-    },
-    "VybNote": {
-      "title": "VybNote",
-      "description": "24-hour ephemeral thought/music note displayed above the Chats list",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string" },
-        "authorName": { "type": "string" },
-        "authorUsername": { "type": "string" },
-        "authorAvatarUrl": { "type": "string" },
-        "text": { "type": "string" },
-        "moodEmoji": { "type": "string" },
-        "musicTrackLabel": { "type": "string" },
-        "reactions": { "type": "object" },
-        "expiresAt": { "type": "string", "format": "date-time" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["userId", "authorName", "authorUsername", "text", "expiresAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -523,11 +502,11 @@
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/Chat" },
-      "description": "Direct and group chats with pinned messages, disappearing timers, and admin controls"
+      "description": "Direct and group chats"
     },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Chat messages including structured replies, expiring messages, SINPE cards, and AI summaries"
+      "description": "Chat messages including SINPE cards and AI summaries"
     },
     "/chats/{chatId}/live_locations/{userId}": {
       "schema": { "$ref": "#/entities/LiveLocationShare" },
@@ -560,10 +539,6 @@
     "/spectrum_memories/{memoryId}": {
       "schema": { "$ref": "#/entities/SpectrumMemory" },
       "description": "Chronological memories in Espectro VYB with per-memory privacy"
-    },
-    "/vyb_notes/{userId}": {
-      "schema": { "$ref": "#/entities/VybNote" },
-      "description": "24-hour ephemeral thought & music notes shown above the Chats inbox"
     }
   }
 }

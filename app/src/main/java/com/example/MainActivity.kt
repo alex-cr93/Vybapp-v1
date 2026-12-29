@@ -896,7 +896,6 @@ private fun VybMainScaffold(
 ) {
     val feedRepo = remember(db) { FeedRepository(db) }
     val chatRepo = remember(db, feedRepo) { ChatRepository(db, feedRepo) }
-    val vybNoteRepo = remember(db) { com.example.data.repository.VybNoteRepository(db, Firebase.auth) }
     val callRepo = remember(db) { CallRepository(db) }
     val aiRepo = remember { AiRepository() }
 
@@ -919,31 +918,10 @@ private fun VybMainScaffold(
                     chatRepository = chatRepo,
                     userRepository = userRepo,
                     currentUserId = publicUser.userId,
-                    outboxStore = OfflineMessageOutboxStore(outboxContext, publicUser.userId),
-                    vybNoteRepository = vybNoteRepo
+                    outboxStore = OfflineMessageOutboxStore(outboxContext, publicUser.userId)
                 ) as T
         }
     )
-
-    LaunchedEffect(
-        privateUser?.mutedChatIds,
-        privateUser?.archivedChatIds,
-        privateUser?.lockedChatIds,
-        privateUser?.hideNotificationPreviews
-    ) {
-        privateUser?.let { priv ->
-            if (priv.mutedChatIds.isNotEmpty()) {
-                preferencesStore.setMutedChatIds(priv.mutedChatIds.toSet())
-            }
-            if (priv.archivedChatIds.isNotEmpty()) {
-                preferencesStore.setArchivedChatIds(priv.archivedChatIds.toSet())
-            }
-            if (priv.lockedChatIds.isNotEmpty()) {
-                preferencesStore.setLockedChatIds(priv.lockedChatIds.toSet())
-            }
-            preferencesStore.setHideNotificationPreviews(priv.hideNotificationPreviews)
-        }
-    }
 
     val isOnline = networkStatus.isOnline
     val callViewModel: CallViewModel = viewModel(
@@ -1042,6 +1020,15 @@ private fun VybMainScaffold(
     var isAppLocked by remember(publicUser.userId) { mutableStateOf(false) }
     var lastBackgroundAtMs by remember(publicUser.userId) { mutableStateOf(0L) }
     var appLockError by remember(publicUser.userId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(privateUser?.lockedChatIds, privateUser?.hideNotificationPreviews) {
+        privateUser?.let { priv ->
+            if (priv.lockedChatIds.isNotEmpty()) {
+                preferencesStore.setLockedChatIds(priv.lockedChatIds.toSet())
+            }
+            preferencesStore.setHideNotificationPreviews(priv.hideNotificationPreviews)
+        }
+    }
 
     // Cold-start lock check (avoids locking immediately when user first configures a PIN in Settings)
     LaunchedEffect(publicUser.userId) {

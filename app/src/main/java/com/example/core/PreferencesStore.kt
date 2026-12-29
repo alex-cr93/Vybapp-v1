@@ -36,14 +36,6 @@ data class CustomStickerRecord(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
-@Serializable
-data class ChatFolderRecord(
-    val id: String,
-    val name: String,
-    val emoji: String = "📁",
-    val chatIds: Set<String> = emptySet()
-)
-
 private val stickerPrefsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 private val Context.vybDataStore: DataStore<Preferences> by preferencesDataStore(name = "vyb_preferences")
@@ -65,8 +57,6 @@ class PreferencesStore(private val context: Context) {
         val PERMISSION_DENIAL_COUNTS = stringPreferencesKey("permission_denial_counts")
         val PINNED_CHAT_IDS = stringSetPreferencesKey("pinned_chat_ids")
         val MUTED_CHAT_IDS = stringSetPreferencesKey("muted_chat_ids")
-        val ARCHIVED_CHAT_IDS = stringSetPreferencesKey("archived_chat_ids")
-        val CHAT_FOLDERS_JSON = stringPreferencesKey("chat_folders_json")
         val LAST_LOGIN_IDENTIFIER = stringPreferencesKey("last_login_identifier")
         val HIDDEN_MESSAGE_IDS = stringSetPreferencesKey("hidden_message_ids")
         val SOUND_ALERTS_ENABLED = booleanPreferencesKey("sound_alerts_enabled")
@@ -132,17 +122,6 @@ class PreferencesStore(private val context: Context) {
 
     val mutedChatIds: Flow<Set<String>> = safeData.map { prefs ->
         prefs[Keys.MUTED_CHAT_IDS] ?: emptySet()
-    }
-
-    val archivedChatIds: Flow<Set<String>> = safeData.map { prefs ->
-        prefs[Keys.ARCHIVED_CHAT_IDS] ?: emptySet()
-    }
-
-    val chatFolders: Flow<List<ChatFolderRecord>> = safeData.map { prefs ->
-        val raw = prefs[Keys.CHAT_FOLDERS_JSON] ?: return@map emptyList()
-        runCatching {
-            stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw)
-        }.getOrElse { emptyList() }
     }
 
     val lastLoginIdentifier: Flow<String?> = safeData.map { prefs ->
@@ -540,91 +519,6 @@ class PreferencesStore(private val context: Context) {
     suspend fun setUseVybIntegratedKeyboard(enabled: Boolean) {
         context.vybDataStore.edit { prefs ->
             prefs[Keys.USE_VYB_INTEGRATED_KEYBOARD] = enabled
-        }
-    }
-
-    suspend fun toggleArchivedChat(chatId: String): Boolean {
-        if (chatId.isBlank()) return false
-        var nowArchived = false
-        context.vybDataStore.edit { prefs ->
-            val current = prefs[Keys.ARCHIVED_CHAT_IDS] ?: emptySet()
-            if (chatId in current) {
-                prefs[Keys.ARCHIVED_CHAT_IDS] = current - chatId
-                nowArchived = false
-            } else {
-                prefs[Keys.ARCHIVED_CHAT_IDS] = current + chatId
-                nowArchived = true
-            }
-        }
-        return nowArchived
-    }
-
-    suspend fun setMutedChatIds(chatIds: Set<String>) {
-        context.vybDataStore.edit { prefs ->
-            prefs[Keys.MUTED_CHAT_IDS] = chatIds.filter { it.isNotBlank() }.take(200).toSet()
-        }
-    }
-
-    suspend fun setArchivedChatIds(chatIds: Set<String>) {
-        context.vybDataStore.edit { prefs ->
-            prefs[Keys.ARCHIVED_CHAT_IDS] = chatIds.filter { it.isNotBlank() }.take(200).toSet()
-        }
-    }
-
-    suspend fun getArchivedChatIds(): Set<String> {
-        return safeData.first()[Keys.ARCHIVED_CHAT_IDS] ?: emptySet()
-    }
-
-    suspend fun saveChatFolder(folder: ChatFolderRecord) {
-        val cleanName = folder.name.trim().take(24)
-        if (cleanName.isBlank()) return
-        context.vybDataStore.edit { prefs ->
-            val current = prefs[Keys.CHAT_FOLDERS_JSON]
-                ?.let { raw ->
-                    runCatching { stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw) }
-                        .getOrNull()
-                }
-                .orEmpty()
-            val normalized = folder.copy(
-                name = cleanName,
-                emoji = folder.emoji.trim().ifBlank { "📁" }.take(8)
-            )
-            val updated = (current.filterNot { it.id == normalized.id } + normalized).take(12)
-            prefs[Keys.CHAT_FOLDERS_JSON] = stickerPrefsJson.encodeToString(updated)
-        }
-    }
-
-    suspend fun toggleChatInFolder(folderId: String, chatId: String) {
-        if (folderId.isBlank() || chatId.isBlank()) return
-        context.vybDataStore.edit { prefs ->
-            val current = prefs[Keys.CHAT_FOLDERS_JSON]
-                ?.let { raw ->
-                    runCatching { stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw) }
-                        .getOrNull()
-                }
-                .orEmpty()
-            val updated = current.map { folder ->
-                if (folder.id == folderId) {
-                    val nextIds = if (chatId in folder.chatIds) folder.chatIds - chatId else folder.chatIds + chatId
-                    folder.copy(chatIds = nextIds)
-                } else {
-                    folder
-                }
-            }
-            prefs[Keys.CHAT_FOLDERS_JSON] = stickerPrefsJson.encodeToString(updated)
-        }
-    }
-
-    suspend fun deleteChatFolder(folderId: String) {
-        context.vybDataStore.edit { prefs ->
-            val current = prefs[Keys.CHAT_FOLDERS_JSON]
-                ?.let { raw ->
-                    runCatching { stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw) }
-                        .getOrNull()
-                }
-                .orEmpty()
-            val updated = current.filterNot { it.id == folderId }
-            prefs[Keys.CHAT_FOLDERS_JSON] = stickerPrefsJson.encodeToString(updated)
         }
     }
 

@@ -219,8 +219,6 @@ data class PrivateUser(
     val chatWallpaperPreset: String? = null,
     val chatWallpaperUrl: String? = null,
     val closeCircleUids: List<String> = emptyList(),
-    val mutedChatIds: List<String> = emptyList(),
-    val archivedChatIds: List<String> = emptyList(),
     val lockedChatIds: List<String> = emptyList(),
     val hideNotificationPreviews: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -288,18 +286,11 @@ data class Story(
     val mediaPreviewData: String? = null,
     val caption: String? = null,
     val locationLabel: String? = null,
-    val musicTrackLabel: String? = null,
-    val pollQuestion: String? = null,
-    val pollOptions: List<String>? = null,
-    val pollVotes: Map<String, List<String>>? = null,
     val viewerUids: List<String> = emptyList(),
     val active: Boolean = true,
     val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
-) {
-    fun hasInteractivePoll(): Boolean =
-        !pollQuestion.isNullOrBlank() && (pollOptions?.size ?: 0) >= 2
-}
+)
 
 @Keep
 @Immutable
@@ -350,16 +341,6 @@ data class Chat(
     val participantAvatars: Map<String, String> = emptyMap(),
     val chatType: String = "direct",
     val title: String? = null,
-    val groupDescription: String? = null,
-    val adminUids: List<String> = emptyList(),
-    val onlyAdminsCanSend: Boolean = false,
-    val inviteCode: String? = null,
-    val disappearingDurationSec: Long = 0L,
-    val pinnedMessageId: String? = null,
-    val pinnedMessagePreview: String? = null,
-    val pinnedMessageSenderName: String? = null,
-    val pinnedByUid: String? = null,
-    val pinnedAt: Timestamp? = null,
     val lastMessageText: String = "",
     val lastMessageSenderId: String? = null,
     val unreadCounts: Map<String, Long> = emptyMap(),
@@ -376,20 +357,7 @@ data class Chat(
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-) {
-    fun isGroupAdmin(uid: String): Boolean {
-        if (uid.isBlank() || chatType != "group") return false
-        return createdBy == uid || uid in adminUids
-    }
-
-    fun canUserSendMessages(uid: String): Boolean {
-        if (chatType != "group" || !onlyAdminsCanSend) return true
-        return isGroupAdmin(uid)
-    }
-
-    fun hasPinnedMessage(): Boolean =
-        !pinnedMessageId.isNullOrBlank() && !pinnedMessagePreview.isNullOrBlank()
-}
+)
 
 @Keep
 @Immutable
@@ -467,11 +435,6 @@ data class ChatMessage(
     val forwarded: Boolean? = null,
     val bombDurationSec: Long? = null,
     val bombTriggeredAt: Timestamp? = null,
-    val expiresAt: Timestamp? = null,
-    val replyToMessageId: String? = null,
-    val replyToSenderName: String? = null,
-    val replyToPreview: String? = null,
-    val replyToType: String? = null,
     val unlockConfig: MessageUnlockConfig? = null,
     val reactions: Map<String, List<String>> = emptyMap(),
     val deliveredTo: List<String> = emptyList(),
@@ -479,15 +442,7 @@ data class ChatMessage(
     val buzzProcessedBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-) {
-    fun hasStructuredReply(): Boolean =
-        !replyToMessageId.isNullOrBlank() && !replyToPreview.isNullOrBlank()
-
-    fun isDisappearingExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
-        val exp = expiresAt ?: return false
-        return exp.toDate().time <= nowMs
-    }
-}
+)
 
 object MessageUnlockType {
     const val NONE = "NONE"
@@ -658,90 +613,4 @@ data class StarredMessage(
     @ServerTimestamp val starredAt: Timestamp? = null
 )
 
-@Keep
-@Immutable
-@IgnoreExtraProperties
-data class VybNote(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val authorName: String = "",
-    val authorUsername: String = "",
-    val authorAvatarUrl: String? = null,
-    val text: String = "",
-    val moodEmoji: String? = null,
-    val musicTrackLabel: String? = null,
-    val reactions: Map<String, List<String>> = emptyMap(),
-    val expiresAt: Timestamp? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-) {
-    fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (text.isBlank()) return false
-        val exp = expiresAt ?: return true
-        return exp.toDate().time > nowMs
-    }
-}
 
-enum class DisappearingDurationOption(
-    val durationSec: Long,
-    val label: String,
-    val shortBadge: String,
-    val description: String
-) {
-    OFF(0L, "Desactivado", "Off", "Los mensajes permanecen en el historial normal."),
-    HOURS_24(86_400L, "24 horas", "24h", "Los nuevos mensajes desaparecen automáticamente a las 24 horas."),
-    DAYS_7(604_800L, "7 días", "7d", "Los nuevos mensajes desaparecen automáticamente a los 7 días."),
-    DAYS_90(7_776_000L, "90 días", "90d", "Los nuevos mensajes desaparecen automáticamente a los 90 días.");
-
-    companion object {
-        fun fromSeconds(seconds: Long): DisappearingDurationOption =
-            entries.firstOrNull { it.durationSec == seconds } ?: OFF
-    }
-}
-
-enum class AiTargetLanguage(val code: String, val label: String, val flag: String) {
-    SPANISH("es", "Español", "🇨🇷"),
-    ENGLISH("en", "English", "🇺🇸"),
-    PORTUGUESE("pt", "Português", "🇧🇷"),
-    FRENCH("fr", "Français", "🇫🇷"),
-    GERMAN("de", "Deutsch", "🇩🇪"),
-    ITALIAN("it", "Italiano", "🇮🇹"),
-    JAPANESE("ja", "日本語", "🇯🇵")
-}
-
-enum class DraftRewriteMode(val key: String, val label: String, val instruction: String) {
-    POLISH("polish", "Mejorar redacción", "Corrige ortografía y haz el mensaje claro, natural y fluido sin cambiar su sentido."),
-    SHORTER("shorter", "Más breve", "Acorta el mensaje al grano manteniendo la amabilidad y toda la información clave."),
-    WARMER("warmer", "Más cercano", "Reescribe el mensaje con tono cálido, cercano y buena vibra."),
-    ENGLISH("english", "Traducir a inglés", "Traduce el borrador a un inglés natural y moderno listo para enviar.")
-}
-
-@Immutable
-data class AiTranslationResult(
-    val originalText: String,
-    val detectedLanguage: String,
-    val targetLanguage: AiTargetLanguage,
-    val translatedText: String
-)
-
-@Immutable
-data class AiVoiceTranscription(
-    val transcript: String,
-    val summaryLine: String,
-    val detectedLanguage: String = "Español"
-)
-
-@Immutable
-data class ExtractedChatAction(
-    val kind: String, // "sinpe", "event", "task"
-    val title: String,
-    val detail: String,
-    val amountColones: Long? = null,
-    val whenLabel: String? = null
-)
-
-@Immutable
-data class ChatCopilotSuggestions(
-    val smartReplies: List<String>,
-    val actions: List<ExtractedChatAction>
-)

@@ -135,7 +135,6 @@ internal fun StoryViewerDialog(
     onDeleteStory: (Story) -> Unit,
     onReply: (Story, String) -> Unit,
     onMessageViewer: (PublicUser) -> Unit = {},
-    onVotePoll: (Story, Int) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     if (stories.isEmpty()) {
@@ -638,14 +637,6 @@ internal fun StoryViewerDialog(
                             end = 16.dp
                         )
                 ) {
-                    if (story.hasInteractivePoll() || !story.musicTrackLabel.isNullOrBlank()) {
-                        StoryInteractiveStickersOverlay(
-                            story = story,
-                            currentUserId = currentUserId,
-                            onVoteOption = { optIdx -> onVotePoll(story, optIdx) }
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
                     val captionText = story.caption?.trim().orEmpty()
                     if (captionText.isNotBlank() && !isTextOnlyStory) {
                         val captionScrollState = rememberScrollState()
