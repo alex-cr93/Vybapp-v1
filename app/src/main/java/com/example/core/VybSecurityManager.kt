@@ -177,9 +177,9 @@ object VybSecurityManager {
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                        val isNegativeButton = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                            errorCode == BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON
-                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && !isNegativeButton) {
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED &&
+                            errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                        ) {
                             onError(errString?.toString().orEmpty().ifBlank { "No se pudo verificar tu biometría." })
                         }
                     }
