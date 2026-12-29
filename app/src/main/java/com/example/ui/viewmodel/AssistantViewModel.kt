@@ -8,8 +8,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.MediaUtils
 import com.example.data.model.AiModelChoice
+import com.example.data.model.AiTargetLanguage
+import com.example.data.model.AiTranslationResult
+import com.example.data.model.AiVoiceTranscription
 import com.example.data.model.AssistantChatEntry
+import com.example.data.model.ChatCopilotSuggestions
 import com.example.data.model.ChatMessage
+import com.example.data.model.DraftRewriteMode
 import com.example.data.model.ScannedReceipt
 import com.example.data.model.StrategistAnalysis
 import com.example.data.model.StructuredChatSummary
@@ -52,7 +57,17 @@ data class AssistantUiState(
     val errorMessage: String? = null,
     val isStrategistLoading: Boolean = false,
     val strategistResult: StrategistAnalysis? = null,
-    val strategistError: String? = null
+    val strategistError: String? = null,
+    val translationsByMessageId: Map<String, AiTranslationResult> = emptyMap(),
+    val translatingMessageIds: Set<String> = emptySet(),
+    val translationErrorsByMessageId: Map<String, String> = emptyMap(),
+    val transcriptionsByMessageId: Map<String, AiVoiceTranscription> = emptyMap(),
+    val transcribingMessageIds: Set<String> = emptySet(),
+    val transcriptionErrorsByMessageId: Map<String, String> = emptyMap(),
+    val isCopilotLoading: Boolean = false,
+    val copilotSuggestions: ChatCopilotSuggestions? = null,
+    val copilotError: String? = null,
+    val isRewritingDraft: Boolean = false
 )
 
 class AssistantViewModel(
@@ -403,6 +418,188 @@ class AssistantViewModel(
                     it.copy(
                         isToolLoading = false,
                         errorMessage = res.exceptionOrNull()?.localizedMessage ?: "No se pudo escanear la factura."
+                    )
+                }
+            }
+        }
+    }
+
+    fun translateChatMessage(
+        modelChoice: AiModelChoice,
+        messageId: String,
+        text: String,
+        targetLanguage: AiTargetLanguage = AiTargetLanguage.SPANISH
+    ) {
+        if (messageId.isBlank() || text.isBlank()) return
+        if (!isGoogleLinkedProvider()) {
+            _uiState.update {
+                it.copy(
+                    translationErrorsByMessageId = it.translationErrorsByMessageId +
+                        (messageId to "Vincula tu cuenta de Google para usar Traducción IA.")
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    translatingMessageIds = it.translatingMessageIds + messageId,
+                    translationErrorsByMessageId = it.translationErrorsByMessageId - messageId
+                )
+            }
+            val res = aiRepository.translateMessage(modelChoice, text, targetLanguage)
+            if (res.isSuccess) {
+                val translation = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        translatingMessageIds = it.translatingMessageIds - messageId,
+                        translationsByMessageId = it.translationsByMessageId + (messageId to translation)
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        translatingMessageIds = it.translatingMessageIds - messageId,
+                        translationErrorsByMessageId = it.translationErrorsByMessageId +
+                            (messageId to (res.exceptionOrNull()?.localizedMessage ?: "No se pudo traducir."))
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissMessageTranslation(messageId: String) {
+        _uiState.update {
+            it.copy(
+                translationsByMessageId = it.translationsByMessageId - messageId,
+                translationErrorsByMessageId = it.translationErrorsByMessageId - messageId,
+                translatingMessageIds = it.translatingMessageIds - messageId
+            )
+        }
+    }
+
+    fun transcribeVoiceNoteMessage(
+        modelChoice: AiModelChoice,
+        messageId: String,
+        loadAudioBytes: suspend () -> Pair<String, ByteArray>?
+    ) {
+        if (messageId.isBlank() || messageId in _uiState.value.transcribingMessageIds) return
+        if (!isGoogleLinkedProvider()) {
+            _uiState.update {
+                it.copy(
+                    transcriptionErrorsByMessageId = it.transcriptionErrorsByMessageId +
+                        (messageId to "Vincula tu cuenta de Google para transcribir audios con IA.")
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    transcribingMessageIds = it.transcribingMessageIds + messageId,
+                    transcriptionErrorsByMessageId = it.transcriptionErrorsByMessageId - messageId
+                )
+            }
+            val loaded = runCatching { loadAudioBytes() }.getOrNull()
+            if (loaded == null || loaded.second.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        transcribingMessageIds = it.transcribingMessageIds - messageId,
+                        transcriptionErrorsByMessageId = it.transcriptionErrorsByMessageId +
+                            (messageId to "No se pudo descargar el audio para transcribir.")
+                    )
+                }
+                return@launch
+            }
+            val res = aiRepository.transcribeVoiceNote(
+                modelChoice = modelChoice,
+                audioBytes = loaded.second,
+                mimeType = loaded.first
+            )
+            if (res.isSuccess) {
+                val result = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        transcribingMessageIds = it.transcribingMessageIds - messageId,
+                        transcriptionsByMessageId = it.transcriptionsByMessageId + (messageId to result)
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        transcribingMessageIds = it.transcribingMessageIds - messageId,
+                        transcriptionErrorsByMessageId = it.transcriptionErrorsByMessageId +
+                            (messageId to (res.exceptionOrNull()?.localizedMessage ?: "No se pudo transcribir la nota."))
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadChatCopilot(
+        modelChoice: AiModelChoice,
+        messages: List<ChatMessage>,
+        currentUserId: String
+    ) {
+        if (_uiState.value.isCopilotLoading) return
+        if (!isGoogleLinkedProvider()) {
+            _uiState.update {
+                it.copy(copilotError = "Vincula tu cuenta de Google para usar Copiloto VYB.")
+            }
+            return
+        }
+        val transcript = buildStrategistTranscript(messages, currentUserId)
+        if (transcript.isBlank()) {
+            _uiState.update {
+                it.copy(copilotError = "Aún no hay mensajes recientes en esta conversación.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCopilotLoading = true, copilotError = null) }
+            val res = aiRepository.generateChatCopilotSuggestions(modelChoice, transcript)
+            if (res.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        isCopilotLoading = false,
+                        copilotSuggestions = res.getOrNull(),
+                        copilotError = null
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isCopilotLoading = false,
+                        copilotError = res.exceptionOrNull()?.localizedMessage ?: "No se pudo analizar el chat."
+                    )
+                }
+            }
+        }
+    }
+
+    fun rewriteComposerDraft(
+        modelChoice: AiModelChoice,
+        draftText: String,
+        mode: DraftRewriteMode,
+        onRewritten: (String) -> Unit
+    ) {
+        if (_uiState.value.isRewritingDraft || draftText.isBlank()) return
+        if (!isGoogleLinkedProvider()) {
+            _uiState.update {
+                it.copy(copilotError = "Vincula tu cuenta de Google para reescribir borradores con IA.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRewritingDraft = true, copilotError = null) }
+            val res = aiRepository.rewriteDraft(modelChoice, draftText, mode)
+            _uiState.update { it.copy(isRewritingDraft = false) }
+            if (res.isSuccess) {
+                res.getOrNull()?.let(onRewritten)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        copilotError = res.exceptionOrNull()?.localizedMessage ?: "No se pudo reescribir el borrador."
                     )
                 }
             }

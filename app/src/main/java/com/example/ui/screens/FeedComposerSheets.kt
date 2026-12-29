@@ -74,6 +74,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1233,7 +1234,8 @@ internal fun CreateStoryBottomSheet(
     onClearError: () -> Unit,
     onRememberMediaUri: (Uri) -> Unit,
     onDismiss: () -> Unit,
-    onPublish: (uri: Uri, caption: String, location: String) -> Unit
+    onPublish: (uri: Uri, caption: String, location: String) -> Unit,
+    onPublishWithStickers: ((uri: Uri, caption: String, location: String, musicTrack: String?, pollQuestion: String?, pollOptions: List<String>?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1243,6 +1245,11 @@ internal fun CreateStoryBottomSheet(
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var caption by remember { mutableStateOf("") }
     var locationLabel by remember { mutableStateOf("") }
+    var showStickersSection by remember { mutableStateOf(false) }
+    var musicTrackDraft by remember { mutableStateOf("") }
+    var pollQuestionDraft by remember { mutableStateOf("") }
+    var pollOption1Draft by remember { mutableStateOf("Sí 🔥") }
+    var pollOption2Draft by remember { mutableStateOf("No 😅") }
     var exifSuggestedLocation by remember { mutableStateOf<String?>(null) }
     var exifSuggestionDismissed by remember { mutableStateOf(false) }
     var exifUnavailableHint by remember { mutableStateOf(false) }
@@ -1567,6 +1574,67 @@ internal fun CreateStoryBottomSheet(
                     }
                 )
 
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showStickersSection = !showStickersSection },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("story_stickers_toggle")
+                ) {
+                    Text(
+                        text = if (showStickersSection) "Ocultar stickers interactivos" else "✨ Agregar Encuesta o Música a la historia"
+                    )
+                }
+                if (showStickersSection) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = musicTrackDraft,
+                        onValueChange = { if (it.length <= 120) musicTrackDraft = it },
+                        label = { Text("🎵 Canción o artista (opcional)") },
+                        placeholder = { Text("Ej: Feid - Luna") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = pollQuestionDraft,
+                        onValueChange = { if (it.length <= 160) pollQuestionDraft = it },
+                        label = { Text("📊 Pregunta de encuesta (opcional)") },
+                        placeholder = { Text("Ej: ¿Plan de playa este finde?") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_poll_question_input")
+                    )
+                    if (pollQuestionDraft.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = pollOption1Draft,
+                                onValueChange = { if (it.length <= 60) pollOption1Draft = it },
+                                label = { Text("Opción 1") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = pollOption2Draft,
+                                onValueChange = { if (it.length <= 60) pollOption2Draft = it },
+                                label = { Text("Opción 2") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
                 InlineModalErrorBanner(error = publishError, onDismiss = onClearError)
 
                 if (uploadProgress != null) {
@@ -1600,7 +1668,22 @@ internal fun CreateStoryBottomSheet(
                         text = "Subir historia",
                         enabled = selectedUri != null && uploadProgress == null,
                         isLoading = uploadProgress != null,
-                        onClick = { selectedUri?.let { onPublish(it, caption, locationLabel) } },
+                        onClick = {
+                            selectedUri?.let { uri ->
+                                val music = musicTrackDraft.trim().takeIf { it.isNotBlank() }
+                                val pollQ = pollQuestionDraft.trim().takeIf { it.isNotBlank() }
+                                val pollOpts = if (pollQ != null) {
+                                    listOf(pollOption1Draft.trim(), pollOption2Draft.trim()).filter { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
+                                if (onPublishWithStickers != null) {
+                                    onPublishWithStickers(uri, caption, locationLabel, music, pollQ, pollOpts)
+                                } else {
+                                    onPublish(uri, caption, locationLabel)
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .width(156.dp)
                             .testTag("story_publish_button")

@@ -59,7 +59,9 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.StarBorder
 import com.example.ui.components.VybGlassAlertDialog
@@ -127,7 +129,10 @@ internal fun SpotlightQuickActionsCard(
     canCopyText: Boolean,
     canForward: Boolean = false,
     isStarred: Boolean = false,
+    isPinned: Boolean = false,
     onToggleStar: (() -> Unit)? = null,
+    onTogglePin: (() -> Unit)? = null,
+    onTranslate: (() -> Unit)? = null,
     onReply: () -> Unit,
     onForward: () -> Unit = {},
     onCopy: () -> Unit,
@@ -195,6 +200,26 @@ internal fun SpotlightQuickActionsCard(
                     tint = neutralIconTint,
                     testTag = "menu_action_copy",
                     onClick = onCopy
+                )
+            }
+            if (onTranslate != null) {
+                FloatingMenuActionRow(
+                    icon = Icons.Filled.Translate,
+                    title = "Traducir con IA",
+                    subtitle = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "menu_action_translate",
+                    onClick = onTranslate
+                )
+            }
+            if (onTogglePin != null) {
+                FloatingMenuActionRow(
+                    icon = Icons.Filled.PushPin,
+                    title = if (isPinned) "Desfijar mensaje" else "Fijar en el chat",
+                    subtitle = null,
+                    tint = if (isPinned) MaterialTheme.colorScheme.primary else neutralIconTint,
+                    testTag = "menu_action_pin",
+                    onClick = onTogglePin
                 )
             }
             if (onToggleStar != null) {

@@ -49,9 +49,11 @@ class OfflineMessageOutboxStore(
     fun loadAll(): List<QueuedTextMessage> = synchronized(lock) {
         if (!storageFile.exists()) return emptyList()
         return runCatching {
-            val raw = storageFile.readText()
-            if (raw.isBlank()) emptyList()
-            else json.decodeFromString<List<QueuedTextMessage>>(raw)
+            val rawStored = storageFile.readText()
+            if (rawStored.isBlank()) return@runCatching emptyList()
+            val decrypted = VybCryptoVault.decryptLocalString(rawStored)
+            if (decrypted.isBlank()) emptyList()
+            else json.decodeFromString<List<QueuedTextMessage>>(decrypted)
                 .sortedBy { it.createdAtMillis }
         }.getOrDefault(emptyList())
     }
@@ -60,12 +62,19 @@ class OfflineMessageOutboxStore(
         runCatching {
             storageFile.parentFile?.mkdirs()
             val encoded = json.encodeToString(items.sortedBy { it.createdAtMillis })
+            val secured = VybCryptoVault.encryptLocalString(encoded)
             val tmpFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
-            tmpFile.writeText(encoded)
+            tmpFile.writeText(secured)
             if (!tmpFile.renameTo(storageFile)) {
-                storageFile.writeText(encoded)
+                storageFile.writeText(secured)
                 tmpFile.delete()
             }
+        }
+    }
+
+    fun clearAll() = synchronized(lock) {
+        runCatching {
+            if (storageFile.exists()) storageFile.delete()
         }
     }
 

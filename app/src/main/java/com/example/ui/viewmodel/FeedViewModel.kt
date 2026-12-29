@@ -576,6 +576,9 @@ class FeedViewModel(
         mediaUri: Uri,
         caption: String,
         locationLabel: String,
+        musicTrackLabel: String? = null,
+        pollQuestion: String? = null,
+        pollOptions: List<String>? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -603,7 +606,10 @@ class FeedViewModel(
                 media = payload,
                 caption = caption,
                 locationLabel = locationLabel,
-                onProgress = { p -> _uploadProgress.value = (0.52f + p * 0.46f).coerceIn(0.52f, 0.99f) }
+                onProgress = { p -> _uploadProgress.value = (0.52f + p * 0.46f).coerceIn(0.52f, 0.99f) },
+                musicTrackLabel = musicTrackLabel,
+                pollQuestion = pollQuestion,
+                pollOptions = pollOptions
             )
             _uploadProgress.value = null
             _uploadStageLabel.value = null
@@ -613,6 +619,15 @@ class FeedViewModel(
                 onSuccess()
             } else {
                 _publishError.value = result.exceptionOrNull()?.localizedMessage ?: "Error al subir historia."
+            }
+        }
+    }
+
+    fun voteStoryPoll(story: Story, optionIndex: Int) {
+        viewModelScope.launch {
+            val res = feedRepository.voteStoryPoll(story, optionIndex)
+            if (res.isFailure) {
+                _actionError.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo registrar tu voto."
             }
         }
     }

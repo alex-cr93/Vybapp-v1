@@ -205,7 +205,7 @@ object NotificationHelper {
                         vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
                         setShowBadge(true)
                         if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
-                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     },
                     NotificationChannel(
                         CHANNEL_BUZZ,
@@ -218,7 +218,7 @@ object NotificationHelper {
                         vibrationPattern = longArrayOf(0L, 260L, 80L, 260L, 80L, 320L)
                         setShowBadge(true)
                         if (defaultSound != null) setSound(defaultSound, msgAudioAttrs)
-                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     },
                     NotificationChannel(
                         CHANNEL_CALL,
@@ -449,15 +449,36 @@ object NotificationHelper {
         senderAvatarBitmap: Bitmap? = null,
         senderName: String? = null,
         senderUid: String? = null,
-        isGroupConversation: Boolean = false
+        isGroupConversation: Boolean = false,
+        redactPreview: Boolean = false
     ) {
         if (!hasNotificationPermission(context)) return
 
         ensureChannels(context)
-        val resolvedPeerName = senderName?.takeIf { it.isNotBlank() }
-            ?: title.ifBlank { "Contacto VYB" }
-        val resolvedAvatarBitmap = senderAvatarBitmap
-            ?: NotificationAvatarLoader.createInitialsAvatarBitmap(resolvedPeerName)
+        val shouldRedact = redactPreview && channelType != "call"
+        val effectiveTitle = if (shouldRedact) "VYB" else title
+        val effectiveBody = if (shouldRedact) {
+            when (channelType) {
+                "buzz" -> "Nuevo bip protegido"
+                "sinpe" -> "Actualización protegida"
+                "request" -> "Nueva solicitud protegida"
+                else -> "Nuevo mensaje protegido"
+            }
+        } else {
+            body
+        }
+        val resolvedPeerName = if (shouldRedact) {
+            "VYB"
+        } else {
+            senderName?.takeIf { it.isNotBlank() }
+                ?: effectiveTitle.ifBlank { "Contacto VYB" }
+        }
+        val resolvedAvatarBitmap = if (shouldRedact) {
+            null
+        } else {
+            senderAvatarBitmap
+                ?: NotificationAvatarLoader.createInitialsAvatarBitmap(resolvedPeerName)
+        }
         val channelId = when (channelType) {
             "call" -> CHANNEL_CALL
             "sinpe" -> CHANNEL_SINPE
@@ -472,7 +493,7 @@ object NotificationHelper {
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (!targetChatId.isNullOrBlank()) {
+            if (!shouldRedact && !targetChatId.isNullOrBlank()) {
                 putExtra(EXTRA_TARGET_CHAT_ID, targetChatId)
             }
             if (openRequestsTab) {
@@ -497,15 +518,32 @@ object NotificationHelper {
         } else {
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         }
+        val publicLockscreenVersion = if (!isIncomingCall) {
+            NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_vyb)
+                .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
+                .setContentTitle("VYB")
+                .setContentText("Nuevo mensaje protegido")
+                .setNumber(unreadCount.coerceAtLeast(1))
+                .build()
+        } else {
+            null
+        }
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_vyb)
-            .setLargeIcon(resolvedAvatarBitmap)
+            .apply {
+                if (resolvedAvatarBitmap != null) setLargeIcon(resolvedAvatarBitmap)
+                if (publicLockscreenVersion != null) setPublicVersion(publicLockscreenVersion)
+            }
             .setColor(ContextCompat.getColor(context, R.color.vyb_brand_accent))
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(effectiveTitle)
+            .setContentText(effectiveBody)
             .setCategory(category)
             .setPriority(if (isIncomingCall) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(
+                if (isIncomingCall) NotificationCompat.VISIBILITY_PUBLIC
+                else NotificationCompat.VISIBILITY_PRIVATE
+            )
             .setSound(alertSound)
             .setVibrate(
                 when (channelType) {
@@ -533,10 +571,11 @@ object NotificationHelper {
                 )
         }
 
-        val supportsQuickReply = !targetChatId.isNullOrBlank() &&
+        val supportsQuickReply = !shouldRedact &&
+            !targetChatId.isNullOrBlank() &&
             (channelType == "chat" || channelType == "sinpe" || channelType == "buzz")
 
-        if (supportsQuickReply) {
+        if (supportsQuickReply && resolvedAvatarBitmap != null) {
             val chatId = targetChatId!!
             val mePerson = Person.Builder().setName("Tú").build()
             val peerIcon = IconCompat.createWithBitmap(resolvedAvatarBitmap)
@@ -549,10 +588,10 @@ object NotificationHelper {
                 .build()
             val messagingStyle = NotificationCompat.MessagingStyle(mePerson)
             messagingStyle.isGroupConversation = isGroupConversation
-            if (isGroupConversation && title.isNotBlank()) {
-                messagingStyle.conversationTitle = title
+            if (isGroupConversation && effectiveTitle.isNotBlank()) {
+                messagingStyle.conversationTitle = effectiveTitle
             }
-            messagingStyle.addMessage(body, System.currentTimeMillis(), peerPerson)
+            messagingStyle.addMessage(effectiveBody, System.currentTimeMillis(), peerPerson)
             builder.setStyle(messagingStyle)
 
             val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
@@ -563,8 +602,8 @@ object NotificationHelper {
                 action = ACTION_DIRECT_REPLY
                 putExtra(EXTRA_TARGET_CHAT_ID, chatId)
                 putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-                putExtra(EXTRA_CHAT_TITLE, title)
-                putExtra(EXTRA_ORIGINAL_BODY, body)
+                putExtra(EXTRA_CHAT_TITLE, effectiveTitle)
+                putExtra(EXTRA_ORIGINAL_BODY, effectiveBody)
                 if (!senderUid.isNullOrBlank()) {
                     putExtra(EXTRA_SENDER_UID, senderUid)
                 }
@@ -593,7 +632,7 @@ object NotificationHelper {
 
             builder.addAction(replyAction)
         } else {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(effectiveBody))
         }
 
         val chatTag = targetChatId?.takeIf { it.isNotBlank() }?.let { "chat_$it" }

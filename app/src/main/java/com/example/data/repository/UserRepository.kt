@@ -2036,6 +2036,89 @@ class UserRepository(
         }
     }
 
+    suspend fun syncMutedChatIds(mutedIds: Set<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val bounded = mutedIds.filter { it.isNotBlank() }.distinct().take(200)
+            db.collection("users_private").document(uid)
+                .update(
+                    mapOf(
+                        "mutedChatIds" to bounded,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncArchivedChatIds(archivedIds: Set<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val bounded = archivedIds.filter { it.isNotBlank() }.distinct().take(200)
+            db.collection("users_private").document(uid)
+                .update(
+                    mapOf(
+                        "archivedChatIds" to bounded,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncLockedChatIds(lockedIds: Set<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            val bounded = lockedIds.filter { it.isNotBlank() }.distinct().take(200)
+            db.collection("users_private").document(uid)
+                .update(
+                    mapOf(
+                        "lockedChatIds" to bounded,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncHideNotificationPreviews(hide: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            db.collection("users_private").document(uid)
+                .update(
+                    mapOf(
+                        "hideNotificationPreviews" to hide,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private val DIACRITICS_REGEX = Regex("\\p{Mn}+")
         private val PHONE_KEY_REGEX = Regex("^[0-9]{8,15}$")

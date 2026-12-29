@@ -65,6 +65,9 @@ class VybBackgroundNotificationWorker(
                 NotificationHelper.updateLauncherBadgeCount(applicationContext, 0)
             }
 
+            val hidePreviews = runCatching { prefs.getHideNotificationPreviews() }.getOrDefault(false)
+            val lockedChatIds = runCatching { prefs.getLockedChatIds() }.getOrDefault(emptySet())
+
             chatsList.forEach { chat ->
                 val unread = chat.unreadCounts[uid] ?: 0L
                 val tsMillis = chat.lastMessageAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
@@ -84,6 +87,7 @@ class VybBackgroundNotificationWorker(
                     if (allowed) {
                         val eventKey = "msg_${chat.id}_$tsMillis"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
+                            val shouldRedact = hidePreviews || chat.id in lockedChatIds
                             val title = ChatViewModel.resolveChatDisplayTitle(chat, uid)
                             val isGroup = chat.chatType == "group"
                             val senderUid = chat.lastMessageSenderId
@@ -93,12 +97,16 @@ class VybBackgroundNotificationWorker(
                             val senderAvatarUrl = senderUid?.let { chat.participantAvatars[it] }
                                 ?.takeIf { it.isNotBlank() }
                                 ?: ChatViewModel.resolvePeerAvatar(chat, uid)
-                            val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                                context = applicationContext,
-                                avatarUrl = senderAvatarUrl,
-                                displayName = senderDisplayName,
-                                senderUid = senderUid
-                            )
+                            val avatarBitmap = if (shouldRedact) {
+                                null
+                            } else {
+                                NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                    context = applicationContext,
+                                    avatarUrl = senderAvatarUrl,
+                                    displayName = senderDisplayName,
+                                    senderUid = senderUid
+                                )
+                            }
                             val body = when {
                                 isBuzz -> "$title te envió un bip"
                                 else -> chat.lastMessageText.ifBlank { "Tienes un mensaje nuevo" }
@@ -118,7 +126,8 @@ class VybBackgroundNotificationWorker(
                                 senderAvatarBitmap = avatarBitmap,
                                 senderName = senderDisplayName,
                                 senderUid = senderUid,
-                                isGroupConversation = isGroup
+                                isGroupConversation = isGroup,
+                                redactPreview = shouldRedact
                             )
                         }
                     }

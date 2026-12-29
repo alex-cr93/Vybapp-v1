@@ -396,6 +396,10 @@ fun ProfileScreen(
                 onUpdateLiveLocationPrivacy = { scope, durationMin, showDistance ->
                     profileViewModel.updateLiveLocationPrivacy(scope, durationMin, showDistance)
                 },
+                isAccountVerified = isAccountVerified,
+                onSyncHideNotificationPreviews = { hide ->
+                    profileViewModel.setHideNotificationPreviews(hide)
+                },
                 blockedProfiles = blockedProfiles,
                 blockedPhones = blockedPhones,
                 onUnblockUser = { profileViewModel.unblockUser(it) },

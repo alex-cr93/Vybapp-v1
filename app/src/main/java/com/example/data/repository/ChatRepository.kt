@@ -1157,7 +1157,8 @@ class ChatRepository(
         sender: PublicUser,
         text: String,
         bombDurationSec: Int? = null,
-        unlockConfig: MessageUnlockConfig? = null
+        unlockConfig: MessageUnlockConfig? = null,
+        replyToMessage: ChatMessage? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         return try {
@@ -1165,6 +1166,9 @@ class ChatRepository(
             require(clean.isNotBlank()) { "El mensaje no puede estar vacío." }
             val safeBomb = bombDurationSec?.takeIf { it > 0 }?.coerceIn(1, 3600)
             val effectiveUnlock = unlockConfig?.takeIf { it.type != MessageUnlockType.NONE }?.copy(isUnlocked = false)
+            val disappearingSec = chat.disappearingDurationSec.takeIf {
+                it in setOf(86_400L, 604_800L, 7_776_000L)
+            }
             val msgData = buildMap<String, Any?> {
                 put("chatId", chat.id)
                 put("participantUids", chat.participantUids)
@@ -1174,6 +1178,16 @@ class ChatRepository(
                 put("text", clean)
                 if (safeBomb != null) put("bombDurationSec", safeBomb.toLong())
                 if (effectiveUnlock != null) put("unlockConfig", effectiveUnlock.toFirestoreMap())
+                if (disappearingSec != null) {
+                    put("expiresAt", Timestamp(java.util.Date(System.currentTimeMillis() + disappearingSec * 1000L)))
+                }
+                if (replyToMessage != null && replyToMessage.id.isNotBlank()) {
+                    put("replyToMessageId", replyToMessage.id.take(128))
+                    put("replyToSenderName", replyToMessage.senderName.trim().ifBlank { "Contacto" }.take(60))
+                    val replySnippet = buildReplyPreviewSnippet(replyToMessage)
+                    put("replyToPreview", replySnippet.take(240))
+                    put("replyToType", replyToMessage.messageType.take(30))
+                }
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
@@ -1191,6 +1205,25 @@ class ChatRepository(
             handleFirestoreError(e, OperationType.CREATE, "chats/${chat.id}/messages")
             Result.failure(e)
         }
+    }
+
+    private fun buildReplyPreviewSnippet(target: ChatMessage): String {
+        if (target.deletedForEveryone == true) return "Mensaje eliminado"
+        val cleanText = target.text.trim()
+        return when (target.messageType) {
+            "media" -> when (target.mediaType) {
+                "audio" -> "🎤 Nota de voz"
+                "video" -> if (cleanText.isNotBlank()) "🎬 $cleanText" else "🎬 Video"
+                else -> if (cleanText.isNotBlank()) "📷 $cleanText" else "📷 Foto"
+            }
+            "sinpe" -> "💸 SINPE ₡${target.sinpeAmount ?: 0}"
+            "bill_split" -> "🧾 ${target.billSplitTitle ?: "Cuenta dividida"}"
+            "poll" -> "📊 ${target.pollQuestion ?: "Encuesta"}"
+            "location" -> "📍 ${target.locationLabel ?: "Ubicación"}"
+            "document" -> "📄 ${target.documentName ?: "Documento"}"
+            "contact" -> "👤 ${target.sharedContactName ?: "Contacto"}"
+            else -> cleanText.ifBlank { "Mensaje" }
+        }.take(240)
     }
 
     /**
@@ -2782,5 +2815,122 @@ class ChatRepository(
             handleFirestoreError(e, OperationType.DELETE, "users/$cleanUid/starred_messages/$cleanMsgId")
             Result.failure(e)
         }
+    }
+
+    suspend fun pinMessage(chatId: String, message: ChatMessage): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (chatId.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Mensaje inválido para fijar."))
+        }
+        return try {
+            val preview = buildReplyPreviewSnippet(message).take(200)
+            val senderName = message.senderName.trim().ifBlank { "Contacto" }.take(60)
+            db.collection("chats").document(chatId)
+                .update(
+                    mapOf(
+                        "pinnedMessageId" to message.id.take(128),
+                        "pinnedMessagePreview" to preview,
+                        "pinnedMessageSenderName" to senderName,
+                        "pinnedByUid" to uid,
+                        "pinnedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unpinMessage(chatId: String): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (chatId.isBlank()) return Result.failure(IllegalArgumentException("Chat inválido."))
+        return try {
+            db.collection("chats").document(chatId)
+                .update(
+                    mapOf(
+                        "pinnedMessageId" to FieldValue.delete(),
+                        "pinnedMessagePreview" to FieldValue.delete(),
+                        "pinnedMessageSenderName" to FieldValue.delete(),
+                        "pinnedByUid" to FieldValue.delete(),
+                        "pinnedAt" to FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setDisappearingDuration(chatId: String, durationSec: Long): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val safeDuration = if (durationSec in setOf(0L, 86_400L, 604_800L, 7_776_000L)) durationSec else 0L
+        return try {
+            db.collection("chats").document(chatId)
+                .update(
+                    mapOf(
+                        "disappearingDurationSec" to safeDuration,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupControls(
+        chatId: String,
+        groupDescription: String? = null,
+        onlyAdminsCanSend: Boolean? = null,
+        adminUids: List<String>? = null,
+        inviteCode: String? = null
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        if (chatId.isBlank()) return Result.failure(IllegalArgumentException("Chat inválido."))
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (groupDescription != null) {
+                updates["groupDescription"] = groupDescription.trim().take(300)
+            }
+            if (onlyAdminsCanSend != null) {
+                updates["onlyAdminsCanSend"] = onlyAdminsCanSend
+            }
+            if (adminUids != null) {
+                updates["adminUids"] = adminUids.filter { it.isNotBlank() }.distinct().take(50)
+            }
+            if (inviteCode != null) {
+                updates["inviteCode"] = inviteCode.trim().take(32)
+            }
+            db.collection("chats").document(chatId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    fun generateGroupInviteCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val part1 = (1..4).map { alphabet.random() }.joinToString("")
+        val part2 = (1..4).map { alphabet.random() }.joinToString("")
+        return "VYB-$part1-$part2"
     }
 }

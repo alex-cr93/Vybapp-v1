@@ -130,6 +130,10 @@ service cloud.firestore {
              (!('chatWallpaperPreset' in data) || (data.chatWallpaperPreset is string && data.chatWallpaperPreset.size() <= 40)) &&
              (!('chatWallpaperUrl' in data) || (data.chatWallpaperUrl is string && data.chatWallpaperUrl.size() <= 300000)) &&
              (!('closeCircleUids' in data) || isBoundedStringList(data.closeCircleUids, 49)) &&
+             (!('mutedChatIds' in data) || isBoundedStringList(data.mutedChatIds, 200)) &&
+             (!('archivedChatIds' in data) || isBoundedStringList(data.archivedChatIds, 200)) &&
+             (!('lockedChatIds' in data) || isBoundedStringList(data.lockedChatIds, 200)) &&
+             (!('hideNotificationPreviews' in data) || data.hideNotificationPreviews is bool) &&
              data.readReceipts is bool &&
              data.showOnlineStatus is bool &&
              data.soundEnabled is bool &&
@@ -167,7 +171,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'closeCircleUids', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'closeCircleUids', 'mutedChatIds', 'archivedChatIds', 'lockedChatIds', 'hideNotificationPreviews', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('buzzDailyCount' in incoming()) || incoming().buzzDailyCount == 0) &&
                        isValidPrivateUser(incoming());
       allow update: if isSignedIn() &&
@@ -177,7 +181,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidPrivateUser(incoming()) &&
                        isValidDailyBuzzUpdate() &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'closeCircleUids', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'phoneNumber', 'linkedProviders', 'sinpeBank', 'sinpeVisibility', 'blockedUids', 'blockedPhones', 'liveLocationScope', 'liveLocationDurationMin', 'liveLocationShowDistance', 'fcmToken', 'hasPasswordAuth', 'authEmail', 'buzzDailyDate', 'buzzDailyCount', 'savedPostIds', 'lastSeenVisibility', 'onlineStatusVisibility', 'storiesVisibility', 'chatWallpaperPreset', 'chatWallpaperUrl', 'closeCircleUids', 'mutedChatIds', 'archivedChatIds', 'lockedChatIds', 'hideNotificationPreviews', 'readReceipts', 'showOnlineStatus', 'soundEnabled', 'callAlertsEnabled', 'sinpeAlertsEnabled', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -389,6 +393,10 @@ service cloud.firestore {
              (!('mediaPreviewData' in data) || (data.mediaPreviewData is string && data.mediaPreviewData.size() <= 300000)) &&
              (!('caption' in data) || (data.caption is string && data.caption.size() <= 300)) &&
              (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 100)) &&
+             (!('musicTrackLabel' in data) || (data.musicTrackLabel is string && data.musicTrackLabel.size() <= 120)) &&
+             (!('pollQuestion' in data) || (data.pollQuestion is string && data.pollQuestion.size() >= 1 && data.pollQuestion.size() <= 160)) &&
+             (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() >= 2 && data.pollOptions.size() <= 4 && data.pollOptions[0] is string)) &&
+             (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.keys().hasOnly(['0', '1', '2', '3']))) &&
              isBoundedStringList(data.viewerUids, 500) &&
              data.active is bool &&
              data.expiresAt is timestamp &&
@@ -402,7 +410,7 @@ service cloud.firestore {
                        isValidId(storyId) &&
                        incoming().authorId == request.auth.uid &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'authorUsername', 'authorVerified', 'mediaType', 'viewerUids', 'active', 'expiresAt', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'authorVerified', 'mediaType', 'mediaId', 'mediaPreviewData', 'caption', 'locationLabel', 'viewerUids', 'active', 'expiresAt', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'authorVerified', 'mediaType', 'mediaId', 'mediaPreviewData', 'caption', 'locationLabel', 'musicTrackLabel', 'pollQuestion', 'pollOptions', 'pollVotes', 'viewerUids', 'active', 'expiresAt', 'createdAt']) &&
                        isValidStory(incoming());
       allow update: if isSignedIn() &&
                        isValidId(storyId) &&
@@ -411,14 +419,18 @@ service cloud.firestore {
                        incoming().expiresAt == existing().expiresAt &&
                        isValidStory(incoming()) && (
                          (existing().authorId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'active']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'locationLabel', 'musicTrackLabel', 'active']) &&
                           (!('caption' in incoming().diff(existing()).affectedKeys()) ||
                            request.time <= existing().createdAt + duration.value(60, 'm'))) ||
                          (isAuthorOrContact(existing().authorId) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
                           incoming().viewerUids.hasAll(existing().viewerUids) &&
                           request.auth.uid in incoming().viewerUids &&
-                          incoming().viewerUids.size() <= existing().viewerUids.size() + 1)
+                          incoming().viewerUids.size() <= existing().viewerUids.size() + 1) ||
+                         (isAuthorOrContact(existing().authorId) &&
+                          ('pollOptions' in existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['pollVotes']) &&
+                          isValidPollVotesUpdate(existing().get('pollVotes', {}), incoming().get('pollVotes', {}), request.auth.uid))
                        );
       allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
     }
@@ -549,6 +561,16 @@ service cloud.firestore {
              (!('participantAvatars' in data) || data.participantAvatars is map) &&
              data.chatType in ['direct', 'group'] &&
              (!('title' in data) || (data.title is string && data.title.size() <= 80)) &&
+             (!('groupDescription' in data) || (data.groupDescription is string && data.groupDescription.size() <= 300)) &&
+             (!('adminUids' in data) || isBoundedStringList(data.adminUids, 50)) &&
+             (!('onlyAdminsCanSend' in data) || data.onlyAdminsCanSend is bool) &&
+             (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 32)) &&
+             (!('disappearingDurationSec' in data) || (data.disappearingDurationSec is int && data.disappearingDurationSec in [0, 86400, 604800, 7776000])) &&
+             (!('pinnedMessageId' in data) || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
+             (!('pinnedMessagePreview' in data) || (data.pinnedMessagePreview is string && data.pinnedMessagePreview.size() <= 200)) &&
+             (!('pinnedMessageSenderName' in data) || (data.pinnedMessageSenderName is string && data.pinnedMessageSenderName.size() <= 60)) &&
+             (!('pinnedByUid' in data) || (data.pinnedByUid is string && data.pinnedByUid.size() <= 128)) &&
+             (!('pinnedAt' in data) || isValidTimestamp(data.pinnedAt)) &&
              data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
              (!('lastMessageSenderId' in data) || (data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128)) &&
              data.unreadCounts is map &&
@@ -565,6 +587,11 @@ service cloud.firestore {
              isValidTimestamp(data.lastMessageAt) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isChatGroupAdmin(chatData, uid) {
+      return chatData.createdBy == uid ||
+             ('adminUids' in chatData && chatData.adminUids is list && uid in chatData.adminUids);
     }
 
     function isValidLiveLocationUidsUpdate() {
@@ -595,7 +622,7 @@ service cloud.firestore {
              newSet.size() == request.resource.data.participantUids.size() && (
                newSet.hasAll(oldSet) ||
                (oldSet.hasAll(newSet) && oldSet.difference(newSet).hasOnly([request.auth.uid])) ||
-               resource.data.createdBy == request.auth.uid
+               isChatGroupAdmin(resource.data, request.auth.uid)
              );
     }
 
@@ -644,13 +671,23 @@ service cloud.firestore {
     function canUpdateChat() {
       let cur = request.resource.data;
       let changed = cur.diff(resource.data).affectedKeys();
-      return changed.hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'typingStatus', 'typingUpdatedAt', 'title', 'participantUids', 'participantNames', 'participantAvatars', 'updatedAt']) &&
+      return changed.hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'typingStatus', 'typingUpdatedAt', 'title', 'groupDescription', 'adminUids', 'onlyAdminsCanSend', 'inviteCode', 'disappearingDurationSec', 'pinnedMessageId', 'pinnedMessagePreview', 'pinnedMessageSenderName', 'pinnedByUid', 'pinnedAt', 'participantUids', 'participantNames', 'participantAvatars', 'updatedAt']) &&
              isValidTimestamp(cur.updatedAt) &&
              (!('lastMessageText' in changed) || (cur.lastMessageText is string && cur.lastMessageText.size() <= 300)) &&
              (!('lastMessageSenderId' in changed) || (cur.lastMessageSenderId is string && cur.lastMessageSenderId.size() <= 128)) &&
              (!('lastMessageAt' in changed) || isValidTimestamp(cur.lastMessageAt)) &&
              (!('unreadCounts' in changed) || cur.unreadCounts is map) &&
              (!('title' in changed) || (cur.title is string && cur.title.size() <= 80)) &&
+             (!('groupDescription' in changed) || (cur.groupDescription is string && cur.groupDescription.size() <= 300 && isChatGroupAdmin(resource.data, request.auth.uid))) &&
+             (!('adminUids' in changed) || (isBoundedStringList(cur.adminUids, 50) && isChatGroupAdmin(resource.data, request.auth.uid))) &&
+             (!('onlyAdminsCanSend' in changed) || (cur.onlyAdminsCanSend is bool && isChatGroupAdmin(resource.data, request.auth.uid))) &&
+             (!('inviteCode' in changed) || (cur.inviteCode is string && cur.inviteCode.size() <= 32 && isChatGroupAdmin(resource.data, request.auth.uid))) &&
+             (!('disappearingDurationSec' in changed) || (cur.disappearingDurationSec is int && cur.disappearingDurationSec in [0, 86400, 604800, 7776000])) &&
+             (!('pinnedMessageId' in changed) || !('pinnedMessageId' in cur) || (cur.pinnedMessageId is string && cur.pinnedMessageId.size() <= 128)) &&
+             (!('pinnedMessagePreview' in changed) || !('pinnedMessagePreview' in cur) || (cur.pinnedMessagePreview is string && cur.pinnedMessagePreview.size() <= 200)) &&
+             (!('pinnedMessageSenderName' in changed) || !('pinnedMessageSenderName' in cur) || (cur.pinnedMessageSenderName is string && cur.pinnedMessageSenderName.size() <= 60)) &&
+             (!('pinnedByUid' in changed) || !('pinnedByUid' in cur) || (cur.pinnedByUid is string && cur.pinnedByUid == request.auth.uid)) &&
+             (!('pinnedAt' in changed) || !('pinnedAt' in cur) || isValidTimestamp(cur.pinnedAt)) &&
              (!('participantNames' in changed) || cur.participantNames is map) &&
              (!('participantAvatars' in changed) || cur.participantAvatars is map) &&
              (!(('buzzCounts' in changed) || ('buzzDates' in changed)) || isValidBuzzCountsUpdate('buzzCounts' in changed, 'buzzDates' in changed)) &&
@@ -673,7 +710,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().participantUids &&
                        incoming().participantUids.size() >= 2 &&
                        incoming().keys().hasAll(['participantUids', 'participantNames', 'chatType', 'lastMessageText', 'unreadCounts', 'createdBy', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['participantUids', 'participantNames', 'participantAvatars', 'chatType', 'title', 'lastMessageText', 'lastMessageSenderId', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'typingStatus', 'typingUpdatedAt', 'createdBy', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantUids', 'participantNames', 'participantAvatars', 'chatType', 'title', 'groupDescription', 'adminUids', 'onlyAdminsCanSend', 'inviteCode', 'disappearingDurationSec', 'pinnedMessageId', 'pinnedMessagePreview', 'pinnedMessageSenderName', 'pinnedByUid', 'pinnedAt', 'lastMessageText', 'lastMessageSenderId', 'unreadCounts', 'lastDeliveredAt', 'lastReadAt', 'buzzCounts', 'buzzDates', 'hiddenForUids', 'clearedBeforeAt', 'liveLocationUids', 'typingStatus', 'typingUpdatedAt', 'createdBy', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
                        (!('buzzCounts' in incoming()) || incoming().buzzCounts.size() == 0) &&
                        (!('buzzDates' in incoming()) || incoming().buzzDates.size() == 0) &&
                        (!('hiddenForUids' in incoming()) || incoming().hiddenForUids.size() == 0) &&
@@ -791,6 +828,11 @@ service cloud.firestore {
              (!('forwarded' in data) || data.forwarded is bool) &&
              (!('bombDurationSec' in data) || (data.bombDurationSec is int && data.bombDurationSec >= 1 && data.bombDurationSec <= 3600)) &&
              (!('bombTriggeredAt' in data) || isValidTimestamp(data.bombTriggeredAt)) &&
+             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+             (!('replyToMessageId' in data) || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
+             (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
+             (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 240)) &&
+             (!('replyToType' in data) || (data.replyToType is string && data.replyToType.size() <= 30)) &&
              (!('unlockConfig' in data) || isValidUnlockConfig(data.unlockConfig)) &&
              (!('reactions' in data) || isValidReactionsMap(data.reactions)) &&
              (!('deliveredTo' in data) || isBoundedStringList(data.deliveredTo, 50)) &&
@@ -959,7 +1001,7 @@ service cloud.firestore {
                        incoming().chatId == chatId &&
                        request.auth.uid in incoming().participantUids &&
                        incoming().keys().hasAll(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'forwarded', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'unlockConfig', 'reactions', 'deliveredTo', 'readBy', 'buzzProcessedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'participantUids', 'senderId', 'senderName', 'messageType', 'text', 'forwarded', 'mediaId', 'mediaType', 'mediaPreviewData', 'mediaAspectRatio', 'audioDurationSec', 'documentName', 'documentMimeType', 'documentSizeBytes', 'locationLat', 'locationLng', 'locationLabel', 'sharedContactUid', 'sharedContactName', 'sharedContactUsername', 'sharedContactAvatarUrl', 'pollQuestion', 'pollOptions', 'pollVotes', 'sinpeAmount', 'sinpePerPerson', 'sinpeReason', 'sinpeRecipientUid', 'sinpeRecipientName', 'sinpeRecipientPhone', 'sinpeRecipientBank', 'sinpeSplitCount', 'sinpeStatus', 'sinpePaidByUids', 'billSplitTotal', 'billSplitPerPerson', 'billSplitTitle', 'billSplitIncludeService', 'billSplitServiceAmount', 'billSplitItems', 'billSplitCount', 'billSplitStatus', 'billSplitSettledUids', 'billSplitReceiptPreview', 'aiSummaryTopic', 'aiSummaryMain', 'aiSummaryDecisions', 'aiSummaryTasks', 'bombDurationSec', 'expiresAt', 'replyToMessageId', 'replyToSenderName', 'replyToPreview', 'replyToType', 'unlockConfig', 'reactions', 'deliveredTo', 'readBy', 'buzzProcessedBy', 'createdAt', 'updatedAt']) &&
                        (!('unlockConfig' in incoming()) || incoming().unlockConfig.isUnlocked == false) &&
                        (!('reactions' in incoming()) || isValidReactionsMap(incoming().reactions)) &&
                        (!('deliveredTo' in incoming()) || incoming().deliveredTo.hasOnly([request.auth.uid])) &&
@@ -967,7 +1009,9 @@ service cloud.firestore {
                        (!('buzzProcessedBy' in incoming()) || incoming().buzzProcessedBy.hasOnly([request.auth.uid])) &&
                        isValidChatMessage(incoming()) &&
                        exists(/databases/$(database)/documents/chats/$(chatId)) &&
-                       request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+                       request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids &&
+                       (get(/databases/$(database)/documents/chats/$(chatId)).data.get('onlyAdminsCanSend', false) != true ||
+                        isChatGroupAdmin(get(/databases/$(database)/documents/chats/$(chatId)).data, request.auth.uid));
       allow update: if hasImmutableMessageHeader(messageId) && (
         canUpdateMessageUnlockOrEdit() ||
         canUpdateMessageReceiptsOrBomb() ||
@@ -1377,6 +1421,49 @@ service cloud.firestore {
                           ))
                        );
       allow delete: if isSignedIn() && isValidId(memoryId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 11. /vyb_notes/{userId} (24h ephemeral status bubbles above Chats)
+    function isValidVybNote(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.authorUsername is string && data.authorUsername.size() >= 3 && data.authorUsername.size() <= 30 &&
+             (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 200000)) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 80 &&
+             (!('moodEmoji' in data) || (data.moodEmoji is string && data.moodEmoji.size() <= 16)) &&
+             (!('musicTrackLabel' in data) || (data.musicTrackLabel is string && data.musicTrackLabel.size() <= 100)) &&
+             (!('reactions' in data) || isValidReactionsMap(data.reactions)) &&
+             data.expiresAt is timestamp &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /vyb_notes/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (resource == null || isAuthorOrContact(userId));
+      allow list: if isSignedIn() && request.query.limit <= 60 && isAuthorOrContact(resource.data.userId);
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'authorName', 'authorUsername', 'text', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'text', 'moodEmoji', 'musicTrackLabel', 'reactions', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       isValidVybNote(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       isValidVybNote(incoming()) && (
+                         (request.auth.uid == userId &&
+                          incoming().keys().hasOnly(['userId', 'authorName', 'authorUsername', 'authorAvatarUrl', 'text', 'moodEmoji', 'musicTrackLabel', 'reactions', 'expiresAt', 'createdAt', 'updatedAt'])) ||
+                         (isAuthorOrContact(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+                          ('reactions' in incoming()) &&
+                          isValidReactionsUpdate(
+                            ('reactions' in existing() && existing().reactions is map) ? existing().reactions : {},
+                            incoming().reactions,
+                            request.auth.uid
+                          ))
+                       );
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
   }
 }

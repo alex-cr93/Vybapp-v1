@@ -458,9 +458,13 @@ private fun YouTubeEmbeddedWebPlayer(
                     loadWithOverviewMode = true
                     useWideViewPort = true
                     cacheMode = WebSettings.LOAD_DEFAULT
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     allowFileAccess = false
                     allowContentAccess = false
+                    setGeolocationEnabled(false)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        safeBrowsingEnabled = true
+                    }
                     // Remove Android WebView "; wv" token so YouTube serves the full mobile HTML5 player
                     userAgentString = userAgentString.replace("; wv", "")
                 }
@@ -498,8 +502,8 @@ private fun YouTubeEmbeddedWebPlayer(
                         if (!req.isForMainFrame) {
                             return !isAllowedYouTubeSubframeUrl(targetUrl)
                         }
-                        // Main-frame link tap (e.g. user tapped "Watch on YouTube") -> open externally
-                        if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+                        // Main-frame link tap (e.g. user tapped "Watch on YouTube") -> open externally (HTTPS only)
+                        if (targetUrl.startsWith("https://", ignoreCase = true)) {
                             if (targetUrl.startsWith(embedOrigin, ignoreCase = true) ||
                                 targetUrl.contains("youtube.com/embed/", ignoreCase = true) ||
                                 targetUrl.contains("youtube-nocookie.com/embed/", ignoreCase = true)

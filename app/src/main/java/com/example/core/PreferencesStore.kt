@@ -36,6 +36,14 @@ data class CustomStickerRecord(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
+@Serializable
+data class ChatFolderRecord(
+    val id: String,
+    val name: String,
+    val emoji: String = "📁",
+    val chatIds: Set<String> = emptySet()
+)
+
 private val stickerPrefsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 private val Context.vybDataStore: DataStore<Preferences> by preferencesDataStore(name = "vyb_preferences")
@@ -57,6 +65,8 @@ class PreferencesStore(private val context: Context) {
         val PERMISSION_DENIAL_COUNTS = stringPreferencesKey("permission_denial_counts")
         val PINNED_CHAT_IDS = stringSetPreferencesKey("pinned_chat_ids")
         val MUTED_CHAT_IDS = stringSetPreferencesKey("muted_chat_ids")
+        val ARCHIVED_CHAT_IDS = stringSetPreferencesKey("archived_chat_ids")
+        val CHAT_FOLDERS_JSON = stringPreferencesKey("chat_folders_json")
         val LAST_LOGIN_IDENTIFIER = stringPreferencesKey("last_login_identifier")
         val HIDDEN_MESSAGE_IDS = stringSetPreferencesKey("hidden_message_ids")
         val SOUND_ALERTS_ENABLED = booleanPreferencesKey("sound_alerts_enabled")
@@ -69,6 +79,17 @@ class PreferencesStore(private val context: Context) {
         val RECENT_EMOJIS = stringPreferencesKey("recent_emojis")
         val CUSTOM_STICKERS_JSON = stringPreferencesKey("custom_stickers_json")
         val USE_VYB_INTEGRATED_KEYBOARD = booleanPreferencesKey("use_vyb_integrated_keyboard")
+        // VYB Shield Security keys
+        val APP_LOCK_ENABLED = booleanPreferencesKey("vyb_app_lock_enabled")
+        val APP_LOCK_PIN_HASH = stringPreferencesKey("vyb_app_lock_pin_hash")
+        val APP_LOCK_PIN_SALT = stringPreferencesKey("vyb_app_lock_pin_salt")
+        val BIOMETRIC_UNLOCK_ENABLED = booleanPreferencesKey("vyb_biometric_unlock_enabled")
+        val APP_LOCK_TIMEOUT_SEC = longPreferencesKey("vyb_app_lock_timeout_sec")
+        val SCREENSHOT_PROTECTION_ENABLED = booleanPreferencesKey("vyb_screenshot_protection_enabled")
+        val HIDE_NOTIFICATION_PREVIEWS = booleanPreferencesKey("vyb_hide_notification_previews")
+        val LOCKED_CHAT_IDS = stringSetPreferencesKey("vyb_locked_chat_ids")
+        val PIN_FAILED_ATTEMPTS = intPreferencesKey("vyb_pin_failed_attempts")
+        val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("vyb_pin_lockout_until_ms")
     }
 
     private val safeData: Flow<Preferences> = context.vybDataStore.data.catch { exception ->
@@ -113,6 +134,17 @@ class PreferencesStore(private val context: Context) {
         prefs[Keys.MUTED_CHAT_IDS] ?: emptySet()
     }
 
+    val archivedChatIds: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[Keys.ARCHIVED_CHAT_IDS] ?: emptySet()
+    }
+
+    val chatFolders: Flow<List<ChatFolderRecord>> = safeData.map { prefs ->
+        val raw = prefs[Keys.CHAT_FOLDERS_JSON] ?: return@map emptyList()
+        runCatching {
+            stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw)
+        }.getOrElse { emptyList() }
+    }
+
     val lastLoginIdentifier: Flow<String?> = safeData.map { prefs ->
         prefs[Keys.LAST_LOGIN_IDENTIFIER]?.trim()?.takeIf { it.isNotBlank() }
     }
@@ -153,6 +185,50 @@ class PreferencesStore(private val context: Context) {
 
     val useVybIntegratedKeyboard: Flow<Boolean> = safeData.map { prefs ->
         prefs[Keys.USE_VYB_INTEGRATED_KEYBOARD] ?: true
+    }
+
+    val appLockEnabled: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.APP_LOCK_ENABLED] ?: false
+    }
+
+    val appLockPinHash: Flow<String?> = safeData.map { prefs ->
+        prefs[Keys.APP_LOCK_PIN_HASH]?.takeIf { it.isNotBlank() }
+    }
+
+    val appLockPinSalt: Flow<String?> = safeData.map { prefs ->
+        prefs[Keys.APP_LOCK_PIN_SALT]?.takeIf { it.isNotBlank() }
+    }
+
+    val hasConfiguredAppLockPin: Flow<Boolean> = safeData.map { prefs ->
+        !prefs[Keys.APP_LOCK_PIN_HASH].isNullOrBlank() && !prefs[Keys.APP_LOCK_PIN_SALT].isNullOrBlank()
+    }
+
+    val biometricUnlockEnabled: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.BIOMETRIC_UNLOCK_ENABLED] ?: true
+    }
+
+    val appLockTimeoutSec: Flow<Long> = safeData.map { prefs ->
+        (prefs[Keys.APP_LOCK_TIMEOUT_SEC] ?: 0L).coerceAtLeast(0L)
+    }
+
+    val screenshotProtectionEnabled: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.SCREENSHOT_PROTECTION_ENABLED] ?: false
+    }
+
+    val hideNotificationPreviews: Flow<Boolean> = safeData.map { prefs ->
+        prefs[Keys.HIDE_NOTIFICATION_PREVIEWS] ?: false
+    }
+
+    val lockedChatIds: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[Keys.LOCKED_CHAT_IDS] ?: emptySet()
+    }
+
+    val pinFailedAttempts: Flow<Int> = safeData.map { prefs ->
+        (prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0)
+    }
+
+    val pinLockoutUntilMs: Flow<Long> = safeData.map { prefs ->
+        (prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L).coerceAtLeast(0L)
     }
 
     val recentComposerMediaUris: Flow<List<String>> = safeData.map { prefs ->
@@ -464,6 +540,203 @@ class PreferencesStore(private val context: Context) {
     suspend fun setUseVybIntegratedKeyboard(enabled: Boolean) {
         context.vybDataStore.edit { prefs ->
             prefs[Keys.USE_VYB_INTEGRATED_KEYBOARD] = enabled
+        }
+    }
+
+    suspend fun toggleArchivedChat(chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        var nowArchived = false
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.ARCHIVED_CHAT_IDS] ?: emptySet()
+            if (chatId in current) {
+                prefs[Keys.ARCHIVED_CHAT_IDS] = current - chatId
+                nowArchived = false
+            } else {
+                prefs[Keys.ARCHIVED_CHAT_IDS] = current + chatId
+                nowArchived = true
+            }
+        }
+        return nowArchived
+    }
+
+    suspend fun setMutedChatIds(chatIds: Set<String>) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.MUTED_CHAT_IDS] = chatIds.filter { it.isNotBlank() }.take(200).toSet()
+        }
+    }
+
+    suspend fun setArchivedChatIds(chatIds: Set<String>) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.ARCHIVED_CHAT_IDS] = chatIds.filter { it.isNotBlank() }.take(200).toSet()
+        }
+    }
+
+    suspend fun getArchivedChatIds(): Set<String> {
+        return safeData.first()[Keys.ARCHIVED_CHAT_IDS] ?: emptySet()
+    }
+
+    suspend fun saveChatFolder(folder: ChatFolderRecord) {
+        val cleanName = folder.name.trim().take(24)
+        if (cleanName.isBlank()) return
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.CHAT_FOLDERS_JSON]
+                ?.let { raw ->
+                    runCatching { stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw) }
+                        .getOrNull()
+                }
+                .orEmpty()
+            val normalized = folder.copy(
+                name = cleanName,
+                emoji = folder.emoji.trim().ifBlank { "📁" }.take(8)
+            )
+            val updated = (current.filterNot { it.id == normalized.id } + normalized).take(12)
+            prefs[Keys.CHAT_FOLDERS_JSON] = stickerPrefsJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun toggleChatInFolder(folderId: String, chatId: String) {
+        if (folderId.isBlank() || chatId.isBlank()) return
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.CHAT_FOLDERS_JSON]
+                ?.let { raw ->
+                    runCatching { stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw) }
+                        .getOrNull()
+                }
+                .orEmpty()
+            val updated = current.map { folder ->
+                if (folder.id == folderId) {
+                    val nextIds = if (chatId in folder.chatIds) folder.chatIds - chatId else folder.chatIds + chatId
+                    folder.copy(chatIds = nextIds)
+                } else {
+                    folder
+                }
+            }
+            prefs[Keys.CHAT_FOLDERS_JSON] = stickerPrefsJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun deleteChatFolder(folderId: String) {
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.CHAT_FOLDERS_JSON]
+                ?.let { raw ->
+                    runCatching { stickerPrefsJson.decodeFromString<List<ChatFolderRecord>>(raw) }
+                        .getOrNull()
+                }
+                .orEmpty()
+            val updated = current.filterNot { it.id == folderId }
+            prefs[Keys.CHAT_FOLDERS_JSON] = stickerPrefsJson.encodeToString(updated)
+        }
+    }
+
+    // ---- VYB Shield Security Controls ----
+
+    suspend fun setAppLockPin(pin: String, enableBiometrics: Boolean? = null) {
+        val cleanPin = pin.trim()
+        require(cleanPin.length in 4..8 && cleanPin.all { it.isDigit() }) {
+            "El PIN debe tener entre 4 y 8 dígitos."
+        }
+        val salt = VybCryptoVault.generateSaltBase64()
+        val hash = VybCryptoVault.hashPinPbkdf2(cleanPin, salt)
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_PIN_SALT] = salt
+            prefs[Keys.APP_LOCK_PIN_HASH] = hash
+            prefs[Keys.APP_LOCK_ENABLED] = true
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+            if (enableBiometrics != null) {
+                prefs[Keys.BIOMETRIC_UNLOCK_ENABLED] = enableBiometrics
+            }
+        }
+    }
+
+    suspend fun disableAppLock() {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_ENABLED] = false
+            prefs.remove(Keys.APP_LOCK_PIN_HASH)
+            prefs.remove(Keys.APP_LOCK_PIN_SALT)
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
+    suspend fun verifyAppLockPin(candidatePin: String): Boolean {
+        val prefs = safeData.first()
+        val salt = prefs[Keys.APP_LOCK_PIN_SALT]
+        val hash = prefs[Keys.APP_LOCK_PIN_HASH]
+        return VybCryptoVault.verifyPinConstantTime(candidatePin, salt, hash)
+    }
+
+    suspend fun setBiometricUnlockEnabled(enabled: Boolean) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.BIOMETRIC_UNLOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAppLockTimeoutSec(seconds: Long) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_TIMEOUT_SEC] = seconds.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun setScreenshotProtectionEnabled(enabled: Boolean) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.SCREENSHOT_PROTECTION_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setHideNotificationPreviews(hide: Boolean) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.HIDE_NOTIFICATION_PREVIEWS] = hide
+        }
+    }
+
+    suspend fun getHideNotificationPreviews(): Boolean {
+        return safeData.first()[Keys.HIDE_NOTIFICATION_PREVIEWS] ?: false
+    }
+
+    suspend fun toggleLockedChat(chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        var nowLocked = false
+        context.vybDataStore.edit { prefs ->
+            val current = prefs[Keys.LOCKED_CHAT_IDS] ?: emptySet()
+            if (chatId in current) {
+                prefs[Keys.LOCKED_CHAT_IDS] = current - chatId
+                nowLocked = false
+            } else {
+                prefs[Keys.LOCKED_CHAT_IDS] = (current + chatId).take(200).toSet()
+                nowLocked = true
+            }
+        }
+        return nowLocked
+    }
+
+    suspend fun setLockedChatIds(chatIds: Set<String>) {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.LOCKED_CHAT_IDS] = chatIds.filter { it.isNotBlank() }.take(200).toSet()
+        }
+    }
+
+    suspend fun getLockedChatIds(): Set<String> {
+        return safeData.first()[Keys.LOCKED_CHAT_IDS] ?: emptySet()
+    }
+
+    suspend fun recordPinFailure(nowMs: Long = System.currentTimeMillis()): Pair<Int, Long> {
+        var attempts = 1
+        var lockoutUntil = 0L
+        context.vybDataStore.edit { prefs ->
+            attempts = (prefs[Keys.PIN_FAILED_ATTEMPTS] ?: 0) + 1
+            val lockoutDuration = VybSecurityManager.computeLockoutDurationMs(attempts)
+            lockoutUntil = if (lockoutDuration > 0L) nowMs + lockoutDuration else 0L
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = attempts
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = lockoutUntil
+        }
+        return attempts to lockoutUntil
+    }
+
+    suspend fun resetPinFailures() {
+        context.vybDataStore.edit { prefs ->
+            prefs[Keys.PIN_FAILED_ATTEMPTS] = 0
+            prefs[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
         }
     }
 }

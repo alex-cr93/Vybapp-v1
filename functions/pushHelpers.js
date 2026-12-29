@@ -132,11 +132,57 @@ function isStaleTokenErrorCode(code) {
   );
 }
 
+const CALL_CANCEL_TERMINAL_STATUSES = Object.freeze(["ended", "declined", "rejected", "missed"]);
+
+function shouldCancelIncomingCallPush(beforeStatus, afterStatus) {
+  return beforeStatus === "ringing" && CALL_CANCEL_TERMINAL_STATUSES.includes(afterStatus);
+}
+
+/**
+ * Redacts sender name, avatar, and message preview server-side before FCM dispatch
+ * whenever the recipient enabled global notification privacy or locked this specific chat.
+ */
+function redactPushPayloadForRecipient(priv, channelType, payloadData, chatId = null) {
+  if (!payloadData || typeof payloadData !== "object") return payloadData;
+  if (channelType === "call" || channelType === "call_cancel") return payloadData;
+
+  const hideAll = Boolean(priv && priv.hideNotificationPreviews === true);
+  const lockedChats = Array.isArray(priv && priv.lockedChatIds) ? priv.lockedChatIds : [];
+  const effectiveChatId = chatId || payloadData.chatId || null;
+  const isLockedChat = Boolean(effectiveChatId && lockedChats.includes(effectiveChatId));
+
+  if (!hideAll && !isLockedChat) {
+    return payloadData;
+  }
+
+  let redactedBody = "Nuevo mensaje protegido";
+  if (channelType === "buzz") {
+    redactedBody = "Nuevo bip protegido";
+  } else if (channelType === "sinpe") {
+    redactedBody = "Actualización protegida";
+  } else if (channelType === "request") {
+    redactedBody = "Nueva solicitud protegida";
+  }
+
+  const sanitized = { ...payloadData };
+  sanitized.title = "VYB";
+  sanitized.body = redactedBody;
+  sanitized.redacted = "true";
+  delete sanitized.senderName;
+  delete sanitized.senderAvatar;
+  delete sanitized.senderAvatarUrl;
+  delete sanitized.avatarUrl;
+  return sanitized;
+}
+
 module.exports = {
   CHANNEL_IDS,
+  CALL_CANCEL_TERMINAL_STATUSES,
   resolveAndroidChannelId,
   resolveUnlockPreviewBody,
   shouldDeliverToRecipient,
+  shouldCancelIncomingCallPush,
+  redactPushPayloadForRecipient,
   buildFcmMessage,
   isStaleTokenErrorCode,
 };

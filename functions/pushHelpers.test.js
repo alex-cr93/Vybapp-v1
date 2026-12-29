@@ -7,6 +7,8 @@ const {
   resolveAndroidChannelId,
   resolveUnlockPreviewBody,
   shouldDeliverToRecipient,
+  shouldCancelIncomingCallPush,
+  redactPushPayloadForRecipient,
   buildFcmMessage,
   isStaleTokenErrorCode,
 } = require("./pushHelpers");
@@ -117,4 +119,75 @@ test("isStaleTokenErrorCode detects unregistered and invalid tokens only", () =>
   assert.equal(isStaleTokenErrorCode("messaging/registration-token-not-registered"), true);
   assert.equal(isStaleTokenErrorCode("messaging/invalid-registration-token"), true);
   assert.equal(isStaleTokenErrorCode("messaging/internal-error"), false);
+});
+
+test("shouldCancelIncomingCallPush triggers for ended, declined, rejected, and missed transitions from ringing", () => {
+  assert.equal(shouldCancelIncomingCallPush("ringing", "rejected"), true);
+  assert.equal(shouldCancelIncomingCallPush("ringing", "ended"), true);
+  assert.equal(shouldCancelIncomingCallPush("ringing", "declined"), true);
+  assert.equal(shouldCancelIncomingCallPush("ringing", "missed"), true);
+  assert.equal(shouldCancelIncomingCallPush("ringing", "active"), false);
+  assert.equal(shouldCancelIncomingCallPush("active", "ended"), false);
+});
+
+test("redactPushPayloadForRecipient hides previews for hideNotificationPreviews and lockedChatIds without touching calls", () => {
+  const samplePayload = {
+    chatId: "chat_secret",
+    senderId: "u2",
+    senderName: "Camila",
+    senderAvatar: "https://example.com/a.jpg",
+    title: "Camila",
+    body: "Nos vemos a las 8 con el código 4491",
+  };
+
+  // Unlocked and previews allowed -> unchanged
+  const unchanged = redactPushPayloadForRecipient(
+    { hideNotificationPreviews: false, lockedChatIds: ["other_chat"] },
+    "chat",
+    samplePayload,
+    "chat_secret"
+  );
+  assert.equal(unchanged.title, "Camila");
+  assert.equal(unchanged.body, "Nos vemos a las 8 con el código 4491");
+  assert.equal(unchanged.senderName, "Camila");
+
+  // Locked chat -> redacted
+  const lockedRedacted = redactPushPayloadForRecipient(
+    { hideNotificationPreviews: false, lockedChatIds: ["chat_secret"] },
+    "chat",
+    samplePayload,
+    "chat_secret"
+  );
+  assert.equal(lockedRedacted.title, "VYB");
+  assert.equal(lockedRedacted.body, "Nuevo mensaje protegido");
+  assert.equal(lockedRedacted.redacted, "true");
+  assert.equal(lockedRedacted.senderName, undefined);
+  assert.equal(lockedRedacted.senderAvatar, undefined);
+
+  // Global hideNotificationPreviews -> redacted with channel-appropriate text
+  const buzzRedacted = redactPushPayloadForRecipient(
+    { hideNotificationPreviews: true, lockedChatIds: [] },
+    "buzz",
+    samplePayload,
+    "chat_open"
+  );
+  assert.equal(buzzRedacted.title, "VYB");
+  assert.equal(buzzRedacted.body, "Nuevo bip protegido");
+
+  const sinpeRedacted = redactPushPayloadForRecipient(
+    { hideNotificationPreviews: true },
+    "sinpe",
+    samplePayload,
+    "chat_open"
+  );
+  assert.equal(sinpeRedacted.body, "Actualización protegida");
+
+  // Calls stay unredacted so incoming call UI still works
+  const callUnchanged = redactPushPayloadForRecipient(
+    { hideNotificationPreviews: true, lockedChatIds: ["chat_secret"] },
+    "call",
+    samplePayload,
+    "chat_secret"
+  );
+  assert.equal(callUnchanged.title, "Camila");
 });

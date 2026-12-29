@@ -384,7 +384,10 @@ class FeedRepository(
         media: EncodedMediaPayload,
         caption: String?,
         locationLabel: String?,
-        onProgress: (Float) -> Unit
+        onProgress: (Float) -> Unit,
+        musicTrackLabel: String? = null,
+        pollQuestion: String? = null,
+        pollOptions: List<String>? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         return try {
@@ -396,6 +399,14 @@ class FeedRepository(
                 .let { if (it.length < 3) it.padEnd(3, '_') else it }
                 .take(30)
             val safeAvatar = author.avatarUrl?.takeIf { it.isNotBlank() && it.length <= 200_000 }
+            val safeMusic = musicTrackLabel?.trim()?.take(120)?.takeIf { it.isNotBlank() }
+            val cleanPollQuestion = pollQuestion?.trim()?.take(160)?.takeIf { it.isNotBlank() }
+            val cleanPollOptions = pollOptions
+                ?.map { it.trim().take(60) }
+                ?.filter { it.isNotBlank() }
+                ?.distinct()
+                ?.take(4)
+                ?.takeIf { it.size >= 2 }
             val storyData = mapOf<String, Any?>(
                 "authorId" to uid,
                 "authorName" to safeAuthorName,
@@ -407,6 +418,10 @@ class FeedRepository(
                 "mediaPreviewData" to media.previewDataUri,
                 "caption" to caption?.trim()?.take(300)?.takeIf { it.isNotBlank() },
                 "locationLabel" to locationLabel?.trim()?.take(100)?.takeIf { it.isNotBlank() },
+                "musicTrackLabel" to safeMusic,
+                "pollQuestion" to if (cleanPollQuestion != null && cleanPollOptions != null) cleanPollQuestion else null,
+                "pollOptions" to if (cleanPollQuestion != null && cleanPollOptions != null) cleanPollOptions else null,
+                "pollVotes" to if (cleanPollQuestion != null && cleanPollOptions != null) emptyMap<String, List<String>>() else null,
                 "viewerUids" to emptyList<String>(),
                 "active" to true,
                 "expiresAt" to expiresAt,
@@ -419,6 +434,41 @@ class FeedRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "stories")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun voteStoryPoll(story: Story, optionIndex: Int): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val options = story.pollOptions.orEmpty()
+        if (story.id.isBlank() || optionIndex !in options.indices || optionIndex > 3) {
+            return Result.failure(IllegalArgumentException("Opción de encuesta inválida."))
+        }
+        return try {
+            val targetKey = optionIndex.toString()
+            val currentVotes = story.pollVotes.orEmpty()
+            val updatedVotes = mutableMapOf<String, List<String>>()
+            for (i in options.indices) {
+                val k = i.toString()
+                val existingVoters = currentVotes[k].orEmpty().filter { it != uid }
+                val nextVoters = if (k == targetKey) {
+                    val alreadyVotedThis = uid in currentVotes[k].orEmpty()
+                    if (alreadyVotedThis) existingVoters else (existingVoters + uid).distinct()
+                } else {
+                    existingVoters
+                }
+                if (nextVoters.isNotEmpty()) {
+                    updatedVotes[k] = nextVoters
+                }
+            }
+            db.collection("stories").document(story.id)
+                .update(mapOf("pollVotes" to updatedVotes))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "stories/${story.id}")
             Result.failure(e)
         }
     }

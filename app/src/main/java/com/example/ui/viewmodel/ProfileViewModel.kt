@@ -549,6 +549,13 @@ class ProfileViewModel(
         }
     }
 
+    fun setHideNotificationPreviews(hide: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setHideNotificationPreviews(hide)
+            userRepository.syncHideNotificationPreviews(hide)
+        }
+    }
+
     fun updateGranularPrivacyVisibility(
         lastSeenVisibility: PrivacyVisibility,
         onlineStatusVisibility: PrivacyVisibility,

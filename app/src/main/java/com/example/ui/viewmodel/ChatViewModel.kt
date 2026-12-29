@@ -25,13 +25,16 @@ import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
 import com.example.data.model.SavedContact
 import com.example.core.formatVoiceDuration
+import com.example.data.model.DisappearingDurationOption
 import com.example.data.model.SinpeProfile
 import com.example.data.model.StarredMessage
 import com.example.data.model.StructuredChatSummary
 import com.example.data.model.UiState
 import com.example.data.model.VybConstants
+import com.example.data.model.VybNote
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.UserRepository
+import com.example.data.repository.VybNoteRepository
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -95,7 +98,8 @@ class ChatViewModel(
     private val chatRepository: ChatRepository,
     private val userRepository: UserRepository,
     private val currentUserId: String,
-    private val outboxStore: OfflineMessageOutboxStore? = null
+    private val outboxStore: OfflineMessageOutboxStore? = null,
+    private val vybNoteRepository: VybNoteRepository? = null
 ) : ViewModel() {
 
     private val _chatSearch = MutableStateFlow("")
@@ -421,6 +425,24 @@ class ChatViewModel(
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val activeVybNotes: StateFlow<List<VybNote>> = if (vybNoteRepository == null || currentUserId.isBlank()) {
+        MutableStateFlow(emptyList())
+    } else {
+        contactsState
+            .map { contacts ->
+                buildSet {
+                    add(currentUserId)
+                    contacts.forEach { if (it.contactUid.isNotBlank()) add(it.contactUid) }
+                }
+            }
+            .flatMapLatest { authorUids ->
+                vybNoteRepository.observeActiveNotesForAuthors(authorUids)
+            }
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
     val filteredChatsState: StateFlow<UiState<List<Chat>>> = combine(
         rawChatsState,
@@ -1203,6 +1225,7 @@ class ChatViewModel(
         bombDurationSec: Int? = null,
         senderBank: String? = null,
         unlockConfig: MessageUnlockConfig? = null,
+        replyToMessage: ChatMessage? = null,
         onMentionAssistant: (String) -> Unit
     ) {
         val trimmed = rawText.trim()
@@ -1258,7 +1281,8 @@ class ChatViewModel(
                 sender = sender,
                 text = trimmed,
                 bombDurationSec = resolvedBomb,
-                unlockConfig = unlockConfig
+                unlockConfig = unlockConfig,
+                replyToMessage = replyToMessage
             )
             if (res.isFailure) {
                 val err = res.exceptionOrNull()
@@ -1988,6 +2012,144 @@ class ChatViewModel(
             val res = chatRepository.shareAiSummaryMessage(chat, sender, summary)
             if (res.isFailure) {
                 _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Error al compartir resumen."
+            }
+        }
+    }
+
+    fun pinMessage(chatId: String, message: ChatMessage) {
+        viewModelScope.launch {
+            val res = chatRepository.pinMessage(chatId, message)
+            if (res.isSuccess) {
+                _actionMessage.value = "Mensaje fijado en la conversación"
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo fijar el mensaje."
+            }
+        }
+    }
+
+    fun unpinMessage(chatId: String) {
+        viewModelScope.launch {
+            val res = chatRepository.unpinMessage(chatId)
+            if (res.isSuccess) {
+                _actionMessage.value = "Mensaje desfijado"
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo desfijar el mensaje."
+            }
+        }
+    }
+
+    fun setDisappearingDuration(chatId: String, option: DisappearingDurationOption) {
+        viewModelScope.launch {
+            val res = chatRepository.setDisappearingDuration(chatId, option.durationSec)
+            if (res.isSuccess) {
+                _actionMessage.value = if (option == DisappearingDurationOption.OFF) {
+                    "Mensajes temporales desactivados"
+                } else {
+                    "Mensajes temporales: ${option.label}"
+                }
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudo actualizar los mensajes temporales."
+            }
+        }
+    }
+
+    fun updateGroupControls(
+        chatId: String,
+        groupDescription: String? = null,
+        onlyAdminsCanSend: Boolean? = null,
+        adminUids: List<String>? = null,
+        regenerateInviteCode: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val newCode = if (regenerateInviteCode) chatRepository.generateGroupInviteCode() else null
+            val res = chatRepository.updateGroupControls(
+                chatId = chatId,
+                groupDescription = groupDescription,
+                onlyAdminsCanSend = onlyAdminsCanSend,
+                adminUids = adminUids,
+                inviteCode = newCode
+            )
+            if (res.isSuccess) {
+                _actionMessage.value = if (regenerateInviteCode) {
+                    "Código de invitación actualizado"
+                } else {
+                    "Ajustes del grupo guardados"
+                }
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage
+                    ?: "No se pudieron actualizar los ajustes del grupo."
+            }
+        }
+    }
+
+    fun syncMutedChatIds(mutedIds: Set<String>) {
+        viewModelScope.launch {
+            userRepository.syncMutedChatIds(mutedIds)
+        }
+    }
+
+    fun syncArchivedChatIds(archivedIds: Set<String>) {
+        viewModelScope.launch {
+            userRepository.syncArchivedChatIds(archivedIds)
+        }
+    }
+
+    fun syncLockedChatIds(lockedIds: Set<String>) {
+        viewModelScope.launch {
+            userRepository.syncLockedChatIds(lockedIds)
+        }
+    }
+
+    fun syncHideNotificationPreviews(hide: Boolean) {
+        viewModelScope.launch {
+            userRepository.syncHideNotificationPreviews(hide)
+        }
+    }
+
+    fun publishVybNote(
+        author: PublicUser,
+        text: String,
+        moodEmoji: String? = null,
+        musicTrackLabel: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        val repo = vybNoteRepository ?: return
+        viewModelScope.launch {
+            val res = repo.publishNote(
+                author = author,
+                text = text,
+                moodEmoji = moodEmoji,
+                musicTrackLabel = musicTrackLabel
+            )
+            if (res.isSuccess) {
+                _actionMessage.value = "Nota VYB publicada por 24h"
+                onSuccess()
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo publicar tu nota."
+            }
+        }
+    }
+
+    fun deleteOwnVybNote(onSuccess: () -> Unit = {}) {
+        val repo = vybNoteRepository ?: return
+        viewModelScope.launch {
+            val res = repo.deleteOwnNote()
+            if (res.isSuccess) {
+                _actionMessage.value = "Nota eliminada"
+                onSuccess()
+            } else {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo eliminar tu nota."
+            }
+        }
+    }
+
+    fun toggleVybNoteReaction(note: VybNote, reactionKey: String) {
+        val repo = vybNoteRepository ?: return
+        viewModelScope.launch {
+            val res = repo.toggleNoteReaction(note, reactionKey)
+            if (res.isFailure) {
+                _errorMessage.value = res.exceptionOrNull()?.localizedMessage ?: "No se pudo reaccionar a la nota."
             }
         }
     }

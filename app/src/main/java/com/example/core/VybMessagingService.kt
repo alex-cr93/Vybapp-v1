@@ -127,6 +127,16 @@ class VybMessagingService : FirebaseMessagingService() {
             val (soundEnabled, callAlertsEnabled) = runCatching {
                 withTimeoutOrNull(400L) { prefs.getAlertPreferences() }
             }.getOrNull() ?: (true to true)
+            val hidePreviews = runCatching {
+                withTimeoutOrNull(300L) { prefs.getHideNotificationPreviews() }
+            }.getOrNull() ?: false
+            val lockedChatIds = runCatching {
+                withTimeoutOrNull(300L) { prefs.getLockedChatIds() }
+            }.getOrNull().orEmpty()
+            val serverRedacted = data["redacted"] == "true"
+            val shouldRedactPreview = channelType != "call" && (
+                serverRedacted || hidePreviews || (targetChatId != null && targetChatId in lockedChatIds)
+            )
 
             val allowedByPrefs = when (channelType) {
                 "call" -> callAlertsEnabled
@@ -162,12 +172,16 @@ class VybMessagingService : FirebaseMessagingService() {
                         ?: notif?.imageUrl?.toString()?.takeIf { it.isNotBlank() }
                     val senderDisplayName = data["senderName"]?.takeIf { it.isNotBlank() } ?: title
                     val isGroup = data["isGroup"] == "true" || data["chatType"] == "group"
-                    val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                        context = appContext,
-                        avatarUrl = rawSenderAvatar,
-                        displayName = senderDisplayName,
-                        senderUid = senderId
-                    )
+                    val avatarBitmap = if (shouldRedactPreview) {
+                        null
+                    } else {
+                        NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                            context = appContext,
+                            avatarUrl = rawSenderAvatar,
+                            displayName = senderDisplayName,
+                            senderUid = senderId
+                        )
+                    }
                     NotificationHelper.showNotification(
                         context = appContext,
                         channelType = channelType,
@@ -181,7 +195,8 @@ class VybMessagingService : FirebaseMessagingService() {
                         senderAvatarBitmap = avatarBitmap,
                         senderName = senderDisplayName,
                         senderUid = senderId,
-                        isGroupConversation = isGroup
+                        isGroupConversation = isGroup,
+                        redactPreview = shouldRedactPreview
                     )
                 }
             }

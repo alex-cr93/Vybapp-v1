@@ -214,19 +214,29 @@ fun StoriesWallScreen(
     val isExpanded = widthSizeClass == WindowWidthSizeClass.Expanded
 
     val storiesState by feedViewModel.storiesState.collectAsStateWithLifecycle()
+    val postsState by feedViewModel.filteredPostsState.collectAsStateWithLifecycle()
+    val bookmarkedPostIds by feedViewModel.bookmarkedPostIds.collectAsStateWithLifecycle()
+    val selectedHashtag by feedViewModel.selectedHashtag.collectAsStateWithLifecycle()
+    val commentsState by feedViewModel.commentsState.collectAsStateWithLifecycle()
+    val canLoadMoreFeedPosts by feedViewModel.canLoadMoreFeedPosts.collectAsStateWithLifecycle()
+    val isLoadingMoreFeedPosts by feedViewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
     val authorProfiles by feedViewModel.authorProfiles.collectAsStateWithLifecycle()
     val recentMediaUris by feedViewModel.recentComposerMediaUris.collectAsStateWithLifecycle()
     val uploadProgress by feedViewModel.uploadProgress.collectAsStateWithLifecycle()
     val uploadStageLabel by feedViewModel.uploadStageLabel.collectAsStateWithLifecycle()
     val publishError by feedViewModel.publishError.collectAsStateWithLifecycle()
 
+    var selectedHubTab by remember { mutableStateOf(VybSocialHubTab.STORIES) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showCreateStoryModal by remember { mutableStateOf(false) }
+    var showCreatePostModal by remember { mutableStateOf(false) }
+    var activeCommentsPost by remember { mutableStateOf<com.example.data.model.Post?>(null) }
     var viewerPayload by remember { mutableStateOf<Pair<List<Story>, Int>?>(null) }
     var quickCommentGroup by remember { mutableStateOf<StoryWallContactGroup?>(null) }
 
     val allStories = (storiesState as? UiState.Success)?.data ?: emptyList()
+    val allPosts = (postsState as? UiState.Success)?.data ?: emptyList()
     val nowMs = System.currentTimeMillis()
     val myStories = remember(allStories, currentUser.userId) {
         allStories
@@ -288,7 +298,11 @@ fun StoriesWallScreen(
                                 maxLines = 1
                             )
                             Text(
-                                text = "Muro de Historias",
+                                text = when (selectedHubTab) {
+                                    VybSocialHubTab.STORIES -> "Muro de Historias"
+                                    VybSocialHubTab.FEED -> "Feed Social"
+                                    VybSocialHubTab.DISCOVER -> "Descubrir"
+                                },
                                 style = MaterialTheme.typography.headlineSmall.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = (-0.4).sp
@@ -305,7 +319,13 @@ fun StoriesWallScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             IconButton(
-                                onClick = { showCreateStoryModal = true },
+                                onClick = {
+                                    if (selectedHubTab == VybSocialHubTab.FEED) {
+                                        showCreatePostModal = true
+                                    } else {
+                                        showCreateStoryModal = true
+                                    }
+                                },
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
@@ -315,7 +335,7 @@ fun StoriesWallScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.AddAPhoto,
-                                    contentDescription = "Crear y subir historia",
+                                    contentDescription = if (selectedHubTab == VybSocialHubTab.FEED) "Crear publicación" else "Crear y subir historia",
                                     tint = Color.White,
                                     modifier = Modifier.size(21.dp)
                                 )
@@ -323,7 +343,10 @@ fun StoriesWallScreen(
                             IconButton(
                                 onClick = {
                                     showSearchBar = !showSearchBar
-                                    if (!showSearchBar) searchQuery = ""
+                                    if (!showSearchBar) {
+                                        searchQuery = ""
+                                        feedViewModel.setSearchQuery("")
+                                    }
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -349,10 +372,17 @@ fun StoriesWallScreen(
                     ) {
                         OutlinedTextField(
                             value = searchQuery,
-                            onValueChange = { searchQuery = it },
+                            onValueChange = {
+                                searchQuery = it
+                                feedViewModel.setSearchQuery(it)
+                            },
                             placeholder = {
                                 Text(
-                                    text = "Buscar contactos con historias activas...",
+                                    text = if (selectedHubTab == VybSocialHubTab.FEED) {
+                                        "Buscar publicaciones o #hashtags..."
+                                    } else {
+                                        "Buscar contactos con historias activas..."
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -367,7 +397,10 @@ fun StoriesWallScreen(
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(
-                                        onClick = { searchQuery = "" },
+                                        onClick = {
+                                            searchQuery = ""
+                                            feedViewModel.setSearchQuery("")
+                                        },
                                         modifier = Modifier
                                             .size(48.dp)
                                             .testTag("stories_wall_search_clear")
@@ -393,6 +426,11 @@ fun StoriesWallScreen(
                                 .testTag("stories_wall_search_input")
                         )
                     }
+
+                    VybSocialHubTabBar(
+                        selectedTab = selectedHubTab,
+                        onSelectTab = { selectedHubTab = it }
+                    )
                     HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
                 }
             }
@@ -408,12 +446,58 @@ fun StoriesWallScreen(
                 )
             }
 
-            // 2-Column Asymmetric Masonry Grid
+            // Social Hub content: Stories Wall / Social Feed / Discover
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
-                when (storiesState) {
+                when (selectedHubTab) {
+                    VybSocialHubTab.FEED -> {
+                        VybSocialFeedSection(
+                            postsState = postsState,
+                            currentUser = currentUser,
+                            authorProfiles = authorProfiles,
+                            bookmarkedPostIds = bookmarkedPostIds,
+                            selectedHashtag = selectedHashtag,
+                            canLoadMore = canLoadMoreFeedPosts,
+                            isLoadingMore = isLoadingMoreFeedPosts,
+                            onSelectHashtag = { tag -> feedViewModel.selectHashtag(tag) },
+                            onOpenCreatePost = { showCreatePostModal = true },
+                            onToggleLike = { post -> feedViewModel.toggleLike(post) },
+                            onToggleReaction = { post, key -> feedViewModel.togglePostReaction(post, key) },
+                            onToggleBookmark = { postId -> feedViewModel.toggleBookmark(postId) },
+                            onOpenComments = { post ->
+                                activeCommentsPost = post
+                                feedViewModel.openComments(post.id)
+                            },
+                            onDeletePost = { post -> feedViewModel.deletePost(post) },
+                            onMessageAuthor = { uid, name, avatar ->
+                                onMessageStoryViewer(uid, name, avatar)
+                            },
+                            onLoadMore = { feedViewModel.loadMoreFeedPosts() },
+                            modifier = Modifier.widthIn(max = if (isExpanded) 860.dp else 720.dp)
+                        )
+                    }
+                    VybSocialHubTab.DISCOVER -> {
+                        VybDiscoverSection(
+                            posts = allPosts,
+                            storyGroups = contactGroups,
+                            onSelectHashtagAndOpenFeed = { tag ->
+                                feedViewModel.selectHashtag(tag)
+                                selectedHubTab = VybSocialHubTab.FEED
+                            },
+                            onOpenStoryGroup = { group ->
+                                viewerPayload = group.stories to group.firstUnseenIndex
+                            },
+                            onMessageCreator = { uid, name, avatar ->
+                                onMessageStoryViewer(uid, name, avatar)
+                            },
+                            onOpenCreatePost = { showCreatePostModal = true },
+                            onOpenCreateStory = { showCreateStoryModal = true },
+                            modifier = Modifier.widthIn(max = if (isExpanded) 860.dp else 720.dp)
+                        )
+                    }
+                    VybSocialHubTab.STORIES -> when (storiesState) {
                     UiState.Loading -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -584,6 +668,7 @@ fun StoriesWallScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -605,6 +690,56 @@ fun StoriesWallScreen(
                 feedViewModel.publishStory(context, currentUser, uri, caption, loc) {
                     showCreateStoryModal = false
                 }
+            },
+            onPublishWithStickers = { uri, caption, loc, music, pollQ, pollOpts ->
+                feedViewModel.publishStory(
+                    context = context,
+                    author = currentUser,
+                    mediaUri = uri,
+                    caption = caption,
+                    locationLabel = loc,
+                    onSuccess = { showCreateStoryModal = false },
+                    musicTrackLabel = music,
+                    pollQuestion = pollQ,
+                    pollOptions = pollOpts
+                )
+            }
+        )
+    }
+
+    if (showCreatePostModal) {
+        VybPostComposerSheet(
+            privateAreaLabel = privateAreaLabel ?: currentUser.locationLabel,
+            onDismiss = { showCreatePostModal = false },
+            onPublish = { postText, tagsRaw, mediaUri, locLabel ->
+                feedViewModel.publishPost(
+                    context = context,
+                    author = currentUser,
+                    text = postText,
+                    tagsRaw = tagsRaw,
+                    mediaUri = mediaUri,
+                    locationLabel = locLabel,
+                    reportToSnackbar = true,
+                    onSuccess = { selectedHubTab = VybSocialHubTab.FEED }
+                )
+            }
+        )
+    }
+
+    activeCommentsPost?.let { targetPost ->
+        VybPostCommentsSheet(
+            post = targetPost,
+            comments = commentsState,
+            currentUserId = currentUser.userId,
+            onDismiss = {
+                activeCommentsPost = null
+                feedViewModel.openComments(null)
+            },
+            onAddComment = { commentText ->
+                feedViewModel.addComment(targetPost.id, currentUser, commentText)
+            },
+            onDeleteComment = { comment ->
+                feedViewModel.deleteComment(targetPost.id, comment)
             }
         )
     }
@@ -648,6 +783,9 @@ fun StoriesWallScreen(
                         viewer.avatarUrl
                     )
                 }
+            },
+            onVotePoll = { story, optIdx ->
+                feedViewModel.voteStoryPoll(story, optIdx)
             },
             onDismiss = { viewerPayload = null }
         )

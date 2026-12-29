@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Lock
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Unarchive
 import com.example.ui.components.VybGlassAlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -84,8 +86,12 @@ fun ChatListContextMenuSheet(
     onRequestDeleteGroup: () -> Unit,
     isPinned: Boolean = false,
     isMuted: Boolean = false,
+    isArchived: Boolean = false,
+    isLocked: Boolean = false,
     onTogglePin: () -> Unit = {},
-    onToggleMute: () -> Unit = {}
+    onToggleMute: () -> Unit = {},
+    onToggleArchive: () -> Unit = {},
+    onToggleLock: () -> Unit = {}
 ) {
     val vybColors = LocalVybColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -184,6 +190,29 @@ fun ChatListContextMenuSheet(
                 onClick = {
                     onDismiss()
                     onTogglePin()
+                }
+            )
+
+            VybSheetActionRow(
+                icon = if (isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
+                label = if (isArchived) "Desarchivar chat" else "Archivar chat",
+                iconTint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.testTag("chat_ctx_archive"),
+                onClick = {
+                    onDismiss()
+                    onToggleArchive()
+                }
+            )
+
+            VybSheetActionRow(
+                icon = Icons.Filled.Lock,
+                label = if (isLocked) "Quitar protección del chat" else "Proteger chat con PIN",
+                subtitle = if (isLocked) "Volverá a tu bandeja principal" else "Ocúltalo en la bóveda protegida",
+                iconTint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("chat_ctx_lock"),
+                onClick = {
+                    onDismiss()
+                    onToggleLock()
                 }
             )
 

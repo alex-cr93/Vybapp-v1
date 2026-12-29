@@ -249,4 +249,14 @@ object BitmapMemoryCache {
             }
         }
     }
+
+    /**
+     * Evicts all in-memory decoded bitmaps (used during secure local cache wipe).
+     */
+    fun clear() {
+        runCatching {
+            cache.evictAll()
+            inFlightDecodes.clear()
+        }
+    }
 }

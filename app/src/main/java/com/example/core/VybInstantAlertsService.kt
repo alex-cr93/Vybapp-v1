@@ -236,6 +236,9 @@ class VybInstantAlertsService : Service() {
                                     val eventKey = "msg_${chat.id}_$tsMillis"
                                     val isNew = runCatching { prefs.markEventNotifiedIfNew(eventKey) }.getOrDefault(true)
                                     if (isNew) {
+                                        val hidePreviews = runCatching { prefs.getHideNotificationPreviews() }.getOrDefault(false)
+                                        val lockedChatIds = runCatching { prefs.getLockedChatIds() }.getOrDefault(emptySet())
+                                        val shouldRedact = hidePreviews || chat.id in lockedChatIds
                                         val title = ChatViewModel.resolveChatDisplayTitle(chat, uid)
                                         val isGroup = chat.chatType == "group"
                                         val senderDisplayName = senderId?.let { chat.participantNames[it] }
@@ -244,12 +247,16 @@ class VybInstantAlertsService : Service() {
                                         val senderAvatarUrl = senderId?.let { chat.participantAvatars[it] }
                                             ?.takeIf { it.isNotBlank() }
                                             ?: ChatViewModel.resolvePeerAvatar(chat, uid)
-                                        val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                                            context = applicationContext,
-                                            avatarUrl = senderAvatarUrl,
-                                            displayName = senderDisplayName,
-                                            senderUid = senderId
-                                        )
+                                        val avatarBitmap = if (shouldRedact) {
+                                            null
+                                        } else {
+                                            NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                                                context = applicationContext,
+                                                avatarUrl = senderAvatarUrl,
+                                                displayName = senderDisplayName,
+                                                senderUid = senderId
+                                            )
+                                        }
                                         val body = when {
                                             isBuzz -> "$title te envió un bip"
                                             else -> chat.lastMessageText.ifBlank { "Tienes un mensaje nuevo" }
@@ -269,7 +276,8 @@ class VybInstantAlertsService : Service() {
                                             senderAvatarBitmap = avatarBitmap,
                                             senderName = senderDisplayName,
                                             senderUid = senderId,
-                                            isGroupConversation = isGroup
+                                            isGroupConversation = isGroup,
+                                            redactPreview = shouldRedact
                                         )
                                     }
                                 }

@@ -7,6 +7,8 @@ const { getMessaging } = require("firebase-admin/messaging");
 const {
   resolveUnlockPreviewBody,
   shouldDeliverToRecipient,
+  shouldCancelIncomingCallPush,
+  redactPushPayloadForRecipient,
   buildFcmMessage,
   isStaleTokenErrorCode,
 } = require("./pushHelpers");
@@ -75,6 +77,7 @@ async function dispatchHighPriorityPush(
       deliveries.push({
         uid: privSnap.id,
         token: cleanToken,
+        priv,
         mutedChats: Array.isArray(priv.mutedChatIds) ? priv.mutedChatIds : [],
       });
     }
@@ -92,10 +95,17 @@ async function dispatchHighPriorityPush(
         unreadTotal = await computeTotalUnreadForUser(db, item.uid, item.mutedChats);
       }
 
+      const recipientPayload = redactPushPayloadForRecipient(
+        item.priv,
+        channelType,
+        payloadData,
+        chatIdForMuteCheck
+      );
+
       const message = buildFcmMessage({
         token: item.token,
         channelType,
-        data: payloadData,
+        data: recipientPayload,
         unreadTotal,
       });
 
@@ -323,8 +333,7 @@ exports.sendCallEndedCancelPush = onDocumentUpdated(
   async (event) => {
     const before = event.data && event.data.before ? event.data.before.data() || {} : {};
     const after = event.data && event.data.after ? event.data.after.data() || {} : {};
-    if (before.status !== "ringing") return;
-    if (!["ended", "declined", "missed"].includes(after.status)) return;
+    if (!shouldCancelIncomingCallPush(before.status, after.status)) return;
 
     const callId = event.params.callId;
     const callerId = after.callerId || before.callerId || "";

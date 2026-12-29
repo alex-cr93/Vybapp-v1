@@ -1,16 +1,19 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -171,6 +174,7 @@ import com.example.core.PreferencesStore
 import com.example.core.PushNotificationRegistrar
 import com.example.core.StartupCrashGuard
 import com.example.core.VybInstantAlertsService
+import com.example.core.VybSecurityManager
 import com.example.core.configureAppCheck
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -187,6 +191,7 @@ import com.example.data.repository.FeedRepository
 import com.example.data.repository.UserRepository
 import com.example.ui.components.ConfettiOverlay
 import com.example.ui.components.OfflineIndicator
+import com.example.ui.components.VybAppLockOverlay
 import com.example.ui.components.VybFloatingSnackbarHost
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.screens.AssistantModal
@@ -222,6 +227,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -890,6 +896,7 @@ private fun VybMainScaffold(
 ) {
     val feedRepo = remember(db) { FeedRepository(db) }
     val chatRepo = remember(db, feedRepo) { ChatRepository(db, feedRepo) }
+    val vybNoteRepo = remember(db) { com.example.data.repository.VybNoteRepository(db, Firebase.auth) }
     val callRepo = remember(db) { CallRepository(db) }
     val aiRepo = remember { AiRepository() }
 
@@ -912,10 +919,31 @@ private fun VybMainScaffold(
                     chatRepository = chatRepo,
                     userRepository = userRepo,
                     currentUserId = publicUser.userId,
-                    outboxStore = OfflineMessageOutboxStore(outboxContext, publicUser.userId)
+                    outboxStore = OfflineMessageOutboxStore(outboxContext, publicUser.userId),
+                    vybNoteRepository = vybNoteRepo
                 ) as T
         }
     )
+
+    LaunchedEffect(
+        privateUser?.mutedChatIds,
+        privateUser?.archivedChatIds,
+        privateUser?.lockedChatIds,
+        privateUser?.hideNotificationPreviews
+    ) {
+        privateUser?.let { priv ->
+            if (priv.mutedChatIds.isNotEmpty()) {
+                preferencesStore.setMutedChatIds(priv.mutedChatIds.toSet())
+            }
+            if (priv.archivedChatIds.isNotEmpty()) {
+                preferencesStore.setArchivedChatIds(priv.archivedChatIds.toSet())
+            }
+            if (priv.lockedChatIds.isNotEmpty()) {
+                preferencesStore.setLockedChatIds(priv.lockedChatIds.toSet())
+            }
+            preferencesStore.setHideNotificationPreviews(priv.hideNotificationPreviews)
+        }
+    }
 
     val isOnline = networkStatus.isOnline
     val callViewModel: CallViewModel = viewModel(
@@ -1001,6 +1029,50 @@ private fun VybMainScaffold(
     var isAppInForeground by remember { mutableStateOf(true) }
     val cachedFcmToken by preferencesStore.fcmToken.collectAsStateWithLifecycle(initialValue = null)
     val instantBgAlertsEnabled by preferencesStore.instantBackgroundAlertsEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val appLockEnabled by preferencesStore.appLockEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val hasConfiguredPin by preferencesStore.hasConfiguredAppLockPin.collectAsStateWithLifecycle(initialValue = false)
+    val biometricUnlockEnabled by preferencesStore.biometricUnlockEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val appLockTimeoutSec by preferencesStore.appLockTimeoutSec.collectAsStateWithLifecycle(initialValue = 0L)
+    val screenshotProtectionEnabled by preferencesStore.screenshotProtectionEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val hideNotificationPreviews by preferencesStore.hideNotificationPreviews.collectAsStateWithLifecycle(initialValue = false)
+    val lockedChatIds by preferencesStore.lockedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val pinFailedAttempts by preferencesStore.pinFailedAttempts.collectAsStateWithLifecycle(initialValue = 0)
+    val pinLockoutUntilMs by preferencesStore.pinLockoutUntilMs.collectAsStateWithLifecycle(initialValue = 0L)
+
+    var isAppLocked by remember(publicUser.userId) { mutableStateOf(false) }
+    var lastBackgroundAtMs by remember(publicUser.userId) { mutableStateOf(0L) }
+    var appLockError by remember(publicUser.userId) { mutableStateOf<String?>(null) }
+
+    // Cold-start lock check (avoids locking immediately when user first configures a PIN in Settings)
+    LaunchedEffect(publicUser.userId) {
+        val initialEnabled = runCatching { preferencesStore.appLockEnabled.first() }.getOrDefault(false)
+        val initialHasPin = runCatching { preferencesStore.hasConfiguredAppLockPin.first() }.getOrDefault(false)
+        if (initialEnabled && initialHasPin) {
+            isAppLocked = true
+        }
+    }
+
+    // Automatically unlock if user disables App Lock
+    LaunchedEffect(appLockEnabled, hasConfiguredPin) {
+        if (!appLockEnabled || !hasConfiguredPin) {
+            isAppLocked = false
+            appLockError = null
+        }
+    }
+
+    // Dynamic OS-level anti-screenshot / anti-recents protection (FLAG_SECURE)
+    DisposableEffect(context, screenshotProtectionEnabled, isAppLocked) {
+        val hostActivity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+        val shouldSecureWindow = screenshotProtectionEnabled || isAppLocked
+        if (shouldSecureWindow) {
+            hostActivity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            hostActivity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose { }
+    }
 
     LaunchedEffect(publicUser.userId, instantBgAlertsEnabled, isAppInForeground) {
         VybInstantAlertsService.syncServiceState(
@@ -1039,13 +1111,26 @@ private fun VybMainScaffold(
         context,
         showOnlineStatus,
         lastSeenVisibility,
-        onlineStatusVisibility
+        onlineStatusVisibility,
+        appLockEnabled,
+        hasConfiguredPin,
+        appLockTimeoutSec
     ) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     isAppInForeground = true
                     ActiveChatTracker.isAppForeground = true
+                    if (lastBackgroundAtMs > 0L && VybSecurityManager.shouldLockOnResume(
+                            appLockEnabled = appLockEnabled,
+                            hasConfiguredPin = hasConfiguredPin,
+                            lastBackgroundAtMs = lastBackgroundAtMs,
+                            timeoutSec = appLockTimeoutSec
+                        )
+                    ) {
+                        isAppLocked = true
+                        appLockError = null
+                    }
                     scope.launch {
                         PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
                     }
@@ -1053,6 +1138,7 @@ private fun VybMainScaffold(
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
                     ActiveChatTracker.isAppForeground = false
+                    lastBackgroundAtMs = System.currentTimeMillis()
                     scope.launch {
                         userRepo.updatePresence(
                             isOnline = false,
@@ -1480,13 +1566,18 @@ private fun VybMainScaffold(
                 initialAvatarUrl = rawAvatarUrl,
                 senderUid = senderUid
             )
+            val shouldRedactAlert = hideNotificationPreviews || (updatedUnreadChat.id in lockedChatIds)
             if (isNewEvent) {
-                val avatarBitmap = com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                    context = context,
-                    avatarUrl = resolvedAvatarUrl,
-                    displayName = senderName,
-                    senderUid = senderUid
-                )
+                val avatarBitmap = if (shouldRedactAlert) {
+                    null
+                } else {
+                    com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                        context = context,
+                        avatarUrl = resolvedAvatarUrl,
+                        displayName = senderName,
+                        senderUid = senderUid
+                    )
+                }
                 NotificationHelper.showNotification(
                     context = context,
                     channelType = channelType,
@@ -1498,17 +1589,18 @@ private fun VybMainScaffold(
                     senderAvatarBitmap = avatarBitmap,
                     senderName = senderName,
                     senderUid = senderUid,
-                    isGroupConversation = isGroup
+                    isGroupConversation = isGroup,
+                    redactPreview = shouldRedactAlert
                 )
             }
             if (isAppInForeground) {
                 inAppBanner = InAppNotificationBannerData(
                     id = eventKey,
-                    title = title,
-                    body = body,
+                    title = if (shouldRedactAlert) "VYB" else title,
+                    body = if (shouldRedactAlert) "Nuevo mensaje protegido" else body,
                     channelType = channelType,
-                    targetChatId = updatedUnreadChat.id,
-                    avatarUrl = resolvedAvatarUrl
+                    targetChatId = if (shouldRedactAlert) null else updatedUnreadChat.id,
+                    avatarUrl = if (shouldRedactAlert) null else resolvedAvatarUrl
                 )
             }
         }
@@ -1615,10 +1707,19 @@ private fun VybMainScaffold(
             }
             !target.targetChatId.isNullOrBlank() -> {
                 chatViewModel.setChatFilter(ChatFilter.ALL)
-                chatViewModel.openChat(
-                    chatId = target.targetChatId,
-                    sendReadReceipt = privateUser?.readReceipts != false
-                )
+                if (target.targetChatId in lockedChatIds) {
+                    chatViewModel.openChat(null)
+                    Toast.makeText(
+                        context,
+                        "Desbloquea tu bóveda de chats protegidos para ver este mensaje.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    chatViewModel.openChat(
+                        chatId = target.targetChatId,
+                        sendReadReceipt = privateUser?.readReceipts != false
+                    )
+                }
                 navigateToRoute(RouteChats)
             }
         }
@@ -2511,6 +2612,37 @@ private fun VybMainScaffold(
                 onOpenSettings = {
                     PermissionHelper.openAppSettings(context)
                 }
+            )
+        }
+
+        // VYB Shield Global App Lock Overlay (top z-order above all screens, modals, and sheets)
+        if (isAppLocked && appLockEnabled && hasConfiguredPin) {
+            VybAppLockOverlay(
+                title = "VYB Protegido",
+                subtitle = "Ingresa tu PIN de 6 dígitos o usa biometría para continuar",
+                biometricEnabled = biometricUnlockEnabled,
+                lockoutUntilMs = pinLockoutUntilMs,
+                failedAttempts = pinFailedAttempts,
+                errorMessage = appLockError,
+                onSubmitPin = { pin ->
+                    scope.launch {
+                        val valid = preferencesStore.verifyAppLockPin(pin)
+                        if (valid) {
+                            preferencesStore.resetPinFailures()
+                            appLockError = null
+                            isAppLocked = false
+                        } else {
+                            val (attempts, _) = preferencesStore.recordPinFailure()
+                            appLockError = "PIN incorrecto (intento $attempts)."
+                        }
+                    }
+                },
+                onBiometricAuthenticated = {
+                    scope.launch { preferencesStore.resetPinFailures() }
+                    appLockError = null
+                    isAppLocked = false
+                },
+                onCancel = null
             )
         }
     }
