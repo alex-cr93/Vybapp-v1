@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import com.example.core.CountryDialCode
+import com.example.core.CountryPhoneHelper
 import com.example.data.repository.UserRepository
 
 enum class UsernameAvailability {
@@ -14,6 +16,7 @@ data class RegistrationUiModel(
     val displayName: String = "",
     val username: String = "",
     val usernameAvailability: UsernameAvailability = UsernameAvailability.IDLE,
+    val phoneCountry: CountryDialCode = CountryPhoneHelper.DEFAULT_COUNTRY,
     val phoneDigits: String = "",
     val email: String? = null,
     val quickStatus: String = VybConstants.QUICK_STATUSES.first(),
@@ -25,8 +28,22 @@ data class RegistrationUiModel(
     val cleanUsername: String
         get() = UserRepository.normalizeUsername(username)
 
+    val normalizedPhoneE164: String?
+        get() = CountryPhoneHelper.buildE164(phoneCountry, phoneDigits)
+
+    /**
+     * Returns 8 local digits for Costa Rica (+506) for SINPE/backward compatibility,
+     * or the full E.164 string (e.g. +525512345678) for international countries.
+     */
     val normalizedPhone: String?
-        get() = UserRepository.normalizeCrPhone(phoneDigits)
+        get() = if (phoneCountry.iso == "CR") {
+            UserRepository.normalizeCrPhone(phoneDigits)
+        } else {
+            normalizedPhoneE164
+        }
+
+    val formattedPhonePreview: String?
+        get() = CountryPhoneHelper.formatForDisplay(normalizedPhoneE164)
 
     val isIdentityValid: Boolean
         get() = displayName.trim().isNotEmpty() &&
@@ -35,7 +52,7 @@ data class RegistrationUiModel(
             usernameAvailability != UsernameAvailability.INVALID
 
     val isPhoneValid: Boolean
-        get() = phoneDigits.isBlank() || normalizedPhone != null
+        get() = phoneDigits.isBlank() || normalizedPhoneE164 != null
 
     val isFormValid: Boolean
         get() = isIdentityValid && isPhoneValid && usernameAvailability != UsernameAvailability.CHECKING

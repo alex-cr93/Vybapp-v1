@@ -7,8 +7,7 @@ const { getMessaging } = require("firebase-admin/messaging");
 const {
   resolveUnlockPreviewBody,
   shouldDeliverToRecipient,
-  shouldCancelIncomingCallPush,
-  redactPushPayloadForRecipient,
+  shouldSendCallCancelPush,
   buildFcmMessage,
   isStaleTokenErrorCode,
 } = require("./pushHelpers");
@@ -77,7 +76,6 @@ async function dispatchHighPriorityPush(
       deliveries.push({
         uid: privSnap.id,
         token: cleanToken,
-        priv,
         mutedChats: Array.isArray(priv.mutedChatIds) ? priv.mutedChatIds : [],
       });
     }
@@ -95,17 +93,10 @@ async function dispatchHighPriorityPush(
         unreadTotal = await computeTotalUnreadForUser(db, item.uid, item.mutedChats);
       }
 
-      const recipientPayload = redactPushPayloadForRecipient(
-        item.priv,
-        channelType,
-        payloadData,
-        chatIdForMuteCheck
-      );
-
       const message = buildFcmMessage({
         token: item.token,
         channelType,
-        data: recipientPayload,
+        data: payloadData,
         unreadTotal,
       });
 
@@ -314,7 +305,10 @@ exports.sendIncomingCallPush = onDocumentCreated(
       callId,
       channelType: "call",
       type: "call",
+      callType: isVideo ? "video" : "voice",
       isVideo: isVideo ? "true" : "false",
+      isGroupCall: call.groupCall ? "true" : "false",
+      groupTitle: call.groupTitle ? String(call.groupTitle).slice(0, 80) : "",
       openCalls: "true",
       senderId: callerId,
       senderName: callerName,
@@ -333,7 +327,7 @@ exports.sendCallEndedCancelPush = onDocumentUpdated(
   async (event) => {
     const before = event.data && event.data.before ? event.data.before.data() || {} : {};
     const after = event.data && event.data.after ? event.data.after.data() || {} : {};
-    if (!shouldCancelIncomingCallPush(before.status, after.status)) return;
+    if (!shouldSendCallCancelPush(before.status, after.status)) return;
 
     const callId = event.params.callId;
     const callerId = after.callerId || before.callerId || "";

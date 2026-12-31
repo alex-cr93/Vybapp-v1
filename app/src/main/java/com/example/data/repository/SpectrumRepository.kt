@@ -413,7 +413,8 @@ class SpectrumRepository(
 
     private fun findCachedMediaFile(context: Context, mediaId: String): File? {
         val dir = context.applicationContext.cacheDir
-        val prefix = "vyb_media_${mediaId}."
+        val safeId = com.example.core.SecurityValidators.sanitizeMediaId(mediaId)
+        val prefix = "vyb_media_${safeId}."
         return dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith(prefix) && it.length() > 0L }
     }
 

@@ -157,10 +157,29 @@ class ProfileViewModel(
         .map { it?.blockedPhones.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val moderationReports: StateFlow<List<com.example.data.model.SafetyReportItem>> =
+        _isAdmin
+            .flatMapLatest { admin ->
+                if (!admin) {
+                    kotlinx.coroutines.flow.flowOf(emptyList())
+                } else {
+                    userRepository.observeAllSafetyReports()
+                        .catch { emit(emptyList()) }
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     init {
         refreshLinkedProviders()
         viewModelScope.launch {
             runCatching { userRepository.syncLinkedProvidersToFirestore() }
+        }
+        viewModelScope.launch {
+            _isAdmin.value = runCatching { userRepository.isCurrentUserAdmin() }.getOrDefault(false)
         }
         viewModelScope.launch {
             privateProfileState.collect { priv ->
@@ -886,4 +905,159 @@ class ProfileViewModel(
             }
         }
     }
+
+    fun submitSafetyReport(
+        targetUid: String,
+        targetType: com.example.data.model.SafetyReportTargetType,
+        reason: com.example.data.model.SafetyReportReason,
+        targetId: String? = null,
+        targetDisplayName: String? = null,
+        details: String? = null,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val res = userRepository.submitSafetyReport(
+                targetUid = targetUid,
+                targetType = targetType,
+                reason = reason,
+                targetId = targetId,
+                targetDisplayName = targetDisplayName,
+                details = details
+            )
+            if (res.isSuccess) {
+                val msg = "Reporte enviado. Gracias por ayudar a mantener VYB seguro."
+                _actionMessage.value = msg
+                onResult(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.localizedMessage ?: "No se pudo enviar el reporte."
+                _actionMessage.value = err
+                onResult(false, err)
+            }
+        }
+    }
+
+    fun reviewSafetyReport(
+        report: com.example.data.model.SafetyReportItem,
+        nextStatus: com.example.data.model.SafetyReportStatus,
+        moderatorNote: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (!_isAdmin.value) {
+            onResult(false, "Acceso restringido a administradores.")
+            return
+        }
+        viewModelScope.launch {
+            val res = userRepository.updateSafetyReportStatus(
+                reportId = report.reportId,
+                fromStatus = report.status,
+                toStatus = nextStatus,
+                moderatorNote = moderatorNote
+            )
+            if (res.isSuccess) {
+                val msg = "Revisión guardada y registrada en la bitácora."
+                _actionMessage.value = msg
+                onResult(true, msg)
+            } else {
+                val err = res.exceptionOrNull()?.localizedMessage ?: "No se pudo guardar la revisión."
+                _actionMessage.value = err
+                onResult(false, err)
+            }
+        }
+    }
+
+    fun deleteAccountWithPassword(
+        context: Context,
+        currentPassword: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val cleanPassword = AuthCredentialHelper.sanitizePassword(currentPassword)
+        if (cleanPassword.length < AuthCredentialHelper.MIN_PASSWORD_LENGTH) {
+            onResult(false, "Ingresa tu contraseña actual para confirmar.")
+            return
+        }
+        val authEmail = userRepository.getEmailPasswordProviderEmail()
+            ?: privateProfileState.value?.authEmail
+            ?: Firebase.auth.currentUser?.email
+        if (authEmail.isNullOrBlank()) {
+            onResult(false, "No encontramos un correo con contraseña vinculado. Usa verificación con Google.")
+            return
+        }
+        viewModelScope.launch {
+            val credential = com.google.firebase.auth.EmailAuthProvider.getCredential(authEmail, cleanPassword)
+            val publicUser = (publicProfileState.value as? UiState.Success)?.data
+            val privateUser = privateProfileState.value
+            val res = userRepository.deleteCurrentAccount(credential, publicUser, privateUser)
+            if (res.isSuccess) {
+                clearLocalSessionAfterDeletion(context)
+                onResult(true, "Tu cuenta de VYB fue eliminada permanentemente.")
+            } else {
+                onResult(
+                    false,
+                    res.exceptionOrNull()?.localizedMessage
+                        ?: "No se pudo verificar tu contraseña o eliminar la cuenta."
+                )
+            }
+        }
+    }
+
+    fun deleteAccountWithGoogle(
+        activity: Activity,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val clientId = try {
+            activity.getString(com.example.R.string.default_web_client_id)
+        } catch (_: Exception) {
+            onResult(false, "Falta la configuración de Google Sign-In en el proyecto.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val credentialManager = CredentialManager.create(activity)
+                val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInOption)
+                    .build()
+                val cred = credentialManager.getCredential(activity, request).credential
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val googleCred = GoogleAuthProvider.getCredential(token, null)
+                    val publicUser = (publicProfileState.value as? UiState.Success)?.data
+                    val privateUser = privateProfileState.value
+                    val res = userRepository.deleteCurrentAccount(googleCred, publicUser, privateUser)
+                    if (res.isSuccess) {
+                        clearLocalSessionAfterDeletion(activity.applicationContext)
+                        onResult(true, "Tu cuenta de VYB fue eliminada permanentemente.")
+                    } else {
+                        onResult(
+                            false,
+                            res.exceptionOrNull()?.localizedMessage ?: "No se pudo eliminar tu cuenta."
+                        )
+                    }
+                } else {
+                    onResult(false, "No se recibió una credencial válida de Google.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GetCredentialCancellationException) {
+                onResult(false, "Confirmación con Google cancelada.")
+            } catch (t: Throwable) {
+                onResult(
+                    false,
+                    AuthCredentialHelper.mapFirebaseAuthError(t, "No se pudo confirmar con Google.")
+                )
+            }
+        }
+    }
+
+    private suspend fun clearLocalSessionAfterDeletion(context: Context) {
+        runCatching { preferencesStore.setLastLoginIdentifier("") }
+        runCatching { com.example.core.VybInstantAlertsService.stop(context) }
+        runCatching {
+            CredentialManager.create(context)
+                .clearCredentialState(androidx.credentials.ClearCredentialStateRequest())
+        }
+        runCatching { Firebase.auth.signOut() }
+    }
 }
+

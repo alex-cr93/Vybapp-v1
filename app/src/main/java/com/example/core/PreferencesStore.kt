@@ -65,7 +65,6 @@ class PreferencesStore(private val context: Context) {
         val SEND_LONG_PRESS_TOOLTIP_DISMISSED = booleanPreferencesKey("send_long_press_tooltip_dismissed")
         val INSTANT_BG_ALERTS_ENABLED = booleanPreferencesKey("instant_bg_alerts_enabled")
         val VOICE_PLAYBACK_SPEED = floatPreferencesKey("voice_playback_speed")
-        val SELECTED_VOICE_EFFECT = stringPreferencesKey("selected_voice_effect")
         val RECENT_EMOJIS = stringPreferencesKey("recent_emojis")
         val CUSTOM_STICKERS_JSON = stringPreferencesKey("custom_stickers_json")
         val USE_VYB_INTEGRATED_KEYBOARD = booleanPreferencesKey("use_vyb_integrated_keyboard")
@@ -142,10 +141,6 @@ class PreferencesStore(private val context: Context) {
 
     val voicePlaybackSpeed: Flow<Float> = safeData.map { prefs ->
         normalizeVoicePlaybackSpeed(prefs[Keys.VOICE_PLAYBACK_SPEED] ?: 1.0f)
-    }
-
-    val selectedVoiceEffect: Flow<VoiceEffectId> = safeData.map { prefs ->
-        VoiceEffectId.fromId(prefs[Keys.SELECTED_VOICE_EFFECT])
     }
 
     val recentEmojis: Flow<List<String>> = safeData.map { prefs ->
@@ -468,12 +463,6 @@ class PreferencesStore(private val context: Context) {
         val safe = normalizeVoicePlaybackSpeed(speed)
         context.vybDataStore.edit { prefs ->
             prefs[Keys.VOICE_PLAYBACK_SPEED] = safe
-        }
-    }
-
-    suspend fun setSelectedVoiceEffect(effect: VoiceEffectId) {
-        context.vybDataStore.edit { prefs ->
-            prefs[Keys.SELECTED_VOICE_EFFECT] = effect.id
         }
     }
 

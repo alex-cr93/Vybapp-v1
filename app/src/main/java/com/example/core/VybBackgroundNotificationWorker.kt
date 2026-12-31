@@ -42,6 +42,8 @@ class VybBackgroundNotificationWorker(
             )
             val soundEnabled = privateUser?.soundEnabled != false
             val callAlertsEnabled = privateUser?.callAlertsEnabled != false
+            val sinpeAlertsEnabled = privateUser?.sinpeAlertsEnabled != false
+            val blockedUids = privateUser?.blockedUids?.toSet().orEmpty()
             prefs.setAlertPreferences(soundEnabled = soundEnabled, callAlertsEnabled = callAlertsEnabled)
             val mutedChatIds = prefs.getMutedChatIds()
 
@@ -58,7 +60,8 @@ class VybBackgroundNotificationWorker(
             }.filter { uid !in it.hiddenForUids }
 
             val totalUnreadCount = chatsList.sumOf { chat ->
-                if (chat.id in mutedChatIds) 0L else (chat.unreadCounts[uid] ?: 0L).coerceAtLeast(0L)
+                val senderBlocked = chat.lastMessageSenderId != null && chat.lastMessageSenderId in blockedUids
+                if (chat.id in mutedChatIds || senderBlocked) 0L else (chat.unreadCounts[uid] ?: 0L).coerceAtLeast(0L)
             }.toInt().coerceIn(0, 999)
             prefs.setUnreadBadgeCount(totalUnreadCount)
             if (totalUnreadCount == 0) {
@@ -71,16 +74,25 @@ class VybBackgroundNotificationWorker(
             chatsList.forEach { chat ->
                 val unread = chat.unreadCounts[uid] ?: 0L
                 val tsMillis = chat.lastMessageAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: 0L
-                if (unread > 0L && chat.lastMessageSenderId != uid && tsMillis > 0L) {
+                val senderUid = chat.lastMessageSenderId
+                val isBillSplit = chat.lastMessageText.contains("Dividir cuenta", ignoreCase = true) ||
+                    chat.lastMessageText.contains("Cuenta compartida", ignoreCase = true) ||
+                    chat.lastMessageText.contains("₡")
+                if (unread > 0L && tsMillis > 0L && senderUid != uid && senderUid !in blockedUids) {
                     runCatching { chatRepo.acknowledgeChatDelivered(chat.id) }
-                    val isBillSplit = chat.lastMessageText.contains("Dividir cuenta", ignoreCase = true) ||
-                        chat.lastMessageText.contains("Cuenta compartida", ignoreCase = true) ||
-                        chat.lastMessageText.contains("₡")
                     val isBuzz = ChatViewModel.isBuzzPreviewText(chat.lastMessageText)
+                    val channelAllowed = shouldNotifyBackgroundChat(
+                        senderId = senderUid,
+                        currentUid = uid,
+                        blockedUids = blockedUids,
+                        isBillSplit = isBillSplit,
+                        soundEnabled = soundEnabled,
+                        sinpeAlertsEnabled = sinpeAlertsEnabled
+                    )
                     val allowed = NotificationHelper.shouldNotifyChatMessage(
                         chatId = chat.id,
                         mutedChatIds = mutedChatIds,
-                        soundEnabled = soundEnabled,
+                        soundEnabled = channelAllowed,
                         isAppForeground = ActiveChatTracker.isAppForeground,
                         activeVisibleChatId = ActiveChatTracker.activeChatId
                     )
@@ -90,7 +102,6 @@ class VybBackgroundNotificationWorker(
                             val shouldRedact = hidePreviews || chat.id in lockedChatIds
                             val title = ChatViewModel.resolveChatDisplayTitle(chat, uid)
                             val isGroup = chat.chatType == "group"
-                            val senderUid = chat.lastMessageSenderId
                             val senderDisplayName = senderUid?.let { chat.participantNames[it] }
                                 ?.takeIf { it.isNotBlank() }
                                 ?: title
@@ -145,7 +156,9 @@ class VybBackgroundNotificationWorker(
                 callSnaps.documents.forEach { doc ->
                     val call = doc.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         ?: return@forEach
-                    if (NotificationHelper.isIncomingCallForUser(call, uid)) {
+                    if (NotificationHelper.isIncomingCallForUser(call, uid) &&
+                        shouldNotifyBackgroundCall(call.callerId, blockedUids)
+                    ) {
                         val eventKey = "call_${call.id}"
                         if (prefs.markEventNotifiedIfNew(eventKey)) {
                             val callerBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
@@ -175,6 +188,30 @@ class VybBackgroundNotificationWorker(
             throw e
         } catch (_: Exception) {
             Result.retry()
+        }
+    }
+
+    companion object {
+        fun shouldNotifyBackgroundChat(
+            senderId: String?,
+            currentUid: String,
+            blockedUids: Set<String>,
+            isBillSplit: Boolean,
+            soundEnabled: Boolean,
+            sinpeAlertsEnabled: Boolean
+        ): Boolean {
+            if (senderId != null && (senderId == currentUid || senderId in blockedUids)) {
+                return false
+            }
+            return if (isBillSplit) soundEnabled && sinpeAlertsEnabled else soundEnabled
+        }
+
+        fun shouldNotifyBackgroundCall(
+            callerId: String?,
+            blockedUids: Set<String>
+        ): Boolean {
+            if (callerId.isNullOrBlank()) return false
+            return callerId !in blockedUids
         }
     }
 }

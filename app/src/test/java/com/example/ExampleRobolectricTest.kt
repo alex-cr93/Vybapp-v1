@@ -61,13 +61,12 @@ class ExampleRobolectricTest: BaseRobolectricTest() {
         composeTestRule.onNodeWithText("Continuar con Google", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("saved_password_credential_button").assertDoesNotExist()
 
-        // Expand SMS fallback on login tab and verify 8-digit Costa Rica phone enables SMS button
+        // Expand SMS section on login tab and verify transparent "Próximamente" notice displays
         composeTestRule.onNodeWithTag("toggle_sms_login_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("send_sms_button").performScrollTo().assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("phone_input").performScrollTo().performTextInput("88887777")
+        composeTestRule.onNodeWithTag("login_sms_coming_soon_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("sms_coming_soon_email_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("send_sms_button").performScrollTo().assertIsEnabled()
 
         // Switch theme modes without crash
         composeTestRule.onNodeWithTag("theme_option_amoled").performScrollTo().performClick()

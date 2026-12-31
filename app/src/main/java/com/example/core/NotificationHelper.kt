@@ -655,6 +655,13 @@ object NotificationHelper {
         }
     }
 
+    fun cancelIncomingCallNotifications(context: Context, callId: String) {
+        if (callId.isBlank()) return
+        cancelNotification(context, callId.hashCode())
+        cancelNotification(context, "call_$callId".hashCode())
+        cancelNotificationsByTag(context, "call_$callId")
+    }
+
     fun cancelNotificationsByTag(context: Context, tag: String) {
         if (tag.isBlank()) return
         runCatching {

@@ -184,11 +184,16 @@ import com.example.ui.components.ChatMediaGallerySheet
 import com.example.ui.components.ChatUnicodeEmojiPanel
 import com.example.ui.components.ForwardMessageSheet
 import com.example.ui.components.LiveTypingIndicatorRow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.ui.components.LocalVybAnimationsActive
 import com.example.ui.components.LockUnlockAnimatorView
 import com.example.ui.components.LockedMessageCapsuleContent
 import com.example.ui.components.StickerCreatorDialog
 import com.example.ui.components.VybMultimediaTab
 import com.example.ui.components.deleteLastGraphemeCluster
+import com.example.ui.components.trackViewportVisibility
 import com.example.ui.components.LockedMessageConfigSheet
 import com.example.ui.components.SendLongPressFirstTimeTooltip
 import com.example.ui.components.SendLongPressQuickMenu
@@ -299,13 +304,11 @@ import com.example.core.LocationHelper
 import com.example.core.MediaUtils
 import com.example.core.MessageUnlockEvaluator
 import com.example.core.PermissionDenialBottomSheet
-import com.example.core.PcmVoiceRecorderSession
 import com.example.core.PermissionFeature
 import com.example.core.PermissionHelper
 import com.example.core.PreferencesStore
-import com.example.core.VoiceEffectId
-import com.example.core.VoiceModulatorEngine
 import com.example.core.VoicePlaybackManager
+import com.example.core.VoiceRecorderSession
 import com.example.core.formatVoiceDuration
 import com.example.core.nextVoicePlaybackSpeed
 import com.example.reactions.ReactionBadgesView
@@ -336,8 +339,6 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.StarredMessagesSheet
 import com.example.ui.components.UserStatusBadge
 import com.example.ui.components.resolveVisibleUserStatus
-import com.example.ui.components.VoiceEffectFloatingGlassMenu
-import com.example.ui.components.VoiceEffectWavesButton
 import com.example.ui.components.VoiceNoteWaveform
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybBombIndicatorRow
@@ -404,6 +405,7 @@ fun ChatsScreen(
     onBlockUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
     onUnblockUser: (uid: String) -> Unit = {},
     onBlockByIdentifier: (query: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _ -> },
+    onReportTarget: (com.example.data.model.ReportTargetRequest) -> Unit = {},
     loadFullMediaFile: suspend (String) -> File?,
     onOpenAssistant: (tab: AssistantToolTab, prompt: String?, draft: String, chat: Chat?, messages: List<ChatMessage>) -> Unit,
     onStartCall: (calleeUid: String, calleeName: String, calleeAvatar: String?, isVideo: Boolean) -> Unit,
@@ -661,6 +663,19 @@ fun ChatsScreen(
                         initialMessage = text
                     )
                 },
+                onReportStory = { story ->
+                    viewingStoryAuthorId = null
+                    val liveAuthor = storyAuthorProfiles[story.authorId]
+                    val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName.ifBlank { "Usuario VYB" }
+                    onReportTarget(
+                        com.example.data.model.ReportTargetRequest(
+                            targetUid = story.authorId,
+                            targetDisplayName = resolvedName,
+                            targetType = com.example.data.model.SafetyReportTargetType.STORY,
+                            targetId = story.id
+                        )
+                    )
+                },
                 onDismiss = { viewingStoryAuthorId = null }
             )
         } else {
@@ -685,6 +700,15 @@ fun ChatsScreen(
                 } else {
                     onBlockUser(uid, name)
                 }
+            },
+            onReportUser = { uid, name ->
+                onReportTarget(
+                    com.example.data.model.ReportTargetRequest(
+                        targetUid = uid,
+                        targetDisplayName = name,
+                        targetType = com.example.data.model.SafetyReportTargetType.USER
+                    )
+                )
             },
             onDismiss = { inspectedContact = null },
             onOpenDirectChat = { uid, name, avatar ->
@@ -1717,7 +1741,6 @@ private fun ChatRoomScreen(
     val roomPrefsStore = remember(context) { PreferencesStore(context) }
     val hiddenMessageIds by roomPrefsStore.hiddenMessageIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val voicePlaybackSpeed by roomPrefsStore.voicePlaybackSpeed.collectAsStateWithLifecycle(initialValue = 1.0f)
-    val selectedEffect by roomPrefsStore.selectedVoiceEffect.collectAsStateWithLifecycle(initialValue = VoiceEffectId.ORIGINAL)
     val recentEmojis by roomPrefsStore.recentEmojis.collectAsStateWithLifecycle(initialValue = emptyList())
     val customStickers by roomPrefsStore.customStickers.collectAsStateWithLifecycle(initialValue = emptyList())
     val giphyRepository = remember { GiphyRepository() }
@@ -1858,13 +1881,9 @@ private fun ChatRoomScreen(
 
     var voiceStage by remember { mutableStateOf(VoiceDraftStage.IDLE) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
-    var rawVoiceWavFile by remember(chat.id) { mutableStateOf<File?>(null) }
     var previewAudioFile by remember(chat.id) { mutableStateOf<File?>(null) }
     var previewDurationSec by remember(chat.id) { mutableIntStateOf(0) }
-    var showEffectsSheet by remember(chat.id) { mutableStateOf(false) }
-    var isProcessingVoiceEffect by remember(chat.id) { mutableStateOf(false) }
-    var voiceEffectJob by remember(chat.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val recorderSession = remember(context) { PcmVoiceRecorderSession(context.applicationContext) }
+    val recorderSession = remember(context) { VoiceRecorderSession(context.applicationContext) }
     val playbackManager = remember { VoicePlaybackManager() }
     var activePlaybackKey by remember { mutableStateOf<String?>(null) }
     var playbackProgress by remember { mutableFloatStateOf(0f) }
@@ -1875,9 +1894,6 @@ private fun ChatRoomScreen(
     val canDeleteChat = currentUser.userId in chat.participantUids
 
     fun cleanupVoiceDraftFiles() {
-        voiceEffectJob?.cancel()
-        voiceEffectJob = null
-        isProcessingVoiceEffect = false
         if (activePlaybackKey == "__preview__") {
             playbackManager.stop()
             activePlaybackKey = null
@@ -1885,22 +1901,15 @@ private fun ChatRoomScreen(
             playbackPositionSec = 0
         }
         val oldPreview = previewAudioFile
-        val oldRaw = rawVoiceWavFile
         previewAudioFile = null
-        rawVoiceWavFile = null
         previewDurationSec = 0
-        showEffectsSheet = false
         runCatching { oldPreview?.delete() }
-        if (oldRaw != null && oldRaw.absolutePath != oldPreview?.absolutePath) {
-            runCatching { oldRaw.delete() }
-        }
     }
 
     fun startRecordingSession() {
         cleanupVoiceDraftFiles()
         playbackManager.stop()
         activePlaybackKey = null
-        showEffectsSheet = false
         if (recorderSession.start().isSuccess) {
             recordingSeconds = 0
             voiceStage = VoiceDraftStage.RECORDING
@@ -1909,98 +1918,12 @@ private fun ChatRoomScreen(
         }
     }
 
-    fun applyVoiceEffectToDraft(
-        effect: VoiceEffectId,
-        autoPlayAfter: Boolean
-    ) {
-        val baseWav = rawVoiceWavFile ?: return
-        if (activePlaybackKey == "__preview__") {
-            playbackManager.stop()
-            activePlaybackKey = null
-            playbackProgress = 0f
-            playbackPositionSec = 0
-        }
-        voiceEffectJob?.cancel()
-        voiceEffectJob = scope.launch {
-            isProcessingVoiceEffect = true
-            try {
-                val voiceDir = File(context.cacheDir, "voice").apply { mkdirs() }
-                val targetFile = File(voiceDir, "vyb_voice_${effect.id}_${System.currentTimeMillis()}.m4a")
-                val result = VoiceModulatorEngine.processWavToM4a(
-                    sourceWavFile = baseWav,
-                    outputM4aFile = targetFile,
-                    effect = effect
-                )
-                if (result.isSuccess) {
-                    val modulated = result.getOrThrow()
-                    val rendered = modulated.outputFile
-                    val previousPreview = previewAudioFile
-                    previewAudioFile = rendered
-                    if (previousPreview != null &&
-                        previousPreview.absolutePath != rendered.absolutePath &&
-                        previousPreview.absolutePath != baseWav.absolutePath
-                    ) {
-                        runCatching { previousPreview.delete() }
-                    }
-                    if (modulated.degradedToOriginal) {
-                        Toast.makeText(
-                            context,
-                            "Efecto no soportado en este dispositivo; se usó audio Original.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    if (autoPlayAfter && voiceStage == VoiceDraftStage.PREVIEW) {
-                        playbackManager.play(
-                            key = "__preview__",
-                            file = rendered,
-                            initialSeekFraction = 0f,
-                            playbackSpeed = voicePlaybackSpeed,
-                            onPreparedDurationMs = { _ ->
-                                playbackPositionSec = 0
-                            },
-                            onCompleted = {
-                                activePlaybackKey = null
-                                playbackProgress = 0f
-                                playbackPositionSec = 0
-                            },
-                            onError = { msg ->
-                                activePlaybackKey = null
-                                playbackProgress = 0f
-                                playbackPositionSec = 0
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                        if (playbackManager.activeKey == "__preview__") {
-                            activePlaybackKey = "__preview__"
-                            playbackProgress = 0f
-                        }
-                    }
-                } else {
-                    // Safe degradation: preserve the base original recording for preview/send
-                    previewAudioFile = baseWav
-                    Toast.makeText(
-                        context,
-                        "No se pudo aplicar el efecto; se usará el audio Original.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } finally {
-                isProcessingVoiceEffect = false
-            }
-        }
-    }
-
     fun finishRecordingToPreview() {
         val result = recorderSession.stopAndFinalize()
         if (result != null) {
-            rawVoiceWavFile = result.first
             previewAudioFile = result.first
             previewDurationSec = result.second
             voiceStage = VoiceDraftStage.PREVIEW
-            applyVoiceEffectToDraft(
-                effect = selectedEffect,
-                autoPlayAfter = selectedEffect.isEffectActive
-            )
         } else {
             voiceStage = VoiceDraftStage.IDLE
             Toast.makeText(context, "La grabación fue muy corta o no se guardó.", Toast.LENGTH_SHORT).show()
@@ -2112,20 +2035,14 @@ private fun ChatRoomScreen(
         onDispose {
             activeSoundStickerMsgId = null
             reactionBarController.dismiss()
-            voiceEffectJob?.cancel()
             recorderSession.cancel()
             playbackManager.stop()
             runCatching { previewAudioFile?.delete() }
-            runCatching { rawVoiceWavFile?.delete() }
         }
     }
 
     BackHandler(enabled = showEmojiPanel) {
         showEmojiPanel = false
-    }
-
-    BackHandler(enabled = showEffectsSheet) {
-        showEffectsSheet = false
     }
 
     BackHandler(enabled = spotlightTarget != null) {
@@ -2400,11 +2317,14 @@ private fun ChatRoomScreen(
         }
     }
 
-    LaunchedEffect(chat.id, hasActiveTimeLock) {
+    val chatLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(chat.id, hasActiveTimeLock, chatLifecycleOwner) {
         if (!hasActiveTimeLock) return@LaunchedEffect
-        while (hasActiveTimeLock) {
-            unlockClockNowMs = System.currentTimeMillis()
-            delay(15_000L)
+        chatLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (hasActiveTimeLock) {
+                unlockClockNowMs = System.currentTimeMillis()
+                delay(15_000L)
+            }
         }
     }
 
@@ -2667,11 +2587,14 @@ private fun ChatRoomScreen(
         }
     }
     var typingClockNowMs by remember(chat.id) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(chat.id, hasAnyRemoteTyping, chat.typingUpdatedAt) {
+    LaunchedEffect(chat.id, hasAnyRemoteTyping, chat.typingUpdatedAt, chatLifecycleOwner) {
         typingClockNowMs = System.currentTimeMillis()
-        while (hasAnyRemoteTyping) {
-            delay(3_000L)
-            typingClockNowMs = System.currentTimeMillis()
+        if (!hasAnyRemoteTyping) return@LaunchedEffect
+        chatLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (hasAnyRemoteTyping) {
+                delay(3_000L)
+                typingClockNowMs = System.currentTimeMillis()
+            }
         }
     }
     val activePeerTyping = remember(
@@ -3634,7 +3557,7 @@ private fun ChatRoomScreen(
             itemsIndexed(
                 items = visibleMessages,
                 key = { _, msg -> msg.id },
-                contentType = { _, msg -> msg.messageType }
+                contentType = { _, msg -> resolveChatMessageContentType(msg) }
             ) { index, msg ->
                 val isMine = msg.senderId == currentUser.userId
                 val groupMeta = groupingMetas[index]
@@ -3885,8 +3808,14 @@ private fun ChatRoomScreen(
                                                     playbackProgress = 0f
                                                     playbackPositionSec = 0
                                                 } else {
-                                                    val cachedFile = File(context.cacheDir, "vyb_media_${mediaId}.m4a")
-                                                    if (cachedFile.exists() && cachedFile.length() > 0L) {
+                                                    val safeId = com.example.core.SecurityValidators.sanitizeMediaId(mediaId)
+                                                    val cachedFile = runCatching {
+                                                        com.example.core.SecurityValidators.ensureContainedInDir(
+                                                            context.cacheDir,
+                                                            File(context.cacheDir, "vyb_media_${safeId}.m4a")
+                                                        )
+                                                    }.getOrNull()
+                                                    if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0L) {
                                                         toggleAudioPlayback(audioMsg.id, cachedFile)
                                                     } else {
                                                         scope.launch {
@@ -3909,8 +3838,14 @@ private fun ChatRoomScreen(
                                                     playbackProgress = fraction.coerceIn(0f, 1f)
                                                     playbackPositionSec = (targetMs / 1000).coerceAtLeast(0)
                                                 } else if (!mediaId.isNullOrBlank()) {
-                                                    val cachedFile = File(context.cacheDir, "vyb_media_${mediaId}.m4a")
-                                                    if (cachedFile.exists() && cachedFile.length() > 0L) {
+                                                    val safeId = com.example.core.SecurityValidators.sanitizeMediaId(mediaId)
+                                                    val cachedFile = runCatching {
+                                                        com.example.core.SecurityValidators.ensureContainedInDir(
+                                                            context.cacheDir,
+                                                            File(context.cacheDir, "vyb_media_${safeId}.m4a")
+                                                        )
+                                                    }.getOrNull()
+                                                    if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0L) {
                                                         seekAudioPlayback(audioMsg.id, cachedFile, fraction)
                                                     } else {
                                                         scope.launch {
@@ -4295,34 +4230,6 @@ private fun ChatRoomScreen(
             }
         }
 
-        // Compact floating Liquid Glass menu for Original + 8 voice effects (recording & preview only)
-        AnimatedVisibility(
-            visible = showEffectsSheet &&
-                pendingMediaUri == null &&
-                editingMessage == null &&
-                (voiceStage == VoiceDraftStage.RECORDING || voiceStage == VoiceDraftStage.PREVIEW),
-            enter = fadeIn(tween(160)) + slideInVertically { it / 3 } + expandVertically(
-                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
-            ),
-            exit = fadeOut(tween(120)) + shrinkVertically()
-        ) {
-            VoiceEffectFloatingGlassMenu(
-                selectedEffect = selectedEffect,
-                isProcessing = isProcessingVoiceEffect,
-                isPreviewMode = voiceStage == VoiceDraftStage.PREVIEW,
-                onSelectEffect = { chosenEffect ->
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    scope.launch { roomPrefsStore.setSelectedVoiceEffect(chosenEffect) }
-                    if (voiceStage == VoiceDraftStage.PREVIEW && rawVoiceWavFile != null) {
-                        applyVoiceEffectToDraft(effect = chosenEffect, autoPlayAfter = true)
-                    } else {
-                        showEffectsSheet = false
-                    }
-                },
-                onClose = { showEffectsSheet = false }
-            )
-        }
-
         // Compact active Bomb Mode banner when armed (e.g. via custom seconds from long-press Send)
         AnimatedVisibility(
             visible = selectedBombSec != null && editingMessage == null && pendingMediaUri == null && voiceStage == VoiceDraftStage.IDLE,
@@ -4498,7 +4405,6 @@ private fun ChatRoomScreen(
                         showBombTimerPicker = false
                         showSendQuickMenu = false
                         showEmojiPanel = false
-                        showEffectsSheet = false
                         val granted = ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.RECORD_AUDIO
@@ -4781,11 +4687,7 @@ private fun ChatRoomScreen(
                                             )
                                         }
                                     } else {
-                                        val micA11y = if (selectedEffect.isEffectActive) {
-                                            "Grabar nota de voz con efecto ${selectedEffect.label}"
-                                        } else {
-                                            "Grabar nota de voz"
-                                        }
+                                        val micA11y = "Grabar nota de voz"
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -4861,11 +4763,7 @@ private fun ChatRoomScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (selectedEffect.isEffectActive) {
-                                        "Grabando · ${selectedEffect.shortLabel}"
-                                    } else {
-                                        "Grabando nota de voz..."
-                                    },
+                                    text = "Grabando nota de voz...",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -4877,17 +4775,6 @@ private fun ChatRoomScreen(
                                     color = vybColors.secondaryText
                                 )
                             }
-                            VoiceEffectWavesButton(
-                                selectedEffect = selectedEffect,
-                                isExpanded = showEffectsSheet,
-                                isProcessing = false,
-                                enabled = true,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showEffectsSheet = !showEffectsSheet
-                                },
-                                testTagName = "voice_recording_effects_button"
-                            )
                             IconButton(
                                 onClick = {
                                     recorderSession.cancel()
@@ -4947,24 +4834,16 @@ private fun ChatRoomScreen(
                                         toggleAudioPlayback("__preview__", previewFile)
                                     }
                                 },
-                                enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
+                                enabled = previewFile != null && !isSendingAudio,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("voice_preview_play_button")
                             ) {
-                                if (isProcessingVoiceEffect) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                        contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isPreviewPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPreviewPlaying) "Pausar vista previa" else "Escuchar vista previa",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -4972,13 +4851,10 @@ private fun ChatRoomScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val previewHeaderText = when {
-                                        isProcessingVoiceEffect -> "Procesando ${selectedEffect.shortLabel}..."
-                                        selectedBombSec != null && selectedEffect.isEffectActive ->
-                                            "${selectedEffect.shortLabel} · Bomba ${selectedBombSec}s"
-                                        selectedBombSec != null -> "Vista previa · Bomba ${selectedBombSec}s"
-                                        selectedEffect.isEffectActive -> "Vista previa · ${selectedEffect.shortLabel}"
-                                        else -> "Vista previa"
+                                    val previewHeaderText = if (selectedBombSec != null) {
+                                        "Vista previa · Bomba ${selectedBombSec}s"
+                                    } else {
+                                        "Vista previa"
                                     }
                                     Text(
                                         text = previewHeaderText,
@@ -5010,28 +4886,17 @@ private fun ChatRoomScreen(
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                                     },
                                     onSeek = { fraction ->
-                                        if (previewFile != null && !isProcessingVoiceEffect) {
+                                        if (previewFile != null) {
                                             seekAudioPlayback("__preview__", previewFile, fraction)
                                         }
                                     },
                                     barCount = 24,
                                     touchHeight = 48.dp,
                                     visualHeight = 22.dp,
-                                    enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
+                                    enabled = previewFile != null && !isSendingAudio,
                                     modifier = Modifier.testTag("voice_preview_waveform")
                                 )
                             }
-                            VoiceEffectWavesButton(
-                                selectedEffect = selectedEffect,
-                                isExpanded = showEffectsSheet,
-                                isProcessing = isProcessingVoiceEffect,
-                                enabled = !isSendingAudio,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showEffectsSheet = !showEffectsSheet
-                                },
-                                testTagName = "voice_preview_effects_button"
-                            )
                             IconButton(
                                 onClick = {
                                     cleanupVoiceDraftFiles()
@@ -5050,14 +4915,12 @@ private fun ChatRoomScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    if (previewFile != null && !isSendingAudio && !isProcessingVoiceEffect) {
+                                    if (previewFile != null && !isSendingAudio) {
                                         if (isPreviewPlaying) {
                                             playbackManager.stop()
                                             activePlaybackKey = null
                                         }
-                                        showEffectsSheet = false
                                         val bomb = selectedBombSec
-                                        val rawToClean = rawVoiceWavFile
                                         requestScrollToBottomAfterSend()
                                         chatViewModel.sendVoiceMessage(
                                             chat = chat,
@@ -5067,14 +4930,13 @@ private fun ChatRoomScreen(
                                             bombDurationSec = bomb,
                                             onSent = {
                                                 selectedBombSec = null
-                                                runCatching { rawToClean?.delete() }
                                                 cleanupVoiceDraftFiles()
                                                 voiceStage = VoiceDraftStage.IDLE
                                             }
                                         )
                                     }
                                 },
-                                enabled = previewFile != null && !isSendingAudio && !isProcessingVoiceEffect,
+                                enabled = previewFile != null && !isSendingAudio,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
@@ -6027,7 +5889,7 @@ private fun ChatRoomScreen(
                     )
                     break
                 }
-                delay(250L)
+                delay(500L)
             }
         }
         ZoomableMediaLightbox(
@@ -6742,6 +6604,22 @@ private fun PendingMediaDraftBar(
     }
 }
 
+internal fun resolveChatMessageContentType(msg: ChatMessage): String {
+    if (msg.deletedForEveryone == true) return "deleted"
+    if (msg.bombDurationSec != null) return "bomb_${msg.messageType}"
+    return when {
+        msg.isVybGifMessage() -> "media_gif"
+        msg.isVybImageStickerMessage() -> "media_sticker_img"
+        msg.isVybVideoStickerMessage() -> "media_sticker_vid"
+        msg.messageType == "media" -> when (msg.mediaType) {
+            "video" -> "media_video"
+            "image" -> "media_image"
+            else -> "media_file"
+        }
+        else -> msg.messageType
+    }
+}
+
 @Composable
 private fun BuzzMessageCard(
     senderName: String,
@@ -6750,43 +6628,57 @@ private fun BuzzMessageCard(
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
-    val pulse = rememberInfiniteTransition(label = "bip_card_electric")
-    val boltScale by pulse.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(380, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bip_bolt_scale"
-    )
-    val boltTilt by pulse.animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(260),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bip_bolt_tilt"
-    )
-    val ringAlpha by pulse.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 0.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(720),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "bip_ring_alpha"
-    )
-    val ringScale by pulse.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.48f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(720),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "bip_ring_scale"
-    )
+    val animationsActive = LocalVybAnimationsActive.current
+    var isVisibleOnScreen by remember { mutableStateOf(true) }
+    val shouldPulse = animationsActive && isVisibleOnScreen
+    val boltScale: Float
+    val boltTilt: Float
+    val ringAlpha: Float
+    val ringScale: Float
+    if (shouldPulse) {
+        val pulse = rememberInfiniteTransition(label = "bip_card_electric")
+        boltScale = pulse.animateFloat(
+            initialValue = 0.90f,
+            targetValue = 1.22f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(380, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bip_bolt_scale"
+        ).value
+        boltTilt = pulse.animateFloat(
+            initialValue = -6f,
+            targetValue = 6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(260),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bip_bolt_tilt"
+        ).value
+        ringAlpha = pulse.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 0.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(720),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "bip_ring_alpha"
+        ).value
+        ringScale = pulse.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.48f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(720),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "bip_ring_scale"
+        ).value
+    } else {
+        boltScale = 1.0f
+        boltTilt = 0f
+        ringAlpha = 0.48f
+        ringScale = 1.05f
+    }
     val bipAccent = MaterialTheme.colorScheme.primary
     val rippleTint = if (vybColors.isDark) Color.White else bipAccent
     val titleColor = MaterialTheme.colorScheme.onSurface
@@ -6799,6 +6691,7 @@ private fun BuzzMessageCard(
         shadowElevation = if (vybColors.isDark) 0.dp else 1.dp,
         modifier = modifier
             .widthIn(max = 280.dp)
+            .trackViewportVisibility { isVisibleOnScreen = it }
             .testTag("bip_message_card")
     ) {
         Row(

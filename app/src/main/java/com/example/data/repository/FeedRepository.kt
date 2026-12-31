@@ -336,7 +336,12 @@ class FeedRepository(
             }
             val mimeType = metaSnap.getString("mimeType") ?: "image/jpeg"
             val totalChunks = (metaSnap.getLong("totalChunks") ?: 0L).toInt().coerceIn(0, 40)
-            val out = ByteArrayOutputStream()
+            val expectedBytes = (metaSnap.getLong("totalBytes") ?: 0L).toInt()
+            if (totalChunks <= 0) {
+                return Result.failure(IllegalStateException("Archivo multimedia incompleto."))
+            }
+            val out = ByteArrayOutputStream(expectedBytes.coerceAtLeast(0))
+            var missingChunk = false
             coroutineScope {
                 (0 until totalChunks).chunked(6).forEach { window ->
                     val chunkBytes = window.map { idx ->
@@ -346,11 +351,19 @@ class FeedRepository(
                         }
                     }.awaitAll()
                     chunkBytes.forEach { bytes ->
-                        if (bytes != null) out.write(bytes)
+                        if (bytes == null) {
+                            missingChunk = true
+                        } else {
+                            out.write(bytes)
+                        }
                     }
                 }
             }
-            Result.success(mimeType to out.toByteArray())
+            val assembled = out.toByteArray()
+            if (missingChunk || assembled.isEmpty() || (expectedBytes > 0 && assembled.size != expectedBytes)) {
+                return Result.failure(IllegalStateException("Descarga multimedia incompleta. Reintentando…"))
+            }
+            Result.success(mimeType to assembled)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

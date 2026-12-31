@@ -105,16 +105,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AuthCredentialHelper
+import com.example.core.CountryPhoneHelper
 import com.example.core.findActivityOrNull
 import com.example.core.vybAutofill
 import com.example.data.model.ThemeMode
 import com.example.data.model.UsernameAvailability
-import com.example.ui.components.CostaRicaPhoneVisualTransformation
+import com.example.ui.components.InternationalPhoneInputField
+import com.example.ui.components.LegalDocumentTab
+import com.example.ui.components.LegalDocumentsDialog
+import com.example.ui.components.SmsComingSoonCard
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybGoogleButton
 import com.example.ui.components.VybLogoBadge
 import com.example.ui.components.VybPrimaryGradientButton
-import com.example.ui.components.formatCostaRicaPhone
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.AuthViewModel
@@ -139,12 +142,14 @@ fun AuthScreen(
     val imeVisible = WindowInsets.isImeVisible
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Iniciar sesión, 1 = Crear cuenta
+    var registerMethod by remember { mutableIntStateOf(0) } // 0 = Correo, 1 = Teléfono (SMS)
     var passwordFocused by remember { mutableStateOf(false) }
     var showLoginPassword by remember { mutableStateOf(false) }
     var showRegisterPassword by remember { mutableStateOf(false) }
     var showRegisterConfirmPassword by remember { mutableStateOf(false) }
     var showSmsFallback by remember { mutableStateOf(false) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
+    var showLegalDialogTab by remember { mutableStateOf<LegalDocumentTab?>(null) }
     var resetIdentifier by remember { mutableStateOf("") }
 
     LaunchedEffect(context) {
@@ -513,121 +518,15 @@ fun AuthScreen(
                                         )
                                     }
 
-                                    AnimatedVisibility(visible = showSmsFallback || uiState.smsVerificationId != null) {
+                                    AnimatedVisibility(visible = showSmsFallback) {
                                         Column(modifier = Modifier.padding(top = 8.dp)) {
-                                            if (uiState.smsVerificationId == null) {
-                                                val phoneMask = remember { CostaRicaPhoneVisualTransformation() }
-                                                val phoneIncomplete = uiState.phoneDigits.isNotEmpty() && uiState.phoneDigits.length < 8
-                                                OutlinedTextField(
-                                                    value = uiState.phoneDigits,
-                                                    onValueChange = authViewModel::updatePhoneDigits,
-                                                    label = { Text("Teléfono Costa Rica (+506)") },
-                                                    placeholder = {
-                                                        Text(
-                                                            text = "8888-8888",
-                                                            maxLines = 1,
-                                                            softWrap = false,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    },
-                                                    prefix = {
-                                                        Text(
-                                                            "+506 ",
-                                                            style = VybMonoTabularStyle,
-                                                            fontWeight = FontWeight.SemiBold
-                                                        )
-                                                    },
-                                                    leadingIcon = {
-                                                        Icon(Icons.Filled.PhoneAndroid, contentDescription = "Teléfono")
-                                                    },
-                                                    visualTransformation = phoneMask,
-                                                    isError = phoneIncomplete,
-                                                    supportingText = {
-                                                        Text(
-                                                            text = if (phoneIncomplete) {
-                                                                "Debe tener exactamente 8 dígitos (XXXX-XXXX)"
-                                                            } else {
-                                                                "Formato Costa Rica: XXXX-XXXX (8 dígitos)"
-                                                            },
-                                                            color = if (phoneIncomplete) MaterialTheme.colorScheme.error else vybColors.secondaryText
-                                                        )
-                                                    },
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                    singleLine = true,
-                                                    textStyle = VybMonoTabularStyle,
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("phone_input")
-                                                )
-
-                                                Spacer(Modifier.height(10.dp))
-                                                OutlinedButton(
-                                                    onClick = { activity?.let { authViewModel.sendPhoneOtp(it) } },
-                                                    enabled = !uiState.isLoading && uiState.phoneDigits.length == 8,
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag("send_sms_button")
-                                                ) {
-                                                    Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text("Enviar código SMS de 6 dígitos")
+                                            SmsComingSoonCard(
+                                                cardTestTag = "login_sms_coming_soon_card",
+                                                onSwitchToEmail = { showSmsFallback = false },
+                                                onContinueWithGoogle = {
+                                                    activity?.let { authViewModel.signInWithGoogle(it) }
                                                 }
-                                            } else {
-                                                OutlinedTextField(
-                                                    value = uiState.otpCode,
-                                                    onValueChange = authViewModel::updateOtpCode,
-                                                    label = { Text("Código OTP de 6 dígitos") },
-                                                    placeholder = { Text("123456") },
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                    singleLine = true,
-                                                    textStyle = VybMonoTabularStyle,
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("otp_input")
-                                                )
-
-                                                Spacer(Modifier.height(10.dp))
-                                                Button(
-                                                    onClick = authViewModel::verifyOtpCode,
-                                                    enabled = !uiState.isLoading && uiState.otpCode.length == 6,
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag("verify_otp_button")
-                                                ) {
-                                                    Text("Verificar código")
-                                                }
-
-                                                Spacer(Modifier.height(6.dp))
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    TextButton(
-                                                        onClick = authViewModel::resetPhoneStep,
-                                                        modifier = Modifier.heightIn(min = 48.dp)
-                                                    ) {
-                                                        Text("Cambiar número")
-                                                    }
-                                                    TextButton(
-                                                        enabled = uiState.resendSecondsLeft == 0 && !uiState.isLoading,
-                                                        onClick = { activity?.let { authViewModel.sendPhoneOtp(it) } },
-                                                        modifier = Modifier.heightIn(min = 48.dp)
-                                                    ) {
-                                                        val label = if (uiState.resendSecondsLeft > 0) {
-                                                            "Reenviar (${uiState.resendSecondsLeft}s)"
-                                                        } else {
-                                                            "Reenviar SMS"
-                                                        }
-                                                        Text(label, style = VybMonoTabularStyle)
-                                                    }
-                                                }
-                                            }
+                                            )
                                         }
                                     }
                                 }
@@ -659,7 +558,7 @@ fun AuthScreen(
                                             color = vybColors.hairlineBorder
                                         )
                                         Text(
-                                            text = "  o regístrate con correo  ",
+                                            text = "  o regístrate con  ",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = vybColors.secondaryText
                                         )
@@ -668,8 +567,83 @@ fun AuthScreen(
                                             color = vybColors.hairlineBorder
                                         )
                                     }
-                                    Spacer(Modifier.height(16.dp))
+                                    Spacer(Modifier.height(14.dp))
 
+                                    // Method selector: Correo | Teléfono (SMS)
+                                    val showRegisterPhone = registerMethod == 1 || uiState.smsVerificationId != null
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (vybColors.isDark) vybColors.glassSurface else Color(0xFFE7ECF5),
+                                        border = BorderStroke(0.9.dp, vybColors.hairlineBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            val methods = listOf(
+                                                Triple(0, "Correo", "register_method_email"),
+                                                Triple(1, "Teléfono (SMS)", "register_method_phone")
+                                            )
+                                            methods.forEach { (idx, label, tag) ->
+                                                val active = (idx == 1 && showRegisterPhone) || (idx == 0 && !showRegisterPhone)
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = when {
+                                                        active && vybColors.isDark -> vybColors.glassNavActivePill
+                                                        active -> Color.White
+                                                        else -> Color.Transparent
+                                                    },
+                                                    border = if (active) {
+                                                        BorderStroke(
+                                                            0.9.dp,
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = if (vybColors.isDark) 0.45f else 0.30f)
+                                                        )
+                                                    } else {
+                                                        null
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            if (idx == 0 && uiState.smsVerificationId != null) {
+                                                                authViewModel.resetPhoneStep()
+                                                            }
+                                                            registerMethod = idx
+                                                            authViewModel.clearMessages()
+                                                        }
+                                                        .testTag(tag)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (idx == 0) Icons.Filled.Email else Icons.Filled.Sms,
+                                                            contentDescription = null,
+                                                            tint = if (active) MaterialTheme.colorScheme.primary else vybColors.secondaryText,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(
+                                                            text = label,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (active) MaterialTheme.colorScheme.onSurface else vybColors.secondaryText,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(Modifier.height(14.dp))
+
+                                    if (!showRegisterPhone) {
                                     OutlinedTextField(
                                         value = uiState.registerEmailInput,
                                         onValueChange = authViewModel::updateRegisterEmailInput,
@@ -873,6 +847,18 @@ fun AuthScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         testTag = "register_email_submit_button"
                                     )
+                                    } else {
+                                        SmsComingSoonCard(
+                                            cardTestTag = "register_sms_coming_soon_card",
+                                            onSwitchToEmail = {
+                                                registerMethod = 0
+                                                authViewModel.clearMessages()
+                                            },
+                                            onContinueWithGoogle = {
+                                                activity?.let { authViewModel.signInWithGoogle(it) }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -929,9 +915,46 @@ fun AuthScreen(
                     color = vybColors.secondaryText,
                     textAlign = TextAlign.Center
                 )
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { showLegalDialogTab = LegalDocumentTab.PRIVACY },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auth_privacy_policy_button")
+                    ) {
+                        Text(
+                            text = "Privacidad",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = vybColors.secondaryText
+                        )
+                    }
+                    Text("·", color = vybColors.secondaryText)
+                    TextButton(
+                        onClick = { showLegalDialogTab = LegalDocumentTab.TERMS },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auth_terms_button")
+                    ) {
+                        Text(
+                            text = "Términos de uso",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = vybColors.secondaryText
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
             }
         }
+    }
+
+    showLegalDialogTab?.let { initialTab ->
+        LegalDocumentsDialog(
+            initialTab = initialTab,
+            onDismiss = { showLegalDialogTab = null }
+        )
     }
 
     if (showForgotPasswordDialog) {
@@ -1196,7 +1219,7 @@ fun OnboardingProfileScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val phonePreview = formatCostaRicaPhone(uiState.normalizedPhone)
+                                    val phonePreview = uiState.formattedPhonePreview
                                     Text(
                                         text = buildString {
                                             append("@")
@@ -1290,57 +1313,21 @@ fun OnboardingProfileScreen(
                         )
 
                         Spacer(Modifier.height(12.dp))
-                        val onboardingPhoneMask = remember { CostaRicaPhoneVisualTransformation() }
-                        val onboardingPhoneError = uiState.phoneDigits.isNotEmpty() && uiState.phoneDigits.length < 8
-                        OutlinedTextField(
-                            value = uiState.phoneDigits,
-                            onValueChange = registrationViewModel::updatePhoneDigits,
-                            label = { Text("Teléfono (+506, opcional)") },
-                            placeholder = {
-                                Text(
-                                    text = "8888-8888",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            prefix = {
-                                Text(
-                                    "+506 ",
-                                    style = VybMonoTabularStyle,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
-                            visualTransformation = onboardingPhoneMask,
-                            isError = onboardingPhoneError,
-                            supportingText = if (onboardingPhoneError) {
-                                {
-                                    Text(
-                                        text = "Debe tener exactamente 8 dígitos (XXXX-XXXX)",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
+                        InternationalPhoneInputField(
+                            selectedCountry = uiState.phoneCountry,
+                            localDigits = uiState.phoneDigits,
+                            onSelectCountry = registrationViewModel::updatePhoneCountry,
+                            onLocalDigitsChange = registrationViewModel::updatePhoneDigits,
+                            label = "Teléfono (opcional)",
+                            inputTestTag = "onboarding_phone_input",
+                            pickerTestTag = "onboarding_country_picker_button",
+                            optional = true,
+                            imeAction = ImeAction.Done,
+                            onImeDone = {
+                                if (uiState.isFormValid && !uiState.isSaving) {
+                                    registrationViewModel.submitRegistration(context, isAccountVerified)
                                 }
-                            } else {
-                                null
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (uiState.isFormValid && !uiState.isSaving) {
-                                        registrationViewModel.submitRegistration(context, isAccountVerified)
-                                    }
-                                }
-                            ),
-                            singleLine = true,
-                            textStyle = VybMonoTabularStyle,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("onboarding_phone_input")
+                            }
                         )
 
                         Spacer(Modifier.height(18.dp))

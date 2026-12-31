@@ -457,6 +457,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "year", "month", "day", "dateKey", "type", "visibility", "allowedUids", "viewCount", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Server-managed RBAC admin role entry assigned exclusively in Firebase Console",
+      "type": "object",
+      "properties": {
+        "active": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["admin", "moderator"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["active"]
+    },
+    "SafetyReport": {
+      "title": "SafetyReport",
+      "description": "User/story/chat abuse report submitted by an authenticated user and reviewed by verified admins",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["user", "story", "chat"] },
+        "targetId": { "type": "string" },
+        "targetDisplayName": { "type": "string" },
+        "reason": { "type": "string", "enum": ["spam", "harassment", "inappropriate", "impersonation", "other"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved", "dismissed"] },
+        "moderatorNote": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "targetUid", "targetType", "reason", "status", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable admin moderation audit log without plain-text PII",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "action": { "type": "string", "enum": ["report_status_updated", "report_note_updated"] },
+        "targetReportId": { "type": "string" },
+        "fromStatus": { "type": "string", "enum": ["open", "in_review", "resolved", "dismissed"] },
+        "toStatus": { "type": "string", "enum": ["open", "in_review", "resolved", "dismissed"] },
+        "noteLength": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "targetReportId", "fromStatus", "toStatus", "createdAt"]
     }
   },
   "firestore": {
@@ -539,6 +585,18 @@
     "/spectrum_memories/{memoryId}": {
       "schema": { "$ref": "#/entities/SpectrumMemory" },
       "description": "Chronological memories in Espectro VYB with per-memory privacy"
+    },
+    "/admin_users/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Server-managed RBAC admin registry (client writes blocked)"
+    },
+    "/safety_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReport" },
+      "description": "UGC abuse reports readable by reporter and moderated by verified admins"
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin moderation audit log without plain-text PII"
     }
   }
 }

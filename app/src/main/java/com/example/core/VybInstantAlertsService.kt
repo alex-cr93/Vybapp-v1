@@ -333,7 +333,7 @@ class VybInstantAlertsService : Service() {
                 }
                 val endedIds = activeRingingCallIds - currentlyRingingIds
                 endedIds.forEach { endedCallId ->
-                    NotificationHelper.cancelNotification(applicationContext, endedCallId.hashCode())
+                    NotificationHelper.cancelIncomingCallNotifications(applicationContext, endedCallId)
                 }
                 activeRingingCallIds.clear()
                 activeRingingCallIds.addAll(currentlyRingingIds)

@@ -401,6 +401,32 @@ test("Chats & SINPE cards enforce participant isolation, missing-doc get, delete
     })
   );
 
+  // Participant Alice cannot spoof message participantUids to inject third-party Charlie or omit Bob
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_spoof_extra").set({
+      chatId: "chat_ab",
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Intentando filtrar chat privado",
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_ab").collection("messages").doc("msg_spoof_omit").set({
+      chatId: "chat_ab",
+      participantUids: [ALICE_UID],
+      senderId: ALICE_UID,
+      senderName: "Alicia",
+      messageType: "text",
+      text: "Intentando omitir participante",
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+
   // Non-participant Charlie cannot delete direct chat; participant Bob can delete direct chat
   await assertFails(charlieDb.collection("chats").doc("chat_ab").delete());
   await assertSucceeds(bobDb.collection("chats").doc("chat_ab").delete());
@@ -3679,12 +3705,313 @@ test("Starred messages: owner-only create/get/list/delete and strict schema vali
   );
 });
 
+test("Security hardening: vybmedia_files and chat documents reject dangerous MIME types, scripts, APKs, and path traversal names", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate();
 
+  // Safe video sticker MP4 & PDF document succeed
+  await assertSucceeds(
+    aliceDb.collection("vybmedia_files").doc("safe_sticker_mp4").set({
+      ownerId: ALICE_UID,
+      mimeType: "video/mp4",
+      totalChunks: 1,
+      totalBytes: 42000,
+      scope: "chat",
+      allowedUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("vybmedia_files").doc("safe_doc_pdf").set({
+      ownerId: ALICE_UID,
+      mimeType: "application/pdf",
+      totalChunks: 1,
+      totalBytes: 12000,
+      scope: "chat",
+      allowedUids: [ALICE_UID, BOB_UID],
+      createdAt: ts,
+    })
+  );
 
+  // Dangerous MIME types on vybmedia_files MUST fail at the server
+  for (const [idx, badMime] of [
+    "image/svg+xml",
+    "text/html",
+    "application/javascript",
+    "application/vnd.android.package-archive",
+    "application/x-sh",
+    "application/x-msdownload",
+    "application/xml",
+  ].entries()) {
+    await assertFails(
+      aliceDb.collection("vybmedia_files").doc(`bad_media_${idx}`).set({
+        ownerId: ALICE_UID,
+        mimeType: badMime,
+        totalChunks: 1,
+        totalBytes: 1024,
+        scope: "chat",
+        allowedUids: [ALICE_UID, BOB_UID],
+        createdAt: ts,
+      })
+    );
+  }
 
+  // Create a valid chat first so we can test document message validation
+  const chatId = `dm_${ALICE_UID}_${BOB_UID}`;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("chats").doc(chatId).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alicia", [BOB_UID]: "Bob" },
+      chatType: "direct",
+      lastMessageText: "",
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      createdBy: ALICE_UID,
+      lastMessageAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
 
+  const baseDocMsg = {
+    chatId,
+    participantUids: [ALICE_UID, BOB_UID],
+    senderId: ALICE_UID,
+    senderName: "Alicia",
+    messageType: "document",
+    text: "Adjunto",
+    documentSizeBytes: 2048,
+    deliveredTo: [ALICE_UID],
+    readBy: [ALICE_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
 
+  // Safe PDF document message succeeds
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("doc_ok").set({
+      ...baseDocMsg,
+      documentName: "comprobante_sinpe.pdf",
+      documentMimeType: "application/pdf",
+    })
+  );
 
+  // Path traversal and dangerous extensions/MIME types MUST fail
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("doc_traversal").set({
+      ...baseDocMsg,
+      documentName: "../../etc/passwd.txt",
+      documentMimeType: "text/plain",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("doc_apk").set({
+      ...baseDocMsg,
+      documentName: "update.apk",
+      documentMimeType: "application/octet-stream",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("doc_svg").set({
+      ...baseDocMsg,
+      documentName: "sticker.svg",
+      documentMimeType: "image/svg+xml",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("doc_html").set({
+      ...baseDocMsg,
+      documentName: "phish.html",
+      documentMimeType: "text/html",
+    })
+  );
+});
 
+test("44. Safety reports enforce reporter ownership, immutability, anti-self-report, and payload bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate();
+
+  const validReport = {
+    reporterUid: ALICE_UID,
+    targetUid: BOB_UID,
+    targetType: "story",
+    targetId: "story_123",
+    targetDisplayName: "Bob",
+    reason: "inappropriate",
+    details: "Contenido ofensivo en historia.",
+    status: "open",
+    createdAt: ts,
+  };
+
+  // Unauthenticated cannot create or read
+  await assertFails(unauthDb.collection("safety_reports").doc("rep_unauth").set(validReport));
+
+  // Alice can submit a valid report about Bob and read her own report
+  await assertSucceeds(aliceDb.collection("safety_reports").doc("rep_1").set(validReport));
+  await assertSucceeds(aliceDb.collection("safety_reports").doc("rep_1").get());
+  await assertSucceeds(
+    aliceDb.collection("safety_reports").where("reporterUid", "==", ALICE_UID).limit(20).get()
+  );
+
+  // Bob cannot read, update, or delete Alice's report; Alice cannot update or delete either
+  await assertFails(bobDb.collection("safety_reports").doc("rep_1").get());
+  await assertFails(bobDb.collection("safety_reports").doc("rep_1").delete());
+  await assertFails(aliceDb.collection("safety_reports").doc("rep_1").update({ status: "closed" }));
+  await assertFails(aliceDb.collection("safety_reports").doc("rep_1").delete());
+
+  // Cannot self-report, impersonate reporterUid, use invalid reason, or exceed 400-char details
+  await assertFails(
+    aliceDb.collection("safety_reports").doc("rep_self").set({
+      ...validReport,
+      targetUid: ALICE_UID,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("safety_reports").doc("rep_spoof").set({
+      ...validReport,
+      reporterUid: BOB_UID,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("safety_reports").doc("rep_bad_reason").set({
+      ...validReport,
+      reason: "made_up_reason",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("safety_reports").doc("rep_long_details").set({
+      ...validReport,
+      details: "x".repeat(401),
+    })
+  );
+});
+
+test("45. Admin RBAC enforces server-managed admin_users, controlled report moderation, and immutable audit logs", async () => {
+  const ADMIN_UID = "user_admin_vyb";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const ts = pastDate();
+
+  // Seed admin_users entry only via privileged server bypass
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("admin_users").doc(ADMIN_UID).set({
+      active: true,
+      role: "admin",
+      updatedAt: ts,
+    });
+    await db.collection("safety_reports").doc("rep_mod_1").set({
+      reporterUid: ALICE_UID,
+      targetUid: BOB_UID,
+      targetType: "user",
+      targetId: BOB_UID,
+      targetDisplayName: "Bob",
+      reason: "harassment",
+      details: "Mensajes ofensivos reiterados.",
+      status: "open",
+      createdAt: ts,
+    });
+  });
+
+  // No client (neither normal user nor admin) can self-assign, edit, delete, or list admin_users
+  await assertFails(aliceDb.collection("admin_users").doc(ALICE_UID).set({ active: true }));
+  await assertFails(adminDb.collection("admin_users").doc(BOB_UID).set({ active: true }));
+  await assertFails(adminDb.collection("admin_users").doc(ADMIN_UID).delete());
+  await assertFails(adminDb.collection("admin_users").limit(10).get());
+  await assertFails(aliceDb.collection("admin_users").doc(ADMIN_UID).get());
+  // Self get is allowed so the app/web can verify admin role cleanly
+  await assertSucceeds(adminDb.collection("admin_users").doc(ADMIN_UID).get());
+  await assertSucceeds(aliceDb.collection("admin_users").doc(ALICE_UID).get());
+
+  // Non-admins cannot list all reports, update reports, or access/write audit logs
+  await assertFails(bobDb.collection("safety_reports").limit(20).get());
+  await assertFails(
+    aliceDb.collection("safety_reports").doc("rep_mod_1").update({
+      status: "resolved",
+      reviewedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("admin_audit_logs").doc("audit_unauth").set({
+      actorUid: ALICE_UID,
+      action: "report_status_updated",
+      targetReportId: "rep_mod_1",
+      fromStatus: "open",
+      toStatus: "resolved",
+      createdAt: pastDate(),
+    })
+  );
+  await assertFails(aliceDb.collection("admin_audit_logs").limit(10).get());
+
+  // Verified admin can list/get all reports and update ONLY status, moderatorNote, reviewedBy, updatedAt
+  await assertSucceeds(adminDb.collection("safety_reports").limit(50).get());
+  await assertSucceeds(adminDb.collection("safety_reports").doc("rep_mod_1").get());
+  await assertSucceeds(
+    adminDb.collection("safety_reports").doc("rep_mod_1").update({
+      status: "in_review",
+      moderatorNote: "Revisando evidencia reportada.",
+      reviewedBy: ADMIN_UID,
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Admin cannot tamper with immutable fields, spoof reviewedBy, use invalid status, or delete reports
+  await assertFails(
+    adminDb.collection("safety_reports").doc("rep_mod_1").update({
+      status: "resolved",
+      reason: "spam",
+      reviewedBy: ADMIN_UID,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("safety_reports").doc("rep_mod_1").update({
+      status: "resolved",
+      reviewedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("safety_reports").doc("rep_mod_1").update({
+      status: "arbitrary_status",
+      reviewedBy: ADMIN_UID,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(adminDb.collection("safety_reports").doc("rep_mod_1").delete());
+
+  // Admin can create and read immutable audit logs (without extra PII fields)
+  await assertSucceeds(
+    adminDb.collection("admin_audit_logs").doc("audit_1").set({
+      actorUid: ADMIN_UID,
+      action: "report_status_updated",
+      targetReportId: "rep_mod_1",
+      fromStatus: "open",
+      toStatus: "in_review",
+      noteLength: 29,
+      createdAt: pastDate(),
+    })
+  );
+  await assertSucceeds(adminDb.collection("admin_audit_logs").limit(20).get());
+  // Audit logs reject unexpected PII fields and are strictly immutable (no update/delete)
+  await assertFails(
+    adminDb.collection("admin_audit_logs").doc("audit_pii").set({
+      actorUid: ADMIN_UID,
+      action: "report_status_updated",
+      targetReportId: "rep_mod_1",
+      fromStatus: "open",
+      toStatus: "resolved",
+      userEmail: "leak@example.com",
+      createdAt: pastDate(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("admin_audit_logs").doc("audit_1").update({ toStatus: "dismissed" })
+  );
+  await assertFails(adminDb.collection("admin_audit_logs").doc("audit_1").delete());
+});
 
 

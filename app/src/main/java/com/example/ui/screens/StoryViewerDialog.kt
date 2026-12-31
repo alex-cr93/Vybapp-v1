@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
 import com.example.ui.components.VybGlassAlertDialog
@@ -135,6 +136,7 @@ internal fun StoryViewerDialog(
     onDeleteStory: (Story) -> Unit,
     onReply: (Story, String) -> Unit,
     onMessageViewer: (PublicUser) -> Unit = {},
+    onReportStory: ((Story) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     if (stories.isEmpty()) {
@@ -608,6 +610,19 @@ internal fun StoryViewerDialog(
                                             }
                                         )
                                     }
+                                }
+                            } else if (onReportStory != null) {
+                                IconButton(
+                                    onClick = { onReportStory(story) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("story_report_button")
+                                ) {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Filled.Flag,
+                                        contentDescription = "Reportar historia",
+                                        tint = Color.White.copy(alpha = 0.92f)
+                                    )
                                 }
                             }
                         }

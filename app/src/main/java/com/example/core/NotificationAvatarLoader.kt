@@ -140,42 +140,53 @@ object NotificationAvatarLoader {
         fallback
     }
 
-    private fun decodeSourceBitmap(context: Context, source: String, targetSizePx: Int): Bitmap? {
+    fun isAllowedAvatarSource(
+        source: String?,
+        requireDnsResolution: Boolean = false
+    ): Boolean {
+        val clean = source?.trim().orEmpty()
+        if (clean.isEmpty()) return false
         return when {
-            source.startsWith("data:image", ignoreCase = true) -> {
-                val bytes = MediaUtils.decodeBase64DataUri(source) ?: return null
+            clean.startsWith("data:image/", ignoreCase = true) -> true
+            clean.startsWith("https://", ignoreCase = true) ->
+                SecurityValidators.isPublicHttpsUrl(clean, requireDnsResolution = requireDnsResolution)
+            else -> false
+        }
+    }
+
+    private fun decodeSourceBitmap(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        source: String,
+        targetSizePx: Int
+    ): Bitmap? {
+        val clean = source.trim()
+        return when {
+            clean.startsWith("data:image/", ignoreCase = true) -> {
+                val bytes = MediaUtils.decodeBase64DataUri(clean) ?: return null
                 decodeSampledBytes(bytes, targetSizePx)
             }
-            source.startsWith("http://", ignoreCase = true) ||
-                source.startsWith("https://", ignoreCase = true) -> {
-                val bytes = downloadImageBytes(source) ?: return null
+            clean.startsWith("https://", ignoreCase = true) -> {
+                if (!SecurityValidators.isPublicHttpsUrl(clean, requireDnsResolution = true)) {
+                    return null
+                }
+                val bytes = downloadImageBytes(clean) ?: return null
                 decodeSampledBytes(bytes, targetSizePx)
             }
-            source.startsWith("content://", ignoreCase = true) -> {
-                val bytes = context.contentResolver.openInputStream(Uri.parse(source))?.use { input ->
-                    readBoundedBytes(input, MAX_DOWNLOAD_BYTES)
-                } ?: return null
-                decodeSampledBytes(bytes, targetSizePx)
-            }
-            source.startsWith("file://", ignoreCase = true) -> {
-                val path = Uri.parse(source).path ?: return null
-                val file = File(path)
-                if (!file.exists()) return null
-                val bytes = file.inputStream().use { readBoundedBytes(it, MAX_DOWNLOAD_BYTES) } ?: return null
-                decodeSampledBytes(bytes, targetSizePx)
-            }
+            // Reject file://, content://, http://, and unknown schemes from untrusted remote payloads
             else -> null
         }
     }
 
     private fun downloadImageBytes(urlString: String): ByteArray? {
+        if (!SecurityValidators.isPublicHttpsUrl(urlString, requireDnsResolution = true)) return null
+        val safeUrl = SecurityValidators.requireHttpsUrl(urlString) ?: return null
         var connection: HttpURLConnection? = null
         return try {
-            val url = URL(urlString)
+            val url = URL(safeUrl)
             connection = (url.openConnection() as? HttpURLConnection) ?: return null
             connection.connectTimeout = 2_500
             connection.readTimeout = 3_000
-            connection.instanceFollowRedirects = true
+            connection.instanceFollowRedirects = false
             connection.doInput = true
             connection.setRequestProperty("Accept", "image/*")
             val status = connection.responseCode

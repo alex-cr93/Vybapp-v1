@@ -6,7 +6,9 @@ import android.location.Geocoder
 import android.location.Location
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Looper
+import android.os.PowerManager
 import com.example.data.model.PrivateLocationInfo
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -73,10 +75,27 @@ class LocationHelper(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun observeLiveLocationUpdates(intervalMs: Long = 5000L): Flow<Location> = callbackFlow {
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs.coerceAtLeast(2500L))
-            .setMinUpdateIntervalMillis(2500L)
-            .setMinUpdateDistanceMeters(3f)
+    fun observeLiveLocationUpdates(intervalMs: Long = 8000L): Flow<Location> = callbackFlow {
+        val isPowerSave = runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isPowerSaveMode == true
+        }.getOrDefault(false)
+        val batteryPct = runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            pct?.takeIf { it in 1..100 }
+        }.getOrNull()
+
+        val adaptive = resolveAdaptiveLocationConfig(
+            isPowerSaveMode = isPowerSave,
+            batteryPercent = batteryPct,
+            requestedIntervalMs = intervalMs
+        )
+
+        val request = LocationRequest.Builder(adaptive.priority, adaptive.intervalMs)
+            .setMinUpdateIntervalMillis(adaptive.minUpdateIntervalMs)
+            .setMinUpdateDistanceMeters(adaptive.minUpdateDistanceMeters)
+            .setWaitForAccurateLocation(false)
             .build()
 
         val callback = object : LocationCallback() {
@@ -186,6 +205,60 @@ class LocationHelper(private val context: Context) {
                 meters < 1000.0 -> "A ${meters.roundToInt()} m"
                 else -> String.format(CR_LOCALE, "A %.1f km", meters / 1000.0)
             }
+        }
+
+        internal data class AdaptiveLocationConfig(
+            val priority: Int,
+            val intervalMs: Long,
+            val minUpdateIntervalMs: Long,
+            val minUpdateDistanceMeters: Float
+        )
+
+        /**
+         * Transparently adapts GPS polling cadence and accuracy priority to device battery
+         * conditions and Android Power Saver mode without requiring user settings.
+         */
+        internal fun resolveAdaptiveLocationConfig(
+            isPowerSaveMode: Boolean,
+            batteryPercent: Int?,
+            requestedIntervalMs: Long = 8_000L
+        ): AdaptiveLocationConfig {
+            val lowPower = isPowerSaveMode || (batteryPercent != null && batteryPercent <= 20)
+            return if (lowPower) {
+                AdaptiveLocationConfig(
+                    priority = Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    intervalMs = requestedIntervalMs.coerceAtLeast(25_000L),
+                    minUpdateIntervalMs = 15_000L,
+                    minUpdateDistanceMeters = 20f
+                )
+            } else {
+                val safeInterval = requestedIntervalMs.coerceAtLeast(5_000L)
+                AdaptiveLocationConfig(
+                    priority = Priority.PRIORITY_HIGH_ACCURACY,
+                    intervalMs = safeInterval,
+                    minUpdateIntervalMs = (safeInterval / 2L).coerceAtLeast(4_000L),
+                    minUpdateDistanceMeters = 10f
+                )
+            }
+        }
+
+        /**
+         * Filters redundant Firestore coordinate writes when the user is stationary while
+         * still publishing a periodic freshness heartbeat.
+         */
+        internal fun shouldPublishLiveLocationUpdate(
+            lastLat: Double?,
+            lastLng: Double?,
+            lastPublishedMs: Long,
+            newLat: Double,
+            newLng: Double,
+            nowMs: Long,
+            minDisplacementMeters: Double = 8.0,
+            heartbeatIntervalMs: Long = 25_000L
+        ): Boolean {
+            if (lastLat == null || lastLng == null || lastPublishedMs <= 0L) return true
+            if (nowMs - lastPublishedMs >= heartbeatIntervalMs) return true
+            return distanceMetersBetween(lastLat, lastLng, newLat, newLng) >= minDisplacementMeters
         }
     }
 }

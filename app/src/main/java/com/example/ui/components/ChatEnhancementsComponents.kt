@@ -379,34 +379,44 @@ fun LiveTypingIndicatorRow(
     modifier: Modifier = Modifier
 ) {
     val vybColors = LocalVybColors.current
-    val transition = rememberInfiniteTransition(label = "typing_dots_transition")
-    val dot0 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(520, delayMillis = 0, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "typing_dot_0"
-    )
-    val dot1 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(520, delayMillis = 150, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "typing_dot_1"
-    )
-    val dot2 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(520, delayMillis = 300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "typing_dot_2"
-    )
+    val animationsActive = LocalVybAnimationsActive.current
+    val dot0: Float
+    val dot1: Float
+    val dot2: Float
+    if (animationsActive) {
+        val transition = rememberInfiniteTransition(label = "typing_dots_transition")
+        dot0 = transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, delayMillis = 0, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "typing_dot_0"
+        ).value
+        dot1 = transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, delayMillis = 150, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "typing_dot_1"
+        ).value
+        dot2 = transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, delayMillis = 300, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "typing_dot_2"
+        ).value
+    } else {
+        dot0 = 0.72f
+        dot1 = 0.88f
+        dot2 = 0.72f
+    }
 
     Row(
         modifier = modifier

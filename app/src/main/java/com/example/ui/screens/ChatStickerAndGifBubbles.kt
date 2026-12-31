@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.util.Base64
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -9,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,10 +34,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -47,17 +54,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.core.StickerCreatorEngine
 import com.example.data.model.ChatMessage
+import com.example.ui.components.LocalVybAnimationsActive
 import com.example.ui.components.rememberVybAnimatedImageLoader
+import com.example.ui.components.trackViewportVisibility
 import com.example.ui.theme.LocalVybColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 internal fun ChatMessage.isVybGifMessage(): Boolean =
@@ -79,12 +94,42 @@ internal fun ChatMessage.isVybVideoStickerMessage(): Boolean =
 internal fun ChatMessage.isVybSoundVideoSticker(): Boolean =
     isVybVideoStickerMessage() && documentName == StickerCreatorEngine.TAG_STICKER_VIDEO_SOUND
 
+/**
+ * Builds an [ExoPlayer] configured for maximum cross-device compatibility:
+ * - Always enables Media3 automatic decoder fallback ([DefaultRenderersFactory.setEnableDecoderFallback]).
+ * - When [preferSoftwareDecoder] is true (automatically used after a hardware codec error),
+ *   prioritizes Android's universal software decoders (`c2.android.*` / `OMX.google.*`) so
+ *   video stickers play reliably even on devices with buggy or exhausted hardware decoders.
+ */
+@OptIn(UnstableApi::class)
+internal fun buildCompatibleStickerExoPlayer(
+    context: Context,
+    preferSoftwareDecoder: Boolean = false
+): ExoPlayer {
+    val renderersFactory = DefaultRenderersFactory(context.applicationContext)
+        .setEnableDecoderFallback(true)
+    if (preferSoftwareDecoder) {
+        renderersFactory.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                requiresSecureDecoder,
+                requiresTunnelingDecoder
+            )
+            codecs.sortedByDescending { info ->
+                val name = info.name
+                name.startsWith("c2.android.", ignoreCase = true) ||
+                    name.startsWith("OMX.google.", ignoreCase = true) ||
+                    name.contains(".sw.", ignoreCase = true)
+            }
+        }
+    }
+    return ExoPlayer.Builder(context.applicationContext, renderersFactory).build()
+}
+
 private fun decodeDataUriBytesIfNeeded(raw: String?): Any? {
     val trimmed = raw?.trim().orEmpty()
     if (trimmed.isEmpty()) return null
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-        return trimmed
-    }
+    com.example.core.SecurityValidators.requireHttpsUrl(trimmed)?.let { return it }
     if (trimmed.startsWith("data:")) {
         val commaIdx = trimmed.indexOf(',')
         if (commaIdx > 0 && commaIdx < trimmed.length - 1) {
@@ -122,9 +167,17 @@ internal fun ChatGifMessageContent(
         }
     }
 
-    val imageModel = remember(fullFile, msg.mediaPreviewData) {
-        fullFile ?: decodeDataUriBytesIfNeeded(msg.mediaPreviewData)
+    val decodedPreview by produceState<Any?>(initialValue = null, key1 = msg.mediaPreviewData) {
+        val raw = msg.mediaPreviewData?.trim().orEmpty()
+        value = when {
+            raw.isEmpty() -> null
+            raw.startsWith("https://", ignoreCase = true) -> com.example.core.SecurityValidators.requireHttpsUrl(raw)
+            raw.startsWith("http://", ignoreCase = true) -> null
+            else -> withContext(Dispatchers.Default) { decodeDataUriBytesIfNeeded(raw) }
+        }
     }
+
+    val imageModel = fullFile ?: decodedPreview
     val aspect = (msg.mediaAspectRatio ?: 1.25).toFloat().coerceIn(0.65f, 1.85f)
     val surfaceBg = if (vybColors.isDark) Color(0xFF141824) else MaterialTheme.colorScheme.surfaceContainerHigh
 
@@ -216,9 +269,17 @@ internal fun ChatFramelessStickerMessageContent(
         }
     }
 
-    val stickerModel = remember(fullFile, msg.mediaPreviewData) {
-        fullFile ?: decodeDataUriBytesIfNeeded(msg.mediaPreviewData)
+    val decodedPreview by produceState<Any?>(initialValue = null, key1 = msg.mediaPreviewData) {
+        val raw = msg.mediaPreviewData?.trim().orEmpty()
+        value = when {
+            raw.isEmpty() -> null
+            raw.startsWith("https://", ignoreCase = true) -> com.example.core.SecurityValidators.requireHttpsUrl(raw)
+            raw.startsWith("http://", ignoreCase = true) -> null
+            else -> withContext(Dispatchers.Default) { decodeDataUriBytesIfNeeded(raw) }
+        }
     }
+
+    val stickerModel = fullFile ?: decodedPreview
 
     Column(
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
@@ -264,7 +325,9 @@ internal fun ChatFramelessStickerMessageContent(
 
 /**
  * Frameless looping video sticker (NO background bubble) supporting optional audio.
- * Plays smoothly muted in a loop; tapping toggles sound ON/OFF when [hasSound] is true.
+ * Uses a TextureView-backed Media3 PlayerView (`R.layout.vyb_texture_player_view`),
+ * automatic software-decoder fallback, and a layered poster thumbnail underneath so video
+ * stickers render cleanly without black boxes on every Android device and OEM.
  */
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalFoundationApi::class)
@@ -284,48 +347,137 @@ internal fun ChatVideoSoundStickerMessageContent(
     val hasSound = msg.isVybSoundVideoSticker()
     val animatedLoader = rememberVybAnimatedImageLoader(context)
 
-    val videoFile by produceState<File?>(initialValue = null, key1 = msg.mediaId) {
+    var retryAttempt by remember(msg.id) { mutableIntStateOf(0) }
+    var isLoadingVideo by remember(msg.id) { mutableStateOf(!msg.mediaId.isNullOrBlank()) }
+    var useSoftwareDecoder by remember(msg.id) { mutableStateOf(false) }
+    var playbackFailed by remember(msg.id) { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember(msg.id) { mutableStateOf(false) }
+
+    val videoFile by produceState<File?>(
+        initialValue = null,
+        key1 = msg.mediaId,
+        key2 = retryAttempt
+    ) {
         val mid = msg.mediaId
-        if (!mid.isNullOrBlank()) {
-            value = loadFullMediaFile(mid)
+        if (mid.isNullOrBlank()) {
+            isLoadingVideo = false
+            value = null
+            return@produceState
+        }
+        isLoadingVideo = true
+        val loaded = runCatching { loadFullMediaFile(mid) }.getOrNull()
+        value = loaded?.takeIf { it.exists() && it.length() > 0L }
+        isLoadingVideo = false
+    }
+
+    val animationsActive = LocalVybAnimationsActive.current
+    var isVisibleOnScreen by remember(msg.id) { mutableStateOf(true) }
+    val shouldPlayVideo = animationsActive && isVisibleOnScreen && !isSpotlightPreview
+
+    val decodedPreview by produceState<Any?>(initialValue = null, key1 = msg.mediaPreviewData) {
+        val raw = msg.mediaPreviewData?.trim().orEmpty()
+        value = when {
+            raw.isEmpty() -> null
+            raw.startsWith("https://", ignoreCase = true) -> com.example.core.SecurityValidators.requireHttpsUrl(raw)
+            raw.startsWith("http://", ignoreCase = true) -> null
+            else -> withContext(Dispatchers.Default) { decodeDataUriBytesIfNeeded(raw) }
         }
     }
 
-    val previewModel = remember(msg.mediaPreviewData) {
-        decodeDataUriBytesIfNeeded(msg.mediaPreviewData)
+    // Fallback poster extracted locally from the downloaded clip if message had no mediaPreviewData
+    val extractedFallbackThumb by produceState<File?>(
+        initialValue = null,
+        key1 = videoFile,
+        key2 = decodedPreview
+    ) {
+        val file = videoFile
+        value = if (decodedPreview == null && file != null) {
+            StickerCreatorEngine.ensureLocalVideoPreviewFile(file)
+        } else {
+            null
+        }
     }
+    val effectivePreviewModel: Any? = decodedPreview ?: extractedFallbackThumb
 
-    val exoPlayer = remember(videoFile) {
+    // Allocate ExoPlayer ONLY while visible and active to avoid exhausting MediaCodec slots on budget phones
+    val exoPlayer = remember(videoFile, shouldPlayVideo, useSoftwareDecoder, playbackFailed, retryAttempt) {
         val file = videoFile ?: return@remember null
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-            repeatMode = Player.REPEAT_MODE_ONE
-            volume = 0f
-            playWhenReady = true
-            prepare()
-        }
+        if (!shouldPlayVideo || playbackFailed) return@remember null
+        hasRenderedFirstFrame = false
+        runCatching {
+            buildCompatibleStickerExoPlayer(
+                context = context,
+                preferSoftwareDecoder = useSoftwareDecoder
+            ).apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                playWhenReady = true
+                prepare()
+            }
+        }.onFailure {
+            if (!useSoftwareDecoder) {
+                useSoftwareDecoder = true
+            } else {
+                playbackFailed = true
+            }
+        }.getOrNull()
     }
 
     DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer?.release() }
+        val player = exoPlayer
+        val listener = if (player != null) {
+            object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    hasRenderedFirstFrame = true
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    hasRenderedFirstFrame = false
+                    if (!useSoftwareDecoder) {
+                        useSoftwareDecoder = true
+                    } else {
+                        playbackFailed = true
+                    }
+                }
+            }.also { player.addListener(it) }
+        } else {
+            null
+        }
+        onDispose {
+            if (player != null) {
+                if (listener != null) runCatching { player.removeListener(listener) }
+                runCatching { player.release() }
+            }
+            hasRenderedFirstFrame = false
+        }
     }
 
-    LaunchedEffect(exoPlayer, isSoundPlaying, hasSound) {
-        exoPlayer?.volume = if (hasSound && isSoundPlaying) 1f else 0f
+    LaunchedEffect(exoPlayer, isSoundPlaying, hasSound, shouldPlayVideo) {
+        exoPlayer?.volume = if (hasSound && isSoundPlaying && shouldPlayVideo) 1f else 0f
     }
 
     Column(
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-        modifier = if (isSpotlightPreview) Modifier else Modifier.testTag("msg_video_sticker_${msg.id}")
+        modifier = Modifier.trackViewportVisibility { isVisibleOnScreen = it }
     ) {
         Box(
             modifier = Modifier
                 .size(168.dp)
                 .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF141824))
+                .then(if (isSpotlightPreview) Modifier else Modifier.testTag("msg_video_sticker_${msg.id}"))
                 .combinedClickable(
                     onClick = {
-                        if (!isSpotlightPreview && hasSound) {
-                            onToggleSound()
+                        if (!isSpotlightPreview) {
+                            when {
+                                playbackFailed || (videoFile == null && !isLoadingVideo) -> {
+                                    playbackFailed = false
+                                    useSoftwareDecoder = true
+                                    retryAttempt += 1
+                                }
+                                hasSound -> onToggleSound()
+                            }
                         }
                     },
                     onDoubleClick = { if (!isSpotlightPreview) onDoubleTap() },
@@ -340,40 +492,71 @@ internal fun ChatVideoSoundStickerMessageContent(
                     }
                 }
         ) {
-            if (exoPlayer != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = exoPlayer
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { view ->
-                        if (view.player !== exoPlayer) view.player = exoPlayer
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (previewModel != null) {
+            // Layer 1: Poster thumbnail always rendered underneath to prevent any black frame flash
+            if (effectivePreviewModel != null) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(previewModel).build(),
+                    model = ImageRequest.Builder(context)
+                        .data(effectivePreviewModel)
+                        .build(),
                     imageLoader = animatedLoader,
                     contentDescription = msg.text.ifBlank { "Sticker" },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Box(
+            }
+
+            // Layer 2: TextureView-backed Media3 PlayerView (clips cleanly inside LazyColumn on all OEMs)
+            if (exoPlayer != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        (LayoutInflater.from(ctx).inflate(R.layout.vyb_texture_player_view, null, false) as PlayerView).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            player = exoPlayer
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== exoPlayer) {
+                            view.player = exoPlayer
+                        }
+                    },
+                    onRelease = { view ->
+                        view.player = null
+                    },
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF141824)),
-                    contentAlignment = Alignment.Center
-                ) {
+                        .alpha(if (hasRenderedFirstFrame) 1f else 0.01f)
+                        .testTag("video_sticker_player_view_${msg.id}")
+                )
+            }
+
+            // Layer 3: Subtle loading indicator only while fetching without a preview yet, or tap-to-retry icon if failed
+            if (isLoadingVideo && effectivePreviewModel == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+            } else if ((playbackFailed || (videoFile == null && !isLoadingVideo)) && !isSpotlightPreview) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(38.dp)
+                        .testTag("video_sticker_retry_badge_${msg.id}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Reintentar reproducción del sticker",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 

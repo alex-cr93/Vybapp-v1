@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -464,7 +465,10 @@ fun VybRoundedSquareAvatar(
         ),
         label = "vyb_rounded_avatar_ring_color"
     )
-    val ringAlpha = if (targetStatusColor != null) {
+    val animationsActive = LocalVybAnimationsActive.current
+    var isVisibleOnScreen by remember { mutableStateOf(true) }
+    val shouldPulseRing = targetStatusColor != null && animationsActive && isVisibleOnScreen
+    val ringAlphaState: State<Float> = if (shouldPulseRing) {
         val pulseTransition = rememberInfiniteTransition(label = "vyb_status_ring_pulse")
         pulseTransition.animateFloat(
             initialValue = 0.78f,
@@ -474,9 +478,9 @@ fun VybRoundedSquareAvatar(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "vyb_status_ring_alpha"
-        ).value
+        )
     } else {
-        1f
+        remember { mutableStateOf(0.92f) }
     }
 
     val outerShape = RoundedCornerShape(cornerRadius)
@@ -494,15 +498,25 @@ fun VybRoundedSquareAvatar(
         }
     }
 
-    Box(modifier = modifier.size(size)) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (targetStatusColor != null) {
+                    Modifier.trackViewportVisibility { isVisibleOnScreen = it }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val accentBrush = vybColors.accentBrush
         val hasRingOrBorder = targetStatusColor != null || showGradientRing || showBorder
-        val ringBrush = remember(targetStatusColor, animatedStatusColor, ringAlpha, showGradientRing, accentBrush) {
+        val ringBrush = remember(targetStatusColor, animatedStatusColor, showGradientRing, accentBrush, vybColors.hairlineBorder) {
             when {
                 targetStatusColor != null -> Brush.linearGradient(
                     colors = listOf(
-                        animatedStatusColor.copy(alpha = ringAlpha),
-                        animatedStatusColor.copy(alpha = (ringAlpha * 0.72f).coerceAtLeast(0.45f)),
+                        animatedStatusColor,
+                        animatedStatusColor.copy(alpha = 0.74f),
                         animatedStatusColor.copy(alpha = 0.58f)
                     )
                 )
@@ -519,14 +533,24 @@ fun VybRoundedSquareAvatar(
         val isNetworkOrUri = !avatarUrl.isNullOrBlank() &&
             (avatarUrl.startsWith("http") || avatarUrl.startsWith("content://") || avatarUrl.startsWith("file://"))
 
+        if (hasRingOrBorder) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (targetStatusColor != null) ringAlphaState.value else 1f
+                    }
+                    .border(
+                        width = if (targetStatusColor != null || showGradientRing) 2.5.dp else 1.dp,
+                        brush = ringBrush,
+                        shape = outerShape
+                    )
+            )
+        }
+
         val avatarContainerModifier = if (hasRingOrBorder) {
             Modifier
                 .fillMaxSize()
-                .border(
-                    width = if (targetStatusColor != null || showGradientRing) 2.5.dp else 1.dp,
-                    brush = ringBrush,
-                    shape = outerShape
-                )
                 .padding(4.dp)
                 .clip(innerShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -1056,8 +1080,18 @@ fun ThemeSelectorRow(
 @Composable
 fun rememberVybShimmerBrush(): Brush {
     val vybColors = LocalVybColors.current
+    val animationsActive = LocalVybAnimationsActive.current
     val base = if (vybColors.isDark) Color(0xFF181A1F) else Color(0xFFE5E9F0)
     val highlight = if (vybColors.isDark) Color(0xFF262930) else Color(0xFFF3F6FB)
+    if (!animationsActive) {
+        return remember(base, highlight) {
+            Brush.linearGradient(
+                colors = listOf(base, highlight, base),
+                start = Offset(0f, 0f),
+                end = Offset(320f, 180f)
+            )
+        }
+    }
     val transition = rememberInfiniteTransition(label = "vyb_shimmer_transition")
     val translate by transition.animateFloat(
         initialValue = -320f,

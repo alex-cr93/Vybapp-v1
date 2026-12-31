@@ -1,12 +1,21 @@
-# VYB Production Release ProGuard / R8 Security Rules
+# VYB R8 / ProGuard optimization rules for faster startup, lighter APK, and zero runtime crashes
 
-# Preserve Firestore / domain models annotated with @Keep
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
+-renamesourcefileattribute SourceFile
+
+# Firestore models, @Keep, @IgnoreExtraProperties, and local persisted DTOs
 -keep @androidx.annotation.Keep class * { *; }
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
+-keep @com.google.firebase.firestore.IgnoreExtraProperties class * { *; }
+-keep class com.example.data.model.** { *; }
+-keep class com.example.core.CustomStickerRecord { *; }
+-keep class com.example.core.GiphyGifItem { *; }
+-keep class com.example.core.CrashDiagnosticReport { *; }
+-keep class com.example.core.OfflineOutboxMessage { *; }
 
-# Preserve Kotlinx Serialization generated serializers & companions
+# Kotlinx Serialization & type-safe Navigation Compose routes
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
@@ -22,22 +31,27 @@
 -keepclasseswithmembers class com.example.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep class com.example.Route* { *; }
 
-# Preserve WebView JavascriptInterface bridge in YouTubeEmbedComponents
--keepclassmembers class com.example.ui.components.** {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
-# Preserve WebRTC JNI native bindings
+# Stream WebRTC JNI bindings (required for voice & video calls under R8)
 -keep class org.webrtc.** { *; }
+-keep class io.getstream.webrtc.** { *; }
 -dontwarn org.webrtc.**
+-dontwarn io.getstream.**
 
-# Strip verbose debug logs in minified release builds to prevent metadata leakage
--assumenosideeffects class android.util.Log {
-    public static int v(...);
-    public static int d(...);
-}
+# Coil animated GIF / WebP decoders
+-keep class coil.decode.** { *; }
 
-# Keep line numbers for crash diagnostics while obfuscating internal symbols
--keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute VYB
+# Media3 / ExoPlayer / Transformer
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+
+# Firebase, App Check, AI Logic, Credential Manager, and Play Services
+-keep class com.google.firebase.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn com.google.crypto.tink.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn java.lang.invoke.StringConcatFactory

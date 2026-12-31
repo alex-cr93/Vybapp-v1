@@ -207,7 +207,8 @@ fun StoriesWallScreen(
     privateAreaLabel: String?,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
     onReplyToStoryAuthor: (authorId: String, authorName: String, authorAvatar: String?, replyText: String) -> Unit,
-    onMessageStoryViewer: (viewerUid: String, viewerName: String, viewerAvatar: String?) -> Unit = { _, _, _ -> }
+    onMessageStoryViewer: (viewerUid: String, viewerName: String, viewerAvatar: String?) -> Unit = { _, _, _ -> },
+    onReportTarget: (com.example.data.model.ReportTargetRequest) -> Unit = {}
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
@@ -648,6 +649,19 @@ fun StoriesWallScreen(
                         viewer.avatarUrl
                     )
                 }
+            },
+            onReportStory = { story ->
+                viewerPayload = null
+                val liveAuthor = authorProfiles[story.authorId]
+                val resolvedName = liveAuthor?.displayName?.takeIf { it.isNotBlank() } ?: story.authorName.ifBlank { "Usuario VYB" }
+                onReportTarget(
+                    com.example.data.model.ReportTargetRequest(
+                        targetUid = story.authorId,
+                        targetDisplayName = resolvedName,
+                        targetType = com.example.data.model.SafetyReportTargetType.STORY,
+                        targetId = story.id
+                    )
+                )
             },
             onDismiss = { viewerPayload = null }
         )

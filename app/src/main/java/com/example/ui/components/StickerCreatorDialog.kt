@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -60,15 +62,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.CustomStickerRecord
 import com.example.core.MediaUtils
 import com.example.core.StickerCreatorEngine
+import com.example.ui.screens.buildCompatibleStickerExoPlayer
 import com.example.ui.theme.LocalVybColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -127,10 +131,15 @@ fun StickerCreatorDialog(
         inspecting = false
     }
 
-    val previewPlayer = remember(sourceUri, isVideo) {
+    var preferSoftwarePreview by remember(sourceUri) { mutableStateOf(false) }
+
+    val previewPlayer = remember(sourceUri, isVideo, preferSoftwarePreview) {
         if (!isVideo) null
         else runCatching {
-            ExoPlayer.Builder(context).build().apply {
+            buildCompatibleStickerExoPlayer(
+                context = context,
+                preferSoftwareDecoder = preferSoftwarePreview
+            ).apply {
                 repeatMode = Player.REPEAT_MODE_ONE
                 playWhenReady = true
             }
@@ -138,7 +147,24 @@ fun StickerCreatorDialog(
     }
 
     DisposableEffect(previewPlayer) {
-        onDispose { runCatching { previewPlayer?.release() } }
+        val player = previewPlayer
+        val listener = if (player != null) {
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    if (!preferSoftwarePreview) {
+                        preferSoftwarePreview = true
+                    }
+                }
+            }.also { player.addListener(it) }
+        } else {
+            null
+        }
+        onDispose {
+            if (player != null) {
+                if (listener != null) runCatching { player.removeListener(listener) }
+                runCatching { player.release() }
+            }
+        }
     }
 
     LaunchedEffect(previewPlayer, sourceUri, startSec, endSec, isVideo, isSaving) {
@@ -263,19 +289,21 @@ fun StickerCreatorDialog(
                         isVideo && previewPlayer != null -> {
                             AndroidView(
                                 factory = { ctx ->
-                                    PlayerView(ctx).apply {
-                                        player = previewPlayer
-                                        useController = false
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    (LayoutInflater.from(ctx).inflate(R.layout.vyb_texture_player_view, null, false) as PlayerView).apply {
                                         layoutParams = ViewGroup.LayoutParams(
                                             ViewGroup.LayoutParams.MATCH_PARENT,
                                             ViewGroup.LayoutParams.MATCH_PARENT
                                         )
+                                        player = previewPlayer
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        setShutterBackgroundColor(AndroidColor.TRANSPARENT)
                                     }
                                 },
                                 update = { view ->
                                     if (view.player !== previewPlayer) view.player = previewPlayer
                                 },
+                                onRelease = { view -> view.player = null },
                                 modifier = Modifier.fillMaxSize()
                             )
 

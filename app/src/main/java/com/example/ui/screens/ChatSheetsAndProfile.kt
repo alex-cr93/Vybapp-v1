@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
@@ -174,6 +175,7 @@ fun ContactProfileSheet(
     spectrumViewModel: SpectrumViewModel,
     isBlocked: Boolean = false,
     onToggleBlock: (uid: String, displayName: String, currentlyBlocked: Boolean) -> Unit = { _, _, _ -> },
+    onReportUser: (uid: String, displayName: String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
     onOpenDirectChat: (uid: String, name: String, avatar: String?) -> Unit,
     onStartCall: (uid: String, name: String, avatar: String?, isVideo: Boolean) -> Unit
@@ -416,6 +418,34 @@ fun ContactProfileSheet(
                                     color = if (isBlocked) vybColors.sinpeEmerald else MaterialTheme.colorScheme.error,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                            if (contactUid != currentUser.userId) {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onReportUser(contactUid, displayName)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, vybColors.hairlineBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("contact_profile_report_button")
+                                ) {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Filled.Flag,
+                                        contentDescription = null,
+                                        tint = vybColors.destructiveRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Reportar usuario",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         }
                     }

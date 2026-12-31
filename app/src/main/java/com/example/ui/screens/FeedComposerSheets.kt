@@ -172,10 +172,12 @@ private suspend fun loadPlayCompliantQuickMediaUris(
 
     runCatching {
         val authority = "${context.packageName}.fileprovider"
-        context.cacheDir.listFiles()
+        val cameraDir = java.io.File(context.cacheDir, "camera")
+        cameraDir.listFiles()
             ?.filter { file ->
                 file.isFile && file.length() > 0L && (
-                    file.name.startsWith("vyb_camera_") ||
+                    file.name.startsWith("vyb_capture_") ||
+                        file.name.startsWith("vyb_camera_") ||
                         file.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp")
                     )
             }

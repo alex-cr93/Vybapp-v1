@@ -107,6 +107,7 @@ import com.example.core.BitmapMemoryCache
 import com.example.core.formatVoicePlaybackSpeed
 import com.example.data.model.ChatMessage
 import com.example.data.model.SavedContact
+import com.example.ui.components.LocalVybAnimationsActive
 import com.example.ui.components.VoiceNoteWaveform
 import com.example.ui.components.VybAvatar
 import com.example.ui.theme.LocalVybColors
@@ -1173,36 +1174,46 @@ private fun VoiceAvatarPlayingWaveIndicator(
     barColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "voice_avatar_wave_transition")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.86f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 410, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "voice_avatar_wave_bar_1"
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.36f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = StartOffset(130)
-        ),
-        label = "voice_avatar_wave_bar_2"
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.24f,
-        targetValue = 0.82f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 450, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = StartOffset(240)
-        ),
-        label = "voice_avatar_wave_bar_3"
-    )
+    val animationsActive = LocalVybAnimationsActive.current
+    val bar1: Float
+    val bar2: Float
+    val bar3: Float
+    if (animationsActive) {
+        val transition = rememberInfiniteTransition(label = "voice_avatar_wave_transition")
+        bar1 = transition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 0.86f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 410, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "voice_avatar_wave_bar_1"
+        ).value
+        bar2 = transition.animateFloat(
+            initialValue = 0.36f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(130)
+            ),
+            label = "voice_avatar_wave_bar_2"
+        ).value
+        bar3 = transition.animateFloat(
+            initialValue = 0.24f,
+            targetValue = 0.82f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(240)
+            ),
+            label = "voice_avatar_wave_bar_3"
+        ).value
+    } else {
+        bar1 = 0.56f
+        bar2 = 0.84f
+        bar3 = 0.48f
+    }
 
     Canvas(modifier = modifier.size(10.dp)) {
         val strokePx = 1.8.dp.toPx()

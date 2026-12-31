@@ -251,12 +251,22 @@ object BitmapMemoryCache {
     }
 
     /**
-     * Evicts all in-memory decoded bitmaps (used during secure local cache wipe).
+     * Trims the in-memory bitmap LRU cache to a fraction of its maximum budget under OS memory pressure.
      */
-    fun clear() {
-        runCatching {
+    fun trimMemory(keepRatio: Float) {
+        val ratio = keepRatio.coerceIn(0f, 1f)
+        if (ratio <= 0f) {
             cache.evictAll()
-            inFlightDecodes.clear()
+        } else {
+            val targetKb = (maxCacheKb * ratio).toInt().coerceAtLeast(1)
+            cache.trimToSize(targetKb)
         }
+    }
+
+    /**
+     * Evicts all in-memory decoded bitmaps when the app is backgrounded under memory pressure.
+     */
+    fun clearMemory() {
+        cache.evictAll()
     }
 }

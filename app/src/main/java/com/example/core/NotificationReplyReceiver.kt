@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 class NotificationReplyReceiver : BroadcastReceiver() {
 
@@ -54,46 +55,104 @@ class NotificationReplyReceiver : BroadcastReceiver() {
             var resolvedPeerUid: String? = extraSenderUid
             var peerAvatarBitmap: android.graphics.Bitmap? = null
             try {
-                val uid = Firebase.auth.currentUser?.uid
-                if (uid.isNullOrBlank()) {
+                val completed = withTimeoutOrNull(BROADCAST_TIMEOUT_MS) {
+                    if (StartupCrashGuard.ensureFirebaseInitialized(appContext) !is FirebaseInitStatus.Ready) {
+                        NotificationHelper.showRepliedConfirmation(
+                            context = appContext,
+                            notificationId = notificationId,
+                            chatId = chatId,
+                            chatTitle = chatTitle,
+                            originalBody = originalBody,
+                            replyText = replyText,
+                            failedReason = "Abre VYB para enviar tu respuesta.",
+                            senderAvatarBitmap = null,
+                            senderUid = resolvedPeerUid
+                        )
+                        return@withTimeoutOrNull
+                    }
+
+                    val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                    if (uid.isNullOrBlank()) {
+                        peerAvatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                            context = appContext,
+                            avatarUrl = null,
+                            displayName = chatTitle,
+                            senderUid = resolvedPeerUid
+                        )
+                        NotificationHelper.showRepliedConfirmation(
+                            context = appContext,
+                            notificationId = notificationId,
+                            chatId = chatId,
+                            chatTitle = chatTitle,
+                            originalBody = originalBody,
+                            replyText = replyText,
+                            failedReason = "Inicia sesión en VYB para responder.",
+                            senderAvatarBitmap = peerAvatarBitmap,
+                            senderUid = resolvedPeerUid
+                        )
+                        return@withTimeoutOrNull
+                    }
+
+                    val dbId = appContext.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(dbId)
+                    val chatSnap = db.collection("chats").document(chatId).get().await()
+                    val chat = chatSnap.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val userSnap = db.collection("users_public").document(uid).get().await()
+                    val sender = userSnap.toObject(PublicUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: PublicUser(userId = uid, displayName = "Usuario VYB", username = "usuario")
+
+                    resolvedPeerUid = extraSenderUid ?: chat?.participantUids?.firstOrNull { it != uid }
+                    val peerAvatarUrl = resolvedPeerUid?.let { chat?.participantAvatars?.get(it) }
                     peerAvatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
                         context = appContext,
-                        avatarUrl = null,
+                        avatarUrl = peerAvatarUrl,
                         displayName = chatTitle,
                         senderUid = resolvedPeerUid
                     )
-                    NotificationHelper.showRepliedConfirmation(
-                        context = appContext,
-                        notificationId = notificationId,
-                        chatId = chatId,
-                        chatTitle = chatTitle,
-                        originalBody = originalBody,
-                        replyText = replyText,
-                        failedReason = "Inicia sesión en VYB para responder.",
-                        senderAvatarBitmap = peerAvatarBitmap,
-                        senderUid = resolvedPeerUid
-                    )
-                    return@launch
+
+                    if (chat == null || uid !in chat.participantUids) {
+                        NotificationHelper.showRepliedConfirmation(
+                            context = appContext,
+                            notificationId = notificationId,
+                            chatId = chatId,
+                            chatTitle = chatTitle,
+                            originalBody = originalBody,
+                            replyText = replyText,
+                            failedReason = "Esta conversación ya no está disponible.",
+                            senderAvatarBitmap = peerAvatarBitmap,
+                            senderUid = resolvedPeerUid
+                        )
+                        return@withTimeoutOrNull
+                    }
+
+                    val chatRepo = ChatRepository(db, FeedRepository(db))
+                    val res = chatRepo.sendTextMessage(chat = chat, sender = sender, text = replyText)
+                    if (res.isSuccess) {
+                        NotificationHelper.showRepliedConfirmation(
+                            context = appContext,
+                            notificationId = notificationId,
+                            chatId = chatId,
+                            chatTitle = chatTitle,
+                            originalBody = originalBody,
+                            replyText = replyText,
+                            senderAvatarBitmap = peerAvatarBitmap,
+                            senderUid = resolvedPeerUid
+                        )
+                    } else {
+                        NotificationHelper.showRepliedConfirmation(
+                            context = appContext,
+                            notificationId = notificationId,
+                            chatId = chatId,
+                            chatTitle = chatTitle,
+                            originalBody = originalBody,
+                            replyText = replyText,
+                            failedReason = "No se pudo enviar la respuesta. Reintenta en la app.",
+                            senderAvatarBitmap = peerAvatarBitmap,
+                            senderUid = resolvedPeerUid
+                        )
+                    }
                 }
-
-                val dbId = appContext.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
-                val chatSnap = db.collection("chats").document(chatId).get().await()
-                val chat = chatSnap.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                val userSnap = db.collection("users_public").document(uid).get().await()
-                val sender = userSnap.toObject(PublicUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: PublicUser(userId = uid, displayName = "Usuario VYB", username = "usuario")
-
-                resolvedPeerUid = extraSenderUid ?: chat?.participantUids?.firstOrNull { it != uid }
-                val peerAvatarUrl = resolvedPeerUid?.let { chat?.participantAvatars?.get(it) }
-                peerAvatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                    context = appContext,
-                    avatarUrl = peerAvatarUrl,
-                    displayName = chatTitle,
-                    senderUid = resolvedPeerUid
-                )
-
-                if (chat == null || uid !in chat.participantUids) {
+                if (completed == null) {
                     NotificationHelper.showRepliedConfirmation(
                         context = appContext,
                         notificationId = notificationId,
@@ -101,35 +160,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         chatTitle = chatTitle,
                         originalBody = originalBody,
                         replyText = replyText,
-                        failedReason = "Esta conversación ya no está disponible.",
-                        senderAvatarBitmap = peerAvatarBitmap,
-                        senderUid = resolvedPeerUid
-                    )
-                    return@launch
-                }
-
-                val chatRepo = ChatRepository(db, FeedRepository(db))
-                val res = chatRepo.sendTextMessage(chat = chat, sender = sender, text = replyText)
-                if (res.isSuccess) {
-                    NotificationHelper.showRepliedConfirmation(
-                        context = appContext,
-                        notificationId = notificationId,
-                        chatId = chatId,
-                        chatTitle = chatTitle,
-                        originalBody = originalBody,
-                        replyText = replyText,
-                        senderAvatarBitmap = peerAvatarBitmap,
-                        senderUid = resolvedPeerUid
-                    )
-                } else {
-                    NotificationHelper.showRepliedConfirmation(
-                        context = appContext,
-                        notificationId = notificationId,
-                        chatId = chatId,
-                        chatTitle = chatTitle,
-                        originalBody = originalBody,
-                        replyText = replyText,
-                        failedReason = "No se pudo enviar la respuesta. Reintenta en la app.",
+                        failedReason = "Tiempo de espera agotado. Reintenta desde VYB.",
                         senderAvatarBitmap = peerAvatarBitmap,
                         senderUid = resolvedPeerUid
                     )
@@ -159,15 +190,18 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         val notificationId = intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, callId.hashCode())
         val appContext = context.applicationContext
         NotificationHelper.cancelNotification(appContext, notificationId)
+        NotificationHelper.cancelIncomingCallNotifications(appContext, callId)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                if (StartupCrashGuard.ensureFirebaseInitialized(appContext) is FirebaseInitStatus.Ready) {
-                    val repo = CallRepository(appContext)
-                    if (isGroup) {
-                        repo.declineGroupCall(callId)
-                    } else {
-                        repo.updateCallStatus(callId, "rejected", 0L)
+                withTimeoutOrNull(BROADCAST_TIMEOUT_MS) {
+                    if (StartupCrashGuard.ensureFirebaseInitialized(appContext) is FirebaseInitStatus.Ready) {
+                        val repo = CallRepository(appContext)
+                        if (isGroup) {
+                            repo.declineGroupCall(callId)
+                        } else {
+                            repo.updateCallStatus(callId, "rejected", 0L)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -176,5 +210,9 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    companion object {
+        private const val BROADCAST_TIMEOUT_MS = 8_500L
     }
 }

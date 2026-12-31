@@ -220,6 +220,8 @@ fun ProfileScreen(
     val accountLinkingState by profileViewModel.accountLinkingState.collectAsStateWithLifecycle()
     val isSaving by profileViewModel.isSaving.collectAsStateWithLifecycle()
     val coverUploadProgress by profileViewModel.coverUploadProgress.collectAsStateWithLifecycle()
+    val isAdmin by profileViewModel.isAdmin.collectAsStateWithLifecycle()
+    val moderationReports by profileViewModel.moderationReports.collectAsStateWithLifecycle()
 
     // Espectro VYB state
     val spectrumYear by spectrumViewModel.selectedYear.collectAsStateWithLifecycle()
@@ -411,6 +413,17 @@ fun ProfileScreen(
                 onOpenStarredChat = { chatId ->
                     settingsPage = null
                     onOpenStarredChat(chatId)
+                },
+                onDeleteAccountWithPassword = { password, onResult ->
+                    profileViewModel.deleteAccountWithPassword(context, password, onResult)
+                },
+                onDeleteAccountWithGoogle = { activity, onResult ->
+                    profileViewModel.deleteAccountWithGoogle(activity, onResult)
+                },
+                isAdmin = isAdmin,
+                moderationReports = moderationReports,
+                onReviewSafetyReport = { report, nextStatus, note, onDone ->
+                    profileViewModel.reviewSafetyReport(report, nextStatus, note, onDone)
                 },
                 onSignOut = onSignOut,
                 isExpanded = isExpanded

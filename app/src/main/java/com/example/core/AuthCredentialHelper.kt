@@ -75,16 +75,22 @@ object AuthCredentialHelper {
         }
     }
 
+    const val GENERIC_INVALID_CREDENTIALS_MESSAGE =
+        "Correo, usuario o contraseña incorrectos. Si creaste tu cuenta con Google, entra con Google o usa \"¿Olvidaste tu contraseña?\"."
+
+    const val GENERIC_PASSWORD_RESET_INFO_MESSAGE =
+        "Si existe una cuenta con correo asociado a esos datos, enviaremos un enlace para restablecer tu contraseña. Revisa tu bandeja o spam."
+
     fun mapFirebaseAuthError(error: Throwable, fallback: String): String {
         val code = (error as? FirebaseAuthException)?.errorCode.orEmpty()
         return when {
             error is FirebaseAuthUserCollisionException ||
                 code == "ERROR_EMAIL_ALREADY_IN_USE" ||
                 code == "ERROR_CREDENTIAL_ALREADY_IN_USE" ->
-                "Este correo ya tiene una cuenta en VYB. Inicia sesión con tu método anterior (Google, SMS o contraseña) o usa \"¿Olvidaste tu contraseña?\"."
+                "No se pudo completar el registro con ese correo. Si ya tienes cuenta en VYB, inicia sesión con tu método anterior o usa \"¿Olvidaste tu contraseña?\"."
 
             code == "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
-                "Ya existe una cuenta con ese correo usando otro método de acceso. Inicia sesión con tu método original (Google, SMS o contraseña)."
+                "Inicia sesión con el método que usaste originalmente (Google, SMS o contraseña)."
 
             error is FirebaseAuthRecentLoginRequiredException ||
                 code == "ERROR_REQUIRES_RECENT_LOGIN" ->
@@ -99,15 +105,11 @@ object AuthCredentialHelper {
 
             code == "ERROR_WRONG_PASSWORD" ||
                 code == "ERROR_INVALID_CREDENTIAL" ||
-                error is FirebaseAuthInvalidCredentialsException ->
-                "Correo, usuario o contraseña incorrectos. Si creaste tu cuenta con Google, entra con Google y define tu contraseña en Perfil > Configuración, o usa \"¿Olvidaste tu contraseña?\"."
-
-            code == "ERROR_USER_NOT_FOUND" ||
+                code == "ERROR_USER_NOT_FOUND" ||
+                code == "ERROR_USER_DISABLED" ||
+                error is FirebaseAuthInvalidCredentialsException ||
                 error is FirebaseAuthInvalidUserException ->
-                "No existe una cuenta activa con esas credenciales."
-
-            code == "ERROR_USER_DISABLED" ->
-                "Esta cuenta está deshabilitada temporalmente."
+                GENERIC_INVALID_CREDENTIALS_MESSAGE
 
             code == "ERROR_TOO_MANY_REQUESTS" ->
                 "Demasiados intentos seguidos. Espera unos minutos e intenta de nuevo."
@@ -118,7 +120,7 @@ object AuthCredentialHelper {
             code == "ERROR_NETWORK_REQUEST_FAILED" ->
                 "Sin conexión con el servidor. Revisa tu internet e intenta de nuevo."
 
-            else -> error.localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+            else -> fallback
         }
     }
 }

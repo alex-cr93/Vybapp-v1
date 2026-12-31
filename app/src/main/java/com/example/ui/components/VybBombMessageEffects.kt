@@ -761,16 +761,21 @@ private fun VybBombSurfaceWrapper(
         label = "bomb_bg_br"
     )
 
-    val heatTransition = rememberInfiniteTransition(label = "thermal_shimmer")
-    val heatPhase by heatTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "heat_phase"
-    )
+    val animationsActive = LocalVybAnimationsActive.current
+    val heatPhase = if (animationsActive) {
+        val heatTransition = rememberInfiniteTransition(label = "thermal_shimmer")
+        heatTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "heat_phase"
+        ).value
+    } else {
+        0.5f
+    }
 
     val cornerBottomLeft = if (isMine) 22.dp else 8.dp
     val cornerBottomRight = if (isMine) 8.dp else 22.dp
@@ -1222,16 +1227,21 @@ fun VybBombIndicatorRow(
     modifier: Modifier = Modifier
 ) {
     val isUrgent = stage == VybBombVisualStage.STAGE_2_CRITICAL || stage == VybBombVisualStage.STAGE_3_VAPORIZE
-    val flameAnim = rememberInfiniteTransition(label = "bomb_flame")
-    val flicker by flameAnim.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isUrgent) 95 else 180, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bomb_flame_flicker"
-    )
+    val animationsActive = LocalVybAnimationsActive.current
+    val flicker = if (animationsActive) {
+        val flameAnim = rememberInfiniteTransition(label = "bomb_flame")
+        flameAnim.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isUrgent) 95 else 180, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bomb_flame_flicker"
+        ).value
+    } else {
+        0.55f
+    }
 
     val displaySec = if (isTriggered) {
         kotlin.math.ceil(remainingSecFloat.toDouble()).toInt().coerceAtLeast(1)

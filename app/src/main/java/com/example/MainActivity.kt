@@ -1,19 +1,16 @@
 package com.example
 
 import android.Manifest
-import android.app.Activity
 import android.app.Application
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -174,7 +171,6 @@ import com.example.core.PreferencesStore
 import com.example.core.PushNotificationRegistrar
 import com.example.core.StartupCrashGuard
 import com.example.core.VybInstantAlertsService
-import com.example.core.VybSecurityManager
 import com.example.core.configureAppCheck
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
@@ -189,11 +185,15 @@ import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.FeedRepository
 import com.example.data.repository.UserRepository
+import com.example.data.model.ReportTargetRequest
 import com.example.ui.components.ConfettiOverlay
+import com.example.ui.components.EmailVerificationBanner
+import com.example.ui.components.LocalVybAnimationsActive
 import com.example.ui.components.OfflineIndicator
-import com.example.ui.components.VybAppLockOverlay
+import com.example.ui.components.ReportAbuseDialog
 import com.example.ui.components.VybFloatingSnackbarHost
 import com.example.ui.components.VybLogoBadge
+import com.example.ui.components.rememberVybAnimationsActive
 import com.example.ui.screens.AssistantModal
 import com.example.ui.screens.AssistantToolTab
 import com.example.ui.screens.AuthScreen
@@ -226,9 +226,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -396,7 +397,6 @@ class MainActivity : ComponentActivity() {
             runCatching { configureAppCheck(this, intent) }
         }
         enableEdgeToEdge()
-        runCatching { NotificationHelper.ensureChannels(this) }
         runCatching { NotificationHelper.extractNavTarget(intent) }.getOrNull()?.let {
             pendingNavTarget = it
         }
@@ -414,11 +414,16 @@ class MainActivity : ComponentActivity() {
             )
             val isOnline = networkStatus.isOnline
             var firebaseInitStatus by remember { mutableStateOf(initialFirebaseStatus) }
-            var previousCrashReport by remember {
-                mutableStateOf(StartupCrashGuard.getLastCrashReport(context.applicationContext))
+            var previousCrashReport by remember { mutableStateOf<CrashDiagnosticReport?>(null) }
+            LaunchedEffect(Unit) {
+                previousCrashReport = withContext(Dispatchers.IO) {
+                    StartupCrashGuard.getLastCrashReport(context.applicationContext)
+                }
             }
+            val animationsActive = rememberVybAnimationsActive()
 
             VYBTheme(themeMode = themeMode) {
+                CompositionLocalProvider(LocalVybAnimationsActive provides animationsActive) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (val status = firebaseInitStatus) {
                         is FirebaseInitStatus.Failed -> {
@@ -483,6 +488,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -733,6 +739,36 @@ private fun AuthenticatedVybShell(
     val aiModelChoice by profileViewModel.aiModelChoice.collectAsStateWithLifecycle()
     val privateLocation by profileViewModel.privateLocation.collectAsStateWithLifecycle()
 
+    val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val bannerScope = rememberCoroutineScope()
+    var isEmailVerifiedNow by remember(fbUser.uid) { mutableStateOf(fbUser.isEmailVerified) }
+    var verificationBannerDismissed by remember(fbUser.uid) { mutableStateOf(false) }
+
+    val hasPasswordProvider = remember(fbUser.uid, fbUser.providerData.size) {
+        fbUser.providerData.any { it.providerId == com.google.firebase.auth.EmailAuthProvider.PROVIDER_ID }
+    }
+    val unverifiedEmailForBanner = remember(
+        fbUser.uid,
+        fbUser.email,
+        fbUser.phoneNumber,
+        hasPasswordProvider,
+        isEmailVerifiedNow,
+        verificationBannerDismissed
+    ) {
+        val email = fbUser.email?.trim()?.lowercase()
+        if (!isEmailVerifiedNow &&
+            !verificationBannerDismissed &&
+            hasPasswordProvider &&
+            fbUser.phoneNumber.isNullOrBlank() &&
+            !email.isNullOrBlank() &&
+            !email.endsWith("@vyb.cr", ignoreCase = true)
+        ) {
+            email
+        } else {
+            null
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(profileActionMsg) {
@@ -855,7 +891,7 @@ private fun AuthenticatedVybShell(
                         preferencesStore = preferencesStore,
                         publicUser = publicUser,
                         privateUser = privateUser,
-                        isAccountVerified = fbUser.isEmailVerified || !fbUser.phoneNumber.isNullOrBlank(),
+                        isAccountVerified = isEmailVerifiedNow || !fbUser.phoneNumber.isNullOrBlank(),
                         widthSizeClass = widthSizeClass,
                         networkStatus = networkStatus,
                         aiModelChoice = aiModelChoice,
@@ -866,6 +902,23 @@ private fun AuthenticatedVybShell(
                         onConsumeNavTarget = onConsumeNavTarget,
                         isInPipMode = isInPipMode,
                         onPipEligibleCallChanged = onPipEligibleCallChanged,
+                        unverifiedEmailForBanner = unverifiedEmailForBanner,
+                        isCheckingEmailVerification = authUiState.isCheckingVerification,
+                        emailVerificationResendSeconds = authUiState.verificationResendSecondsLeft,
+                        onRefreshEmailVerification = {
+                            authViewModel.refreshEmailVerificationStatus(userRepo) { verified, message ->
+                                if (verified) {
+                                    isEmailVerifiedNow = true
+                                }
+                                bannerScope.launch { snackbarHostState.showSnackbar(message) }
+                            }
+                        },
+                        onResendEmailVerification = {
+                            authViewModel.resendVerificationEmail { message ->
+                                bannerScope.launch { snackbarHostState.showSnackbar(message) }
+                            }
+                        },
+                        onDismissEmailVerificationBanner = { verificationBannerDismissed = true },
                         onSignOut = { authViewModel.signOut(context) }
                     )
                 }
@@ -892,6 +945,12 @@ private fun VybMainScaffold(
     onConsumeNavTarget: () -> Unit,
     isInPipMode: Boolean = false,
     onPipEligibleCallChanged: (Boolean) -> Unit = {},
+    unverifiedEmailForBanner: String? = null,
+    isCheckingEmailVerification: Boolean = false,
+    emailVerificationResendSeconds: Int = 0,
+    onRefreshEmailVerification: () -> Unit = {},
+    onResendEmailVerification: () -> Unit = {},
+    onDismissEmailVerificationBanner: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val feedRepo = remember(db) { FeedRepository(db) }
@@ -924,6 +983,7 @@ private fun VybMainScaffold(
     )
 
     val isOnline = networkStatus.isOnline
+    var pendingReportTarget by remember { mutableStateOf<ReportTargetRequest?>(null) }
     val callViewModel: CallViewModel = viewModel(
         key = "call_${publicUser.userId}",
         factory = object : ViewModelProvider.Factory {
@@ -1007,59 +1067,6 @@ private fun VybMainScaffold(
     var isAppInForeground by remember { mutableStateOf(true) }
     val cachedFcmToken by preferencesStore.fcmToken.collectAsStateWithLifecycle(initialValue = null)
     val instantBgAlertsEnabled by preferencesStore.instantBackgroundAlertsEnabled.collectAsStateWithLifecycle(initialValue = true)
-    val appLockEnabled by preferencesStore.appLockEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val hasConfiguredPin by preferencesStore.hasConfiguredAppLockPin.collectAsStateWithLifecycle(initialValue = false)
-    val biometricUnlockEnabled by preferencesStore.biometricUnlockEnabled.collectAsStateWithLifecycle(initialValue = true)
-    val appLockTimeoutSec by preferencesStore.appLockTimeoutSec.collectAsStateWithLifecycle(initialValue = 0L)
-    val screenshotProtectionEnabled by preferencesStore.screenshotProtectionEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val hideNotificationPreviews by preferencesStore.hideNotificationPreviews.collectAsStateWithLifecycle(initialValue = false)
-    val lockedChatIds by preferencesStore.lockedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
-    val pinFailedAttempts by preferencesStore.pinFailedAttempts.collectAsStateWithLifecycle(initialValue = 0)
-    val pinLockoutUntilMs by preferencesStore.pinLockoutUntilMs.collectAsStateWithLifecycle(initialValue = 0L)
-
-    var isAppLocked by remember(publicUser.userId) { mutableStateOf(false) }
-    var lastBackgroundAtMs by remember(publicUser.userId) { mutableStateOf(0L) }
-    var appLockError by remember(publicUser.userId) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(privateUser?.lockedChatIds, privateUser?.hideNotificationPreviews) {
-        privateUser?.let { priv ->
-            if (priv.lockedChatIds.isNotEmpty()) {
-                preferencesStore.setLockedChatIds(priv.lockedChatIds.toSet())
-            }
-            preferencesStore.setHideNotificationPreviews(priv.hideNotificationPreviews)
-        }
-    }
-
-    // Cold-start lock check (avoids locking immediately when user first configures a PIN in Settings)
-    LaunchedEffect(publicUser.userId) {
-        val initialEnabled = runCatching { preferencesStore.appLockEnabled.first() }.getOrDefault(false)
-        val initialHasPin = runCatching { preferencesStore.hasConfiguredAppLockPin.first() }.getOrDefault(false)
-        if (initialEnabled && initialHasPin) {
-            isAppLocked = true
-        }
-    }
-
-    // Automatically unlock if user disables App Lock
-    LaunchedEffect(appLockEnabled, hasConfiguredPin) {
-        if (!appLockEnabled || !hasConfiguredPin) {
-            isAppLocked = false
-            appLockError = null
-        }
-    }
-
-    // Dynamic OS-level anti-screenshot / anti-recents protection (FLAG_SECURE)
-    DisposableEffect(context, screenshotProtectionEnabled, isAppLocked) {
-        val hostActivity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
-            .filterIsInstance<Activity>()
-            .firstOrNull()
-        val shouldSecureWindow = screenshotProtectionEnabled || isAppLocked
-        if (shouldSecureWindow) {
-            hostActivity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            hostActivity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        onDispose { }
-    }
 
     LaunchedEffect(publicUser.userId, instantBgAlertsEnabled, isAppInForeground) {
         VybInstantAlertsService.syncServiceState(
@@ -1078,6 +1085,9 @@ private fun VybMainScaffold(
     val showOnlineStatus = onlineStatusVisibility != PrivacyVisibility.NOBODY ||
         lastSeenVisibility != PrivacyVisibility.NOBODY
 
+    var lastReportedPresenceSignature by remember(publicUser.userId) { mutableStateOf<String?>(null) }
+    var lastFcmSyncElapsedMs by remember(publicUser.userId) { mutableStateOf(0L) }
+
     LaunchedEffect(
         publicUser.userId,
         isAppInForeground,
@@ -1085,6 +1095,9 @@ private fun VybMainScaffold(
         lastSeenVisibility,
         onlineStatusVisibility
     ) {
+        val signature = "${isAppInForeground}|${showOnlineStatus}|${lastSeenVisibility.key}|${onlineStatusVisibility.key}"
+        if (lastReportedPresenceSignature == signature) return@LaunchedEffect
+        lastReportedPresenceSignature = signature
         userRepo.updatePresence(
             isOnline = isAppInForeground,
             showOnlineStatus = showOnlineStatus,
@@ -1098,41 +1111,35 @@ private fun VybMainScaffold(
         context,
         showOnlineStatus,
         lastSeenVisibility,
-        onlineStatusVisibility,
-        appLockEnabled,
-        hasConfiguredPin,
-        appLockTimeoutSec
+        onlineStatusVisibility
     ) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     isAppInForeground = true
                     ActiveChatTracker.isAppForeground = true
-                    if (lastBackgroundAtMs > 0L && VybSecurityManager.shouldLockOnResume(
-                            appLockEnabled = appLockEnabled,
-                            hasConfiguredPin = hasConfiguredPin,
-                            lastBackgroundAtMs = lastBackgroundAtMs,
-                            timeoutSec = appLockTimeoutSec
-                        )
-                    ) {
-                        isAppLocked = true
-                        appLockError = null
-                    }
-                    scope.launch {
-                        PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastFcmSyncElapsedMs >= 5L * 60_000L) {
+                        lastFcmSyncElapsedMs = now
+                        scope.launch {
+                            PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+                        }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
                     ActiveChatTracker.isAppForeground = false
-                    lastBackgroundAtMs = System.currentTimeMillis()
-                    scope.launch {
-                        userRepo.updatePresence(
-                            isOnline = false,
-                            showOnlineStatus = showOnlineStatus,
-                            lastSeenVisibility = lastSeenVisibility,
-                            onlineStatusVisibility = onlineStatusVisibility
-                        )
+                    val offlineSig = "false|${showOnlineStatus}|${lastSeenVisibility.key}|${onlineStatusVisibility.key}"
+                    if (lastReportedPresenceSignature != offlineSig) {
+                        lastReportedPresenceSignature = offlineSig
+                        scope.launch {
+                            userRepo.updatePresence(
+                                isOnline = false,
+                                showOnlineStatus = showOnlineStatus,
+                                lastSeenVisibility = lastSeenVisibility,
+                                onlineStatusVisibility = onlineStatusVisibility
+                            )
+                        }
                     }
                     PushNotificationRegistrar.triggerExpeditedSync(context)
                 }
@@ -1199,10 +1206,15 @@ private fun VybMainScaffold(
         }
     }
 
-    // Silent OTA + App Distribution update check + push sync
+    // Defer non-critical background sync & update checks briefly so cold-start renders Chats immediately
     LaunchedEffect(publicUser.userId) {
+        delay(1_800L)
         PushNotificationRegistrar.scheduleBackgroundSync(context)
-        PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastFcmSyncElapsedMs >= 5L * 60_000L) {
+            lastFcmSyncElapsedMs = now
+            PushNotificationRegistrar.syncFcmToken(context, userRepo, preferencesStore)
+        }
         appDistributionUpdater.checkForAvailableReleaseSilently()
         appUpdateManager.checkForUpdatesSilentlyIfDue()
     }
@@ -1553,18 +1565,13 @@ private fun VybMainScaffold(
                 initialAvatarUrl = rawAvatarUrl,
                 senderUid = senderUid
             )
-            val shouldRedactAlert = hideNotificationPreviews || (updatedUnreadChat.id in lockedChatIds)
             if (isNewEvent) {
-                val avatarBitmap = if (shouldRedactAlert) {
-                    null
-                } else {
-                    com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
-                        context = context,
-                        avatarUrl = resolvedAvatarUrl,
-                        displayName = senderName,
-                        senderUid = senderUid
-                    )
-                }
+                val avatarBitmap = com.example.core.NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                    context = context,
+                    avatarUrl = resolvedAvatarUrl,
+                    displayName = senderName,
+                    senderUid = senderUid
+                )
                 NotificationHelper.showNotification(
                     context = context,
                     channelType = channelType,
@@ -1576,18 +1583,17 @@ private fun VybMainScaffold(
                     senderAvatarBitmap = avatarBitmap,
                     senderName = senderName,
                     senderUid = senderUid,
-                    isGroupConversation = isGroup,
-                    redactPreview = shouldRedactAlert
+                    isGroupConversation = isGroup
                 )
             }
             if (isAppInForeground) {
                 inAppBanner = InAppNotificationBannerData(
                     id = eventKey,
-                    title = if (shouldRedactAlert) "VYB" else title,
-                    body = if (shouldRedactAlert) "Nuevo mensaje protegido" else body,
+                    title = title,
+                    body = body,
                     channelType = channelType,
-                    targetChatId = if (shouldRedactAlert) null else updatedUnreadChat.id,
-                    avatarUrl = if (shouldRedactAlert) null else resolvedAvatarUrl
+                    targetChatId = updatedUnreadChat.id,
+                    avatarUrl = resolvedAvatarUrl
                 )
             }
         }
@@ -1694,19 +1700,10 @@ private fun VybMainScaffold(
             }
             !target.targetChatId.isNullOrBlank() -> {
                 chatViewModel.setChatFilter(ChatFilter.ALL)
-                if (target.targetChatId in lockedChatIds) {
-                    chatViewModel.openChat(null)
-                    Toast.makeText(
-                        context,
-                        "Desbloquea tu bóveda de chats protegidos para ver este mensaje.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    chatViewModel.openChat(
-                        chatId = target.targetChatId,
-                        sendReadReceipt = privateUser?.readReceipts != false
-                    )
-                }
+                chatViewModel.openChat(
+                    chatId = target.targetChatId,
+                    sendReadReceipt = privateUser?.readReceipts != false
+                )
                 navigateToRoute(RouteChats)
             }
         }
@@ -2130,6 +2127,15 @@ private fun VybMainScaffold(
                         .padding(bottom = if (useNavRail) 0.dp else innerPadding.calculateBottomPadding() * 0f)
                 ) {
                     OfflineIndicator(isOnline = isOnline)
+                    EmailVerificationBanner(
+                        visible = !unverifiedEmailForBanner.isNullOrBlank(),
+                        email = unverifiedEmailForBanner.orEmpty(),
+                        isChecking = isCheckingEmailVerification,
+                        resendSecondsLeft = emailVerificationResendSeconds,
+                        onRefreshStatus = onRefreshEmailVerification,
+                        onResendEmail = onResendEmailVerification,
+                        onDismiss = onDismissEmailVerificationBanner
+                    )
 
                     NavHost(
                         navController = navController,
@@ -2176,7 +2182,8 @@ private fun VybMainScaffold(
                                         peerAvatar = viewerAvatar,
                                         onOpened = { navigateToRoute(RouteChats) }
                                     )
-                                }
+                                },
+                                onReportTarget = { req -> pendingReportTarget = req }
                             )
                         }
                         composable<RouteChats> {
@@ -2207,6 +2214,7 @@ private fun VybMainScaffold(
                                 onBlockByIdentifier = { query, onResult ->
                                     profileViewModel.blockByIdentifier(query, onResult)
                                 },
+                                onReportTarget = { req -> pendingReportTarget = req },
                                 widthSizeClass = widthSizeClass,
                                 activeGroupCallByChatId = activeGroupCallByChatId,
                                 loadFullMediaFile = { mediaId ->
@@ -2468,6 +2476,28 @@ private fun VybMainScaffold(
             }
         }
 
+        // Global Safety / Abuse Report Dialog
+        pendingReportTarget?.let { target ->
+            ReportAbuseDialog(
+                request = target,
+                onSubmitReport = { reason, details, onDone ->
+                    profileViewModel.submitSafetyReport(
+                        targetUid = target.targetUid,
+                        targetType = target.targetType,
+                        reason = reason,
+                        targetId = target.targetId,
+                        targetDisplayName = target.targetDisplayName,
+                        details = details,
+                        onResult = onDone
+                    )
+                },
+                onBlockUser = { uid, name ->
+                    profileViewModel.blockUser(uid, name)
+                },
+                onDismiss = { pendingReportTarget = null }
+            )
+        }
+
         // Global Assistant Modal
         assistantRequest?.let { req ->
             AssistantModal(
@@ -2599,37 +2629,6 @@ private fun VybMainScaffold(
                 onOpenSettings = {
                     PermissionHelper.openAppSettings(context)
                 }
-            )
-        }
-
-        // VYB Shield Global App Lock Overlay (top z-order above all screens, modals, and sheets)
-        if (isAppLocked && appLockEnabled && hasConfiguredPin) {
-            VybAppLockOverlay(
-                title = "VYB Protegido",
-                subtitle = "Ingresa tu PIN de 6 dígitos o usa biometría para continuar",
-                biometricEnabled = biometricUnlockEnabled,
-                lockoutUntilMs = pinLockoutUntilMs,
-                failedAttempts = pinFailedAttempts,
-                errorMessage = appLockError,
-                onSubmitPin = { pin ->
-                    scope.launch {
-                        val valid = preferencesStore.verifyAppLockPin(pin)
-                        if (valid) {
-                            preferencesStore.resetPinFailures()
-                            appLockError = null
-                            isAppLocked = false
-                        } else {
-                            val (attempts, _) = preferencesStore.recordPinFailure()
-                            appLockError = "PIN incorrecto (intento $attempts)."
-                        }
-                    }
-                },
-                onBiometricAuthenticated = {
-                    scope.launch { preferencesStore.resetPinFailures() }
-                    appLockError = null
-                    isAppLocked = false
-                },
-                onCancel = null
             )
         }
     }

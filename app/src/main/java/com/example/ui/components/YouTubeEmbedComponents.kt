@@ -274,10 +274,41 @@ internal fun classifyYouTubeError(errorCode: Int): YouTubeEmbedError = when (err
     )
 }
 
+private val ALLOWED_YOUTUBE_EMBED_MAIN_HOSTS = setOf(
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com"
+)
+
+internal fun isAllowedYouTubeMainFrameUrl(url: String?, embedOrigin: String): Boolean {
+    val safeHttpsUrl = com.example.core.SecurityValidators.requireHttpsUrl(url) ?: return false
+    val safeOrigin = com.example.core.SecurityValidators.requireHttpsUrl(embedOrigin) ?: return false
+    return runCatching {
+        val targetUri = java.net.URI(safeHttpsUrl)
+        val originUri = java.net.URI(safeOrigin)
+        val targetHost = targetUri.host?.lowercase(Locale.US) ?: return false
+        val originHost = originUri.host?.lowercase(Locale.US) ?: return false
+        val targetPath = targetUri.path.orEmpty()
+
+        val matchesEmbedOrigin = targetHost == originHost &&
+            targetUri.port == originUri.port &&
+            (targetPath.isEmpty() || targetPath == "/")
+        if (matchesEmbedOrigin) return true
+
+        targetHost in ALLOWED_YOUTUBE_EMBED_MAIN_HOSTS &&
+            targetUri.port == -1 &&
+            targetPath.startsWith("/embed/", ignoreCase = true)
+    }.getOrDefault(false)
+}
+
 internal fun isAllowedYouTubeSubframeUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     if (url.equals("about:blank", ignoreCase = true)) return true
-    val host = runCatching { URL(url).host.lowercase(Locale.US) }.getOrNull() ?: return false
+    val safeHttpsUrl = com.example.core.SecurityValidators.requireHttpsUrl(url) ?: return false
+    val host = runCatching { java.net.URI(safeHttpsUrl).host?.lowercase(Locale.US) }.getOrNull()
+        ?: return false
     return host == "youtube.com" ||
         host.endsWith(".youtube.com") ||
         host == "youtube-nocookie.com" ||
@@ -447,7 +478,7 @@ private fun YouTubeEmbeddedWebPlayer(
                 runCatching {
                     CookieManager.getInstance().apply {
                         setAcceptCookie(true)
-                        setAcceptThirdPartyCookies(currentWebView, true)
+                        setAcceptThirdPartyCookies(currentWebView, false)
                     }
                 }
 
@@ -461,7 +492,6 @@ private fun YouTubeEmbeddedWebPlayer(
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     allowFileAccess = false
                     allowContentAccess = false
-                    setGeolocationEnabled(false)
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                         safeBrowsingEnabled = true
                     }
@@ -502,15 +532,13 @@ private fun YouTubeEmbeddedWebPlayer(
                         if (!req.isForMainFrame) {
                             return !isAllowedYouTubeSubframeUrl(targetUrl)
                         }
-                        // Main-frame link tap (e.g. user tapped "Watch on YouTube") -> open externally (HTTPS only)
-                        if (targetUrl.startsWith("https://", ignoreCase = true)) {
-                            if (targetUrl.startsWith(embedOrigin, ignoreCase = true) ||
-                                targetUrl.contains("youtube.com/embed/", ignoreCase = true) ||
-                                targetUrl.contains("youtube-nocookie.com/embed/", ignoreCase = true)
-                            ) {
+                        // Main-frame link tap (e.g. user tapped "Watch on YouTube") -> strict host/path check
+                        val safeHttpsUrl = com.example.core.SecurityValidators.requireHttpsUrl(targetUrl)
+                        if (safeHttpsUrl != null) {
+                            if (isAllowedYouTubeMainFrameUrl(safeHttpsUrl, embedOrigin)) {
                                 return false
                             }
-                            onOpenExternalUrl(targetUrl)
+                            onOpenExternalUrl(safeHttpsUrl)
                             return true
                         }
                         return true

@@ -107,14 +107,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import com.example.BuildConfig
 import com.example.core.AuthCredentialHelper
 import com.example.core.NotificationHelper
-import com.example.core.PreferencesStore
-import com.example.core.VybCryptoVault
-import com.example.core.VybSecurityManager
 import com.example.core.vybAutofill
 import com.example.data.model.AiModelChoice
 import com.example.data.model.LiveLocationScope
@@ -122,17 +118,22 @@ import com.example.data.model.PrivacyVisibility
 import com.example.data.model.PrivateLocationInfo
 import com.example.data.model.PrivateUser
 import com.example.data.model.PublicUser
+import com.example.data.model.SafetyReportItem
+import com.example.data.model.SafetyReportStatus
 import com.example.data.model.StarredMessage
 import com.example.data.model.ThemeMode
 import com.example.data.model.VybConstants
 import com.example.data.repository.UserRepository
 import com.example.ui.components.CostaRicaPhoneVisualTransformation
+import com.example.ui.components.DeleteAccountDialog
+import com.example.ui.components.LegalDocumentTab
+import com.example.ui.components.LegalDocumentsDialog
+import com.example.ui.components.ModerationCenterDialog
+import com.example.ui.components.SmsComingSoonCard
 import com.example.ui.components.ThemeSelectorRow
 import com.example.ui.components.VisualPersonalizationPanel
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybLogoBadge
-import com.example.ui.components.VybPinSetupSheet
-import com.example.ui.components.VybSecurityCenterCard
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.AccountLinkingUiState
@@ -141,7 +142,6 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 
 enum class ProfileSettingsPage(val title: String) {
     LIST("Configuración"),
@@ -211,8 +211,6 @@ fun ProfileSettingsNavigator(
         durationMin: Int,
         showDistance: Boolean
     ) -> Unit,
-    isAccountVerified: Boolean = false,
-    onSyncHideNotificationPreviews: (Boolean) -> Unit = {},
     blockedProfiles: List<PublicUser>,
     blockedPhones: List<String>,
     onUnblockUser: (String) -> Unit,
@@ -222,37 +220,19 @@ fun ProfileSettingsNavigator(
     starredMessages: List<StarredMessage> = emptyList(),
     onUnstarMessage: (String) -> Unit = {},
     onOpenStarredChat: (String) -> Unit = {},
+    onDeleteAccountWithPassword: (password: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "") },
+    onDeleteAccountWithGoogle: (activity: Activity, onResult: (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "") },
+    isAdmin: Boolean = false,
+    moderationReports: List<SafetyReportItem> = emptyList(),
+    onReviewSafetyReport: (SafetyReportItem, SafetyReportStatus, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "") },
     onSignOut: () -> Unit,
     isExpanded: Boolean
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val prefsStore = remember(context) { PreferencesStore(context) }
     val vybColors = LocalVybColors.current
     var showStarredSheet by remember { mutableStateOf(false) }
-    var showPinSetupSheet by remember { mutableStateOf(false) }
-
-    val appLockEnabled by prefsStore.appLockEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val biometricUnlockEnabled by prefsStore.biometricUnlockEnabled.collectAsStateWithLifecycle(initialValue = true)
-    val appLockTimeoutSec by prefsStore.appLockTimeoutSec.collectAsStateWithLifecycle(initialValue = 0L)
-    val screenshotProtectionEnabled by prefsStore.screenshotProtectionEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val hideNotificationPreviews by prefsStore.hideNotificationPreviews.collectAsStateWithLifecycle(initialValue = privateUser?.hideNotificationPreviews == true)
-    val lockedChatIds by prefsStore.lockedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
-
-    val securityHealthReport = remember(
-        appLockEnabled,
-        screenshotProtectionEnabled,
-        hideNotificationPreviews,
-        isAccountVerified
-    ) {
-        VybSecurityManager.evaluateSecurityHealth(
-            appLockEnabled = appLockEnabled,
-            screenshotProtectionEnabled = screenshotProtectionEnabled,
-            hideNotificationPreviews = hideNotificationPreviews,
-            isAccountVerified = isAccountVerified || publicUser.verified,
-            isAppCheckActive = true
-        )
-    }
+    var showLegalDialog by remember { mutableStateOf(false) }
+    var showModerationDialog by remember { mutableStateOf(false) }
 
     BackHandler {
         if (currentPage == ProfileSettingsPage.LIST) {
@@ -459,7 +439,7 @@ fun ProfileSettingsNavigator(
                                             icon = Icons.Filled.Notifications,
                                             iconTint = MaterialTheme.colorScheme.tertiary,
                                             title = "Privacidad y Alertas",
-                                            subtitle = "VYB Shield (${securityHealthReport.scorePercent}%) · PIN, capturas y alertas",
+                                            subtitle = "Última vez, en línea, historias y alertas",
                                             testTag = "settings_row_privacy_alerts",
                                             onClick = { onSelectPage(ProfileSettingsPage.PRIVACY_ALERTS) }
                                         )
@@ -510,6 +490,33 @@ fun ProfileSettingsNavigator(
                                             testTag = "settings_row_blocked",
                                             onClick = { onSelectPage(ProfileSettingsPage.BLOCKED) }
                                         )
+                                        SettingsRowDivider()
+                                        SettingsMenuRow(
+                                            icon = Icons.Filled.Lock,
+                                            iconTint = MaterialTheme.colorScheme.primary,
+                                            title = "Privacidad y Términos",
+                                            subtitle = "Política de privacidad y normas de uso de VYB",
+                                            testTag = "settings_row_legal",
+                                            onClick = { showLegalDialog = true }
+                                        )
+                                        if (isAdmin) {
+                                            val openReports = moderationReports.count {
+                                                it.status == SafetyReportStatus.OPEN
+                                            }
+                                            SettingsRowDivider()
+                                            SettingsMenuRow(
+                                                icon = Icons.Filled.AdminPanelSettings,
+                                                iconTint = MaterialTheme.colorScheme.primary,
+                                                title = "Centro de Moderación",
+                                                subtitle = if (openReports == 0) {
+                                                    "${moderationReports.size} reportes registrados"
+                                                } else {
+                                                    "$openReports abiertos por revisar"
+                                                },
+                                                testTag = "settings_row_moderation",
+                                                onClick = { showModerationDialog = true }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -669,46 +676,6 @@ fun ProfileSettingsNavigator(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    VybSecurityCenterCard(
-                                        healthReport = securityHealthReport,
-                                        appLockEnabled = appLockEnabled,
-                                        biometricUnlockEnabled = biometricUnlockEnabled,
-                                        appLockTimeoutSec = appLockTimeoutSec,
-                                        screenshotProtectionEnabled = screenshotProtectionEnabled,
-                                        hideNotificationPreviews = hideNotificationPreviews,
-                                        lockedChatsCount = lockedChatIds.size,
-                                        onOpenPinSetup = { showPinSetupSheet = true },
-                                        onToggleBiometric = { enabled ->
-                                            scope.launch { prefsStore.setBiometricUnlockEnabled(enabled) }
-                                        },
-                                        onSelectTimeoutSec = { seconds ->
-                                            scope.launch { prefsStore.setAppLockTimeoutSec(seconds) }
-                                        },
-                                        onToggleScreenshotProtection = { enabled ->
-                                            scope.launch {
-                                                prefsStore.setScreenshotProtectionEnabled(enabled)
-                                                Toast.makeText(
-                                                    context,
-                                                    if (enabled) "Protección anti-capturas activada" else "Protección anti-capturas desactivada",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        },
-                                        onToggleHideNotificationPreviews = { hide ->
-                                            scope.launch {
-                                                prefsStore.setHideNotificationPreviews(hide)
-                                                onSyncHideNotificationPreviews(hide)
-                                            }
-                                        },
-                                        onWipeLocalCache = {
-                                            val kbFreed = VybCryptoVault.wipeLocalSensitiveCache(context)
-                                            Toast.makeText(
-                                                context,
-                                                "Caché local segura limpiada (${kbFreed} KB liberados)",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    )
                                     GranularPrivacyVisibilityCard(
                                         privateUser = privateUser,
                                         onUpdateGranularPrivacy = onUpdateGranularPrivacy
@@ -753,6 +720,8 @@ fun ProfileSettingsNavigator(
                                     onCancelPhoneLink = onCancelPhoneLink,
                                     onUnlinkProvider = onUnlinkProvider,
                                     onOpenPasswordModal = onOpenPasswordModal,
+                                    onDeleteAccountWithPassword = onDeleteAccountWithPassword,
+                                    onDeleteAccountWithGoogle = onDeleteAccountWithGoogle,
                                     onSignOut = onSignOut
                                 )
                             }
@@ -761,6 +730,21 @@ fun ProfileSettingsNavigator(
                 }
             }
         }
+    }
+
+    if (showLegalDialog) {
+        LegalDocumentsDialog(
+            initialTab = LegalDocumentTab.PRIVACY,
+            onDismiss = { showLegalDialog = false }
+        )
+    }
+
+    if (showModerationDialog && isAdmin) {
+        ModerationCenterDialog(
+            reports = moderationReports,
+            onReviewReport = onReviewSafetyReport,
+            onDismiss = { showModerationDialog = false }
+        )
     }
 
     if (showStarredSheet) {
@@ -783,30 +767,6 @@ fun ProfileSettingsNavigator(
                 onUnstarMessage(item.messageId.ifBlank { item.id })
             },
             onDismiss = { showStarredSheet = false }
-        )
-    }
-
-    if (showPinSetupSheet) {
-        VybPinSetupSheet(
-            isAppLockCurrentlyEnabled = appLockEnabled,
-            currentBiometricEnabled = biometricUnlockEnabled,
-            currentTimeoutSec = appLockTimeoutSec,
-            onSavePin = { pin, bioEnabled, timeoutSec ->
-                scope.launch {
-                    prefsStore.setAppLockPin(pin, enableBiometrics = bioEnabled)
-                    prefsStore.setAppLockTimeoutSec(timeoutSec)
-                    showPinSetupSheet = false
-                    Toast.makeText(context, "Bloqueo VYB Shield activado", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDisableAppLock = {
-                scope.launch {
-                    prefsStore.disableAppLock()
-                    showPinSetupSheet = false
-                    Toast.makeText(context, "Bloqueo con PIN desactivado", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDismiss = { showPinSetupSheet = false }
         )
     }
 }
@@ -1568,6 +1528,8 @@ private fun AccountAndSessionSubmenuContent(
     onCancelPhoneLink: () -> Unit,
     onUnlinkProvider: (String) -> Unit,
     onOpenPasswordModal: () -> Unit,
+    onDeleteAccountWithPassword: (password: String, onResult: (Boolean, String) -> Unit) -> Unit,
+    onDeleteAccountWithGoogle: (activity: Activity, onResult: (Boolean, String) -> Unit) -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1576,6 +1538,9 @@ private fun AccountAndSessionSubmenuContent(
 
     var showLinkEmailDialog by remember { mutableStateOf(false) }
     var showLinkPhoneDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
+    var deleteAccountError by remember { mutableStateOf<String?>(null) }
 
     val hasPasswordAuth = remember(accountLinkingState.linkedProviders, accountLinkingState.hasEmailPassword) {
         accountLinkingState.hasEmailPassword ||
@@ -1692,6 +1657,39 @@ private fun AccountAndSessionSubmenuContent(
                 Spacer(Modifier.width(8.dp))
                 Text("Cerrar sesión en este dispositivo")
             }
+
+            HorizontalDivider(thickness = 0.75.dp, color = vybColors.hairlineBorder)
+
+            Text(
+                text = "Zona de peligro",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = vybColors.destructiveRed
+            )
+            Text(
+                text = "Si deseas salir definitivamente de VYB, puedes eliminar tu cuenta y borrar tu perfil del directorio.",
+                style = MaterialTheme.typography.bodySmall,
+                color = vybColors.secondaryText
+            )
+            OutlinedButton(
+                onClick = {
+                    deleteAccountError = null
+                    showDeleteAccountDialog = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = vybColors.destructiveRed
+                ),
+                border = BorderStroke(1.dp, vybColors.destructiveRed.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("profile_delete_account_button")
+            ) {
+                Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Eliminar mi cuenta permanentemente", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 
@@ -1777,100 +1775,69 @@ private fun AccountAndSessionSubmenuContent(
     }
 
     if (showLinkPhoneDialog) {
-        var phoneDigits by remember {
-            mutableStateOf(
-                UserRepository.normalizeCrPhone(privateUser?.phoneNumber ?: privateUser?.phone) ?: ""
-            )
-        }
-        var otpCode by remember { mutableStateOf("") }
-        val phoneMask = remember { CostaRicaPhoneVisualTransformation() }
-        val awaitingOtp = !accountLinkingState.pendingPhoneVerificationId.isNullOrBlank()
-
         VybGlassAlertDialog(
             onDismissRequest = {
                 onCancelPhoneLink()
                 showLinkPhoneDialog = false
             },
-            title = { Text("Vincular teléfono (+506)") },
+            title = { Text("Verificación por SMS") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!awaitingOtp) {
-                        Text(
-                            text = "Te enviaremos un código SMS de 6 dígitos para verificar y vincular este número a tu cuenta.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText
-                        )
-                        OutlinedTextField(
-                            value = phoneDigits,
-                            onValueChange = { phoneDigits = it.filter { c -> c.isDigit() }.take(8) },
-                            label = { Text("Número de Costa Rica") },
-                            prefix = { Text("+506 ", style = VybMonoTabularStyle) },
-                            placeholder = { Text("8888-8888") },
-                            visualTransformation = phoneMask,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            textStyle = VybMonoTabularStyle,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("link_phone_input")
-                        )
-                    } else {
-                        Text(
-                            text = "Ingresa el código SMS enviado a ${accountLinkingState.pendingPhoneNumber ?: "+506"}.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = vybColors.secondaryText
-                        )
-                        OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { otpCode = it.filter { c -> c.isDigit() }.take(6) },
-                            label = { Text("Código SMS (6 dígitos)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            textStyle = VybMonoTabularStyle,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("link_phone_otp_input")
-                        )
-                    }
-                }
+                SmsComingSoonCard(cardTestTag = "settings_link_phone_coming_soon_card")
             },
             confirmButton = {
-                if (!awaitingOtp) {
-                    Button(
-                        enabled = phoneDigits.length == 8 && !accountLinkingState.isBusy,
-                        onClick = {
-                            if (activity != null) {
-                                onSendPhoneLinkOtp(activity, phoneDigits)
-                            }
-                        },
-                        modifier = Modifier.testTag("link_phone_send_otp_button")
-                    ) {
-                        Text(if (accountLinkingState.isBusy) "Enviando..." else "Enviar SMS")
-                    }
-                } else {
-                    Button(
-                        enabled = otpCode.length == 6 && !accountLinkingState.isBusy,
-                        onClick = {
-                            onVerifyPhoneLinkOtp(otpCode) {
-                                showLinkPhoneDialog = false
-                            }
-                        },
-                        modifier = Modifier.testTag("link_phone_verify_button")
-                    ) {
-                        Text(if (accountLinkingState.isBusy) "Verificando..." else "Verificar y vincular")
-                    }
-                }
-            },
-            dismissButton = {
                 TextButton(
                     onClick = {
                         onCancelPhoneLink()
                         showLinkPhoneDialog = false
-                    }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancelar")
+                    Text("Entendido", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountDialog(
+            hasPasswordProvider = hasPasswordAuth,
+            hasGoogleProvider = accountLinkingState.hasGoogle,
+            isDeleting = isDeletingAccount,
+            errorMessage = deleteAccountError,
+            onDeleteWithPassword = { password ->
+                isDeletingAccount = true
+                deleteAccountError = null
+                onDeleteAccountWithPassword(password) { ok, message ->
+                    isDeletingAccount = false
+                    if (ok) {
+                        showDeleteAccountDialog = false
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    } else {
+                        deleteAccountError = message
+                    }
+                }
+            },
+            onDeleteWithGoogle = {
+                if (activity == null) {
+                    deleteAccountError = "No se pudo abrir la confirmación con Google."
+                } else {
+                    isDeletingAccount = true
+                    deleteAccountError = null
+                    onDeleteAccountWithGoogle(activity) { ok, message ->
+                        isDeletingAccount = false
+                        if (ok) {
+                            showDeleteAccountDialog = false
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        } else {
+                            deleteAccountError = message
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                if (!isDeletingAccount) {
+                    showDeleteAccountDialog = false
+                    deleteAccountError = null
                 }
             }
         )

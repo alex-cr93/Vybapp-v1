@@ -41,12 +41,13 @@ class RegistrationViewModel(
             email?.substringBefore("@")?.replace('.', ' ')?.replace('_', ' ')?.trim().orEmpty()
         }
         val suggestedUsername = UserRepository.normalizeUsername(fallbackName).take(18)
-        val phone8 = phone?.filter { it.isDigit() }?.takeLast(8) ?: ""
+        val (parsedCountry, localDigits) = com.example.core.CountryPhoneHelper.parseToCountryAndLocal(phone)
         _uiState.update {
             it.copy(
                 displayName = fallbackName.take(60),
                 username = suggestedUsername,
-                phoneDigits = phone8,
+                phoneCountry = parsedCountry,
+                phoneDigits = localDigits,
                 email = email?.trim()?.lowercase()?.takeIf { e -> e.isNotBlank() },
                 avatarUrl = avatarUrl,
                 quickStatus = VybConstants.QUICK_STATUSES.first(),
@@ -104,8 +105,19 @@ class RegistrationViewModel(
         }
     }
 
+    fun updatePhoneCountry(country: com.example.core.CountryDialCode) {
+        _uiState.update { state ->
+            state.copy(
+                phoneCountry = country,
+                phoneDigits = state.phoneDigits.filter { it.isDigit() }.take(country.maxLocalDigits),
+                errorMessage = null
+            )
+        }
+    }
+
     fun updatePhoneDigits(raw: String) {
-        val digits = raw.filter { it.isDigit() }.take(8)
+        val maxLen = _uiState.value.phoneCountry.maxLocalDigits
+        val digits = raw.filter { it.isDigit() }.take(maxLen)
         _uiState.update { it.copy(phoneDigits = digits, errorMessage = null) }
     }
 
@@ -125,8 +137,11 @@ class RegistrationViewModel(
             return
         }
         if (!state.isPhoneValid) {
+            val country = state.phoneCountry
             _uiState.update {
-                it.copy(errorMessage = "El teléfono debe tener 8 dígitos de Costa Rica (+506).")
+                it.copy(
+                    errorMessage = "Ingresa un número válido para ${country.name} (${country.dialCode})."
+                )
             }
             return
         }
@@ -151,7 +166,7 @@ class RegistrationViewModel(
                 displayName = state.displayName,
                 rawUsername = state.cleanUsername,
                 sinpeBank = "",
-                rawPhone = state.normalizedPhone,
+                rawPhone = state.normalizedPhoneE164,
                 email = state.email,
                 quickStatus = state.quickStatus,
                 locationLabel = null,

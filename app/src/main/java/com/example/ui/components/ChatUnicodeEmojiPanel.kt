@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -88,9 +89,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.ImageLoader
+import coil.ImageLoaderFactory
 import coil.compose.AsyncImage
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.core.CustomStickerRecord
 import com.example.core.GiphyGifItem
@@ -109,13 +112,18 @@ enum class VybMultimediaTab {
 }
 
 /**
- * Shared Coil [ImageLoader] configured with animated GIF & animated WebP decoding
- * (ImageDecoder on API 28+, GifDecoder on API < 28).
+ * Returns VYB's shared singleton Coil [ImageLoader] (configured in [com.example.VybApplication]
+ * with shared RAM/disk caches and animated GIF & WebP decoding), falling back cleanly in
+ * isolated test environments whose Application does not implement [ImageLoaderFactory].
  */
 @Composable
 fun rememberVybAnimatedImageLoader(context: Context = LocalContext.current): ImageLoader {
-    return remember(context.applicationContext) {
-        ImageLoader.Builder(context.applicationContext)
+    val appContext = context.applicationContext
+    if (appContext is ImageLoaderFactory) {
+        return appContext.imageLoader
+    }
+    return remember(appContext) {
+        ImageLoader.Builder(appContext)
             .components {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     add(ImageDecoderDecoder.Factory())
@@ -1121,9 +1129,18 @@ private fun StickersBrowserContent(
                 items = stickers,
                 key = { it.id }
             ) { sticker ->
-                val previewFile = remember(sticker.previewPath, sticker.filePath) {
-                    val p = sticker.previewPath?.takeIf { File(it).exists() } ?: sticker.filePath
-                    File(p)
+                val resolvedPreviewFile by produceState<File?>(
+                    initialValue = sticker.previewPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L },
+                    key1 = sticker.id,
+                    key2 = sticker.previewPath,
+                    key3 = sticker.filePath
+                ) {
+                    val existing = sticker.previewPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    value = when {
+                        existing != null -> existing
+                        sticker.isVideo -> StickerCreatorEngine.ensureLocalVideoPreviewFile(File(sticker.filePath))
+                        else -> File(sticker.filePath).takeIf { it.exists() && it.length() > 0L }
+                    }
                 }
                 val customLabel = remember(sticker.label) {
                     StickerCreatorEngine.displayLabelOrNull(sticker.label)
@@ -1157,17 +1174,19 @@ private fun StickersBrowserContent(
                         }
                         .testTag("sticker_item_${sticker.id}")
                 ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(previewFile)
-                            .build(),
-                        imageLoader = animatedLoader,
-                        contentDescription = customLabel ?: "Sticker",
-                        contentScale = if (sticker.isVideo) ContentScale.Crop else ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(if (sticker.isVideo) 0.dp else 4.dp)
-                    )
+                    if (resolvedPreviewFile != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(resolvedPreviewFile)
+                                .build(),
+                            imageLoader = animatedLoader,
+                            contentDescription = customLabel ?: "Sticker",
+                            contentScale = if (sticker.isVideo) ContentScale.Crop else ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(if (sticker.isVideo) 0.dp else 4.dp)
+                        )
+                    }
 
                     // Sound badge only when sticker has audio
                     if (sticker.hasSound) {

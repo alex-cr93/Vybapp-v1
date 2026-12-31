@@ -59,7 +59,8 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
     fun mapFirebaseAuthError_handlesCollisionAndRecentLoginInSpanish() {
         val collision = FirebaseAuthUserCollisionException("ERROR_EMAIL_ALREADY_IN_USE", "in use")
         val collisionMsg = AuthCredentialHelper.mapFirebaseAuthError(collision, "fallback")
-        assertTrue(collisionMsg.contains("ya tiene una cuenta", ignoreCase = true))
+        assertTrue(collisionMsg.contains("registro", ignoreCase = true))
+        assertTrue(collisionMsg.contains("inicia sesión", ignoreCase = true))
 
         val recentLogin = FirebaseAuthRecentLoginRequiredException("ERROR_REQUIRES_RECENT_LOGIN", "stale")
         val recentMsg = AuthCredentialHelper.mapFirebaseAuthError(recentLogin, "fallback")
@@ -67,7 +68,7 @@ class AuthAndCredentialManagerTest : BaseRobolectricTest() {
 
         val diffCred = FirebaseAuthException("ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL", "exists")
         val diffMsg = AuthCredentialHelper.mapFirebaseAuthError(diffCred, "fallback")
-        assertTrue(diffMsg.contains("otro método", ignoreCase = true))
+        assertTrue(diffMsg.contains("método", ignoreCase = true))
     }
 
     @Test

@@ -253,7 +253,10 @@ class AppUpdateManager(
             }
 
             val resolvedUrl = resolveDownloadUrl(release)
-            if (resolvedUrl == null || !isSafeHttpsUpdateUrl(resolvedUrl)) {
+            val isSafeUrl = resolvedUrl != null && withContext(Dispatchers.IO) {
+                isSafeHttpsUpdateUrl(resolvedUrl, requireDnsResolution = true)
+            }
+            if (!isSafeUrl) {
                 val msg = "El enlace de actualización no es válido o no usa HTTPS seguro."
                 _state.value = AppUpdateUiState.Error(message = msg, release = release)
                 showUserToast(msg)
@@ -261,7 +264,7 @@ class AppUpdateManager(
             }
 
             _state.value = AppUpdateUiState.Downloading(release, 0)
-            val downloadResult = downloadApkFile(resolvedUrl, release.versionCode) { percent ->
+            val downloadResult = downloadApkFile(resolvedUrl!!, release.versionCode) { percent ->
                 _state.value = AppUpdateUiState.Downloading(release, percent)
             }
 
@@ -270,43 +273,20 @@ class AppUpdateManager(
                     val inspection = withContext(Dispatchers.IO) {
                         runCatching { BuildDiagnosticsHelper.inspectApkArchive(appContext, apkFile) }.getOrNull()
                     }
-                    if (inspection != null) {
-                        val installedSha1 = runCatching {
-                            BuildDiagnosticsHelper.getInstalledSigningSha1(appContext)
-                        }.getOrDefault("")
-                        val compatibility = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
-                            installedPackageName = appContext.packageName,
-                            installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
-                            installedSha1 = installedSha1,
-                            candidate = inspection
-                        )
-                        when (compatibility) {
-                            is ApkCompatibilityResult.SignatureMismatch -> {
-                                runCatching { apkFile.delete() }
-                                val msg = "La APK descargada tiene una firma distinta a la instalada y Android impedirá actualizar encima.\n\n" +
-                                    "• Instalada: ${compatibility.installedSha1.take(23)}…\n" +
-                                    "• Nueva APK: ${compatibility.candidateSha1.take(23)}…\n\n" +
-                                    "Si estás migrando de Debug a tu firma Release definitiva, instala la nueva APK una sola vez tras desinstalar la versión anterior."
-                                _state.value = AppUpdateUiState.Error(message = msg, release = release)
-                                showUserToast("La firma de la APK no coincide con la versión instalada.")
-                                return
-                            }
-                            is ApkCompatibilityResult.PackageMismatch -> {
-                                runCatching { apkFile.delete() }
-                                val msg = "La APK descargada corresponde a otro paquete (${compatibility.candidatePackage}) y no puede actualizar VYB."
-                                _state.value = AppUpdateUiState.Error(message = msg, release = release)
-                                showUserToast(msg)
-                                return
-                            }
-                            is ApkCompatibilityResult.VersionDowngrade -> {
-                                runCatching { apkFile.delete() }
-                                val msg = "La APK descargada (código ${compatibility.candidateVersionCode}) es anterior a la instalada (${compatibility.installedVersionCode})."
-                                _state.value = AppUpdateUiState.Error(message = msg, release = release)
-                                showUserToast(msg)
-                                return
-                            }
-                            ApkCompatibilityResult.Compatible -> Unit
-                        }
+                    val installedSha1 = withContext(Dispatchers.IO) {
+                        runCatching { BuildDiagnosticsHelper.getInstalledSigningSha1(appContext) }.getOrDefault("")
+                    }
+                    val securityError = evaluateDownloadedApkSecurity(
+                        installedPackageName = appContext.packageName,
+                        installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                        installedSha1 = installedSha1,
+                        inspection = inspection
+                    )
+                    if (securityError != null) {
+                        runCatching { apkFile.delete() }
+                        _state.value = AppUpdateUiState.Error(message = securityError, release = release)
+                        showUserToast("Actualización cancelada por verificación de seguridad.")
+                        return
                     }
                     _state.value = AppUpdateUiState.ReadyToInstall(release, apkFile)
                     launchApkInstaller(activityContext, apkFile, release)
@@ -421,7 +401,9 @@ class AppUpdateManager(
     }
 
     private fun resolveDownloadUrl(release: AppReleaseInfo): String? {
-        if (release.downloadUrl.isNotBlank()) return release.downloadUrl.trim()
+        if (release.downloadUrl.isNotBlank()) {
+            return SecurityValidators.requireHttpsUrl(release.downloadUrl)
+        }
         val storagePath = release.apkStoragePath.trim().trimStart('/')
         if (storagePath.isBlank() || storagePath.contains("..")) return null
         val bucket = runCatching {
@@ -436,64 +418,104 @@ class AppUpdateManager(
         versionCode: Long,
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatching<File> {
+            val safeHttpsUrl = SecurityValidators.requireHttpsUrl(urlString)
+                ?: throw SecurityException("La descarga de actualización solo se permite por HTTPS.")
             val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
             val safeFileName = "vyb_update_${versionCode.coerceAtLeast(1L)}.apk"
-            val targetFile = File(updatesDir, safeFileName)
-            val canonicalDir = updatesDir.canonicalPath
-            val canonicalTarget = targetFile.canonicalPath
-            require(canonicalTarget.startsWith("$canonicalDir${File.separator}")) {
-                "Ruta de archivo de actualización inválida."
-            }
+            val targetFile = SecurityValidators.ensureContainedInDir(
+                updatesDir,
+                File(updatesDir, safeFileName)
+            )
             if (targetFile.exists()) targetFile.delete()
 
-            val connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                requestMethod = "GET"
-            }
+            val maxApkBytes = 250L * 1024L * 1024L
+            var currentUrl = safeHttpsUrl
+            var redirectCount = 0
+            var activeConnection: HttpURLConnection? = null
             try {
-                val responseCode = connection.responseCode
-                if (responseCode !in 200..299) {
-                    throw IllegalStateException("El servidor respondió con código $responseCode.")
-                }
-                val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: -1L
-                var downloaded = 0L
-                var lastReportedPercent = -1
+                while (true) {
+                    if (!isSafeHttpsUpdateUrl(currentUrl, requireDnsResolution = true)) {
+                        throw SecurityException("La dirección de actualización apunta a un destino no permitido.")
+                    }
+                    val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 20_000
+                        readTimeout = 30_000
+                        requestMethod = "GET"
+                    }
+                    activeConnection = conn
+                    val responseCode = conn.responseCode
+                    if (responseCode in setOf(301, 302, 303, 307, 308)) {
+                        val location = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        activeConnection = null
+                        redirectCount++
+                        if (redirectCount > MAX_UPDATE_REDIRECTS) {
+                            throw SecurityException("Demasiadas redirecciones al descargar la actualización.")
+                        }
+                        currentUrl = validateRedirectHop(
+                            currentUrl = currentUrl,
+                            locationHeader = location,
+                            requireDnsResolution = true
+                        ) ?: throw SecurityException("La redirección de actualización no usa un destino HTTPS público seguro.")
+                        continue
+                    }
+                    if (responseCode !in 200..299) {
+                        throw IllegalStateException("El servidor respondió con código $responseCode.")
+                    }
+                    if (!"https".equals(conn.url?.protocol, ignoreCase = true)) {
+                        throw SecurityException("La respuesta de actualización no usa HTTPS.")
+                    }
+                    val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+                    if (totalBytes > maxApkBytes) {
+                        throw IllegalStateException("El paquete de actualización supera el tamaño permitido.")
+                    }
+                    var downloaded = 0L
+                    var lastReportedPercent = -1
 
-                connection.inputStream.use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            if (totalBytes > 0L) {
-                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastReportedPercent) {
-                                    lastReportedPercent = pct
-                                    onProgress(pct)
+                    conn.inputStream.use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                downloaded += read
+                                if (downloaded > maxApkBytes) {
+                                    throw IllegalStateException("El paquete de actualización supera el tamaño permitido.")
+                                }
+                                output.write(buffer, 0, read)
+                                if (totalBytes > 0L) {
+                                    val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                    if (pct != lastReportedPercent) {
+                                        lastReportedPercent = pct
+                                        onProgress(pct)
+                                    }
                                 }
                             }
+                            output.flush()
                         }
-                        output.flush()
                     }
+                    if (downloaded <= 0L) {
+                        targetFile.delete()
+                        throw IllegalStateException("El archivo APK descargado está vacío.")
+                    }
+                    onProgress(100)
+                    break
                 }
-                if (downloaded <= 0L) {
-                    targetFile.delete()
-                    throw IllegalStateException("El archivo APK descargado está vacío.")
-                }
-                onProgress(100)
                 targetFile
+            } catch (e: Throwable) {
+                runCatching { targetFile.delete() }
+                throw e
             } finally {
-                connection.disconnect()
+                runCatching { activeConnection?.disconnect() }
             }
         }
     }
 
     companion object {
+        private const val MAX_UPDATE_REDIRECTS = 5
+
         fun isNewerVersion(remoteVersionCode: Long, currentVersionCode: Long): Boolean =
             remoteVersionCode > currentVersionCode
 
@@ -510,24 +532,70 @@ class AppUpdateManager(
             return null
         }
 
-        fun isSafeHttpsUpdateUrl(rawUrl: String): Boolean {
-            val clean = rawUrl.trim()
-            if (clean.isBlank()) return false
-            return runCatching {
-                val uri = URI(clean)
-                val scheme = uri.scheme?.lowercase()
-                val host = uri.host?.lowercase() ?: return false
-                if (scheme != "https") return false
-                if (host == "localhost" || host.endsWith(".local")) return false
-                val addr = runCatching { InetAddress.getByName(host) }.getOrNull()
-                if (addr != null) {
-                    if (addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress) {
-                        return false
-                    }
-                }
-                true
-            }.getOrDefault(false)
+        /**
+         * Fail-closed verification of a downloaded APK before handing it off to the system
+         * package installer. Returns null ONLY when archive inspection, package name, signing
+         * certificate SHA-1, and version code are all verified and compatible.
+         */
+        fun evaluateDownloadedApkSecurity(
+            installedPackageName: String,
+            installedVersionCode: Long,
+            installedSha1: String,
+            inspection: ApkArchiveInspection?
+        ): String? {
+            if (inspection == null) {
+                return "No se pudo verificar la integridad ni la firma digital de la APK descargada. La instalación se canceló por seguridad."
+            }
+            val installedNorm = BuildDiagnosticsHelper.normalizeSha1Hex(installedSha1)
+            val candidateNorm = BuildDiagnosticsHelper.normalizeSha1Hex(inspection.signingSha1)
+            if (installedNorm.length != 40 || candidateNorm.length != 40) {
+                return "No se pudo confirmar la firma criptográfica oficial de la actualización. La instalación se canceló por seguridad."
+            }
+            if (inspection.packageName.isBlank()) {
+                return "El paquete APK descargado no declara un identificador válido y fue descartado."
+            }
+            return when (
+                val compatibility = BuildDiagnosticsHelper.evaluateUpdateCompatibility(
+                    installedPackageName = installedPackageName,
+                    installedVersionCode = installedVersionCode,
+                    installedSha1 = installedSha1,
+                    candidate = inspection
+                )
+            ) {
+                is ApkCompatibilityResult.SignatureMismatch ->
+                    "La APK descargada tiene una firma distinta a la instalada y Android impedirá actualizar encima.\n\n" +
+                        "• Instalada: ${compatibility.installedSha1.take(23)}…\n" +
+                        "• Nueva APK: ${compatibility.candidateSha1.take(23)}…\n\n" +
+                        "Si estás migrando de Debug a tu firma Release definitiva, instala la nueva APK una sola vez tras desinstalar la versión anterior."
+                is ApkCompatibilityResult.PackageMismatch ->
+                    "La APK descargada corresponde a otro paquete (${compatibility.candidatePackage}) y no puede actualizar VYB."
+                is ApkCompatibilityResult.VersionDowngrade ->
+                    "La APK descargada (código ${compatibility.candidateVersionCode}) es anterior a la instalada (${compatibility.installedVersionCode})."
+                ApkCompatibilityResult.Compatible -> null
+            }
         }
+
+        fun validateRedirectHop(
+            currentUrl: String,
+            locationHeader: String?,
+            requireDnsResolution: Boolean = false
+        ): String? {
+            val rawLocation = locationHeader?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val resolved = runCatching { URL(URL(currentUrl), rawLocation).toString() }.getOrNull() ?: return null
+            return if (isSafeHttpsUpdateUrl(resolved, requireDnsResolution = requireDnsResolution)) {
+                resolved
+            } else {
+                null
+            }
+        }
+
+        fun isSafeHttpsUpdateUrl(
+            rawUrl: String,
+            requireDnsResolution: Boolean = false
+        ): Boolean = SecurityValidators.isPublicHttpsUrl(
+            rawUrl = rawUrl,
+            requireDnsResolution = requireDnsResolution
+        )
     }
 }
 

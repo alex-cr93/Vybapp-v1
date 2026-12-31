@@ -19,6 +19,7 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
@@ -62,10 +63,9 @@ class VybMessagingService : FirebaseMessagingService() {
         val rawType = (data["channelType"] ?: data["type"] ?: "chat").trim().lowercase()
         val callId = data["callId"]?.takeIf { it.isNotBlank() }
 
-        // Silent cancellation push when caller hangs up while callee's app is closed
+        // Silent cancellation push when caller hangs up or callee rejects while app is closed
         if (rawType == "call_cancel" && callId != null) {
-            NotificationHelper.cancelNotification(appContext, "call_$callId".hashCode())
-            NotificationHelper.cancelNotificationsByTag(appContext, "call_$callId")
+            NotificationHelper.cancelIncomingCallNotifications(appContext, callId)
             return
         }
 
@@ -127,16 +127,6 @@ class VybMessagingService : FirebaseMessagingService() {
             val (soundEnabled, callAlertsEnabled) = runCatching {
                 withTimeoutOrNull(400L) { prefs.getAlertPreferences() }
             }.getOrNull() ?: (true to true)
-            val hidePreviews = runCatching {
-                withTimeoutOrNull(300L) { prefs.getHideNotificationPreviews() }
-            }.getOrNull() ?: false
-            val lockedChatIds = runCatching {
-                withTimeoutOrNull(300L) { prefs.getLockedChatIds() }
-            }.getOrNull().orEmpty()
-            val serverRedacted = data["redacted"] == "true"
-            val shouldRedactPreview = channelType != "call" && (
-                serverRedacted || hidePreviews || (targetChatId != null && targetChatId in lockedChatIds)
-            )
 
             val allowedByPrefs = when (channelType) {
                 "call" -> callAlertsEnabled
@@ -172,32 +162,45 @@ class VybMessagingService : FirebaseMessagingService() {
                         ?: notif?.imageUrl?.toString()?.takeIf { it.isNotBlank() }
                     val senderDisplayName = data["senderName"]?.takeIf { it.isNotBlank() } ?: title
                     val isGroup = data["isGroup"] == "true" || data["chatType"] == "group"
-                    val avatarBitmap = if (shouldRedactPreview) {
-                        null
-                    } else {
-                        NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                    val avatarBitmap = NotificationAvatarLoader.loadNotificationAvatarBitmap(
+                        context = appContext,
+                        avatarUrl = rawSenderAvatar,
+                        displayName = senderDisplayName,
+                        senderUid = senderId
+                    )
+                    if (channelType == "call" && callId != null) {
+                        val isVideoCall = data["isVideo"] == "true" ||
+                            data["callType"].equals("video", ignoreCase = true)
+                        val isGroupCall = data["isGroupCall"] == "true" ||
+                            data["groupCall"] == "true"
+                        val groupTitle = data["groupTitle"]?.takeIf { it.isNotBlank() }
+                        NotificationHelper.showIncomingCallNotification(
                             context = appContext,
-                            avatarUrl = rawSenderAvatar,
-                            displayName = senderDisplayName,
-                            senderUid = senderId
+                            callId = callId,
+                            callerName = senderDisplayName,
+                            callerAvatar = rawSenderAvatar,
+                            callType = if (isVideoCall) "video" else "voice",
+                            isGroupCall = isGroupCall,
+                            groupTitle = groupTitle,
+                            callerAvatarBitmap = avatarBitmap
+                        )
+                    } else {
+                        NotificationHelper.showNotification(
+                            context = appContext,
+                            channelType = channelType,
+                            title = title,
+                            body = body,
+                            notificationId = eventKey.hashCode(),
+                            targetChatId = targetChatId,
+                            openRequestsTab = openRequests,
+                            openCallsTab = openCalls,
+                            unreadCount = resolvedUnreadCount,
+                            senderAvatarBitmap = avatarBitmap,
+                            senderName = senderDisplayName,
+                            senderUid = senderId,
+                            isGroupConversation = isGroup
                         )
                     }
-                    NotificationHelper.showNotification(
-                        context = appContext,
-                        channelType = channelType,
-                        title = title,
-                        body = body,
-                        notificationId = eventKey.hashCode(),
-                        targetChatId = targetChatId,
-                        openRequestsTab = openRequests,
-                        openCallsTab = openCalls,
-                        unreadCount = resolvedUnreadCount,
-                        senderAvatarBitmap = avatarBitmap,
-                        senderName = senderDisplayName,
-                        senderUid = senderId,
-                        isGroupConversation = isGroup,
-                        redactPreview = shouldRedactPreview
-                    )
                 }
             }
         }
@@ -220,6 +223,11 @@ class VybMessagingService : FirebaseMessagingService() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }
 

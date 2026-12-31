@@ -1067,38 +1067,60 @@ object MediaUtils {
                         IllegalArgumentException("El documento supera el límite de 15 MB.")
                     )
                 }
-                val cleanName = (resolvedName ?: uri.lastPathSegment ?: "Documento_VYB")
+                val rawName = (resolvedName ?: uri.lastPathSegment ?: "Documento_VYB")
                     .trim()
                     .ifBlank { "Documento_VYB" }
-                    .take(200)
-                val extFromName = cleanName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                val extFromName = SecurityValidators.sanitizeFileName(rawName)
+                    .substringAfterLast('.', "")
+                    .lowercase(Locale.ROOT)
                 val mime = resolver.getType(uri)?.takeIf { it.isNotBlank() }
                     ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extFromName)
                     ?: "application/octet-stream"
 
-                Result.success(
-                    EncodedDocumentPayload(
-                        fileName = cleanName,
-                        mimeType = mime.take(100),
-                        sizeBytes = rawBytes.size.toLong(),
-                        fullBytes = rawBytes
+                when (
+                    val validation = SecurityValidators.validateDocumentUpload(
+                        rawFileName = rawName,
+                        rawMimeType = mime,
+                        bytes = rawBytes,
+                        maxBytes = MAX_MEDIA_BYTES
                     )
-                )
+                ) {
+                    is SecurityValidators.DocumentValidationResult.Rejected -> {
+                        Result.failure(IllegalArgumentException(validation.reason))
+                    }
+                    is SecurityValidators.DocumentValidationResult.Valid -> {
+                        Result.success(
+                            EncodedDocumentPayload(
+                                fileName = validation.safeFileName,
+                                mimeType = validation.safeMimeType,
+                                sizeBytes = rawBytes.size.toLong(),
+                                fullBytes = rawBytes
+                            )
+                        )
+                    }
+                }
             } catch (e: Exception) {
                 Result.failure(e)
             }
         }
 
     fun resolveExtension(mimeType: String, preferredName: String? = null): String {
-        val nameExt = preferredName
+        val safePreferred = preferredName?.let { SecurityValidators.sanitizeFileName(it) }
+        val nameExt = safePreferred
             ?.substringAfterLast('.', "")
             ?.lowercase(Locale.ROOT)
             ?.replace(Regex("[^a-z0-9]"), "")
-            ?.takeIf { it.isNotBlank() && it.length <= 8 && preferredName.contains('.') }
+            ?.takeIf {
+                it.isNotBlank() &&
+                    it.length <= 8 &&
+                    safePreferred.contains('.') &&
+                    !SecurityValidators.isDangerousExtension(it)
+            }
         if (nameExt != null) return nameExt
 
         val lowerMime = mimeType.lowercase(Locale.ROOT)
-        return when {
+        if (SecurityValidators.isDangerousMimeType(lowerMime)) return "bin"
+        val resolved = when {
             lowerMime.startsWith("audio/") -> "m4a"
             lowerMime.contains("mp4") -> "mp4"
             lowerMime.contains("webm") -> "webm"
@@ -1122,6 +1144,20 @@ object MediaUtils {
             lowerMime.startsWith("image/") -> "jpg"
             else -> MimeTypeMap.getSingleton().getExtensionFromMimeType(lowerMime)?.takeIf { it.isNotBlank() } ?: "bin"
         }
+        return if (SecurityValidators.isDangerousExtension(resolved)) "bin" else resolved
+    }
+
+    fun findCachedTempMediaFile(context: Context, mediaId: String): File? {
+        if (mediaId.isBlank()) return null
+        val safeId = SecurityValidators.sanitizeMediaId(mediaId)
+        val prefix = "vyb_media_${safeId}."
+        return context.cacheDir.listFiles { _, name ->
+            name.startsWith(prefix) && !name.endsWith(".tmp")
+        }?.firstOrNull { candidate ->
+            candidate.isFile &&
+                candidate.length() > 0L &&
+                runCatching { SecurityValidators.ensureContainedInDir(context.cacheDir, candidate) }.isSuccess
+        }
     }
 
     suspend fun writeTempMediaFile(
@@ -1132,10 +1168,27 @@ object MediaUtils {
         preferredName: String? = null
     ): File =
         withContext(Dispatchers.IO) {
+            val safeId = SecurityValidators.sanitizeMediaId(mediaId)
             val ext = resolveExtension(mimeType, preferredName)
-            val file = File(context.cacheDir, "vyb_media_${mediaId}.$ext")
+            val file = SecurityValidators.ensureContainedInDir(
+                context.cacheDir,
+                File(context.cacheDir, "vyb_media_${safeId}.$ext")
+            )
             if (!file.exists() || file.length() != bytes.size.toLong()) {
-                file.writeBytes(bytes)
+                val tmp = SecurityValidators.ensureContainedInDir(
+                    context.cacheDir,
+                    File(context.cacheDir, "vyb_media_${safeId}_${UUID.randomUUID().toString().take(8)}.tmp")
+                )
+                try {
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(file)) {
+                        tmp.copyTo(file, overwrite = true)
+                        tmp.delete()
+                    }
+                } catch (e: Throwable) {
+                    runCatching { tmp.delete() }
+                    throw e
+                }
             }
             file
         }
@@ -1147,16 +1200,35 @@ object MediaUtils {
         bytes: ByteArray,
         preferredName: String?
     ): File = withContext(Dispatchers.IO) {
+        val safeId = SecurityValidators.sanitizeMediaId(mediaId)
         val docsDir = File(context.cacheDir, "docs").apply { mkdirs() }
-        val ext = resolveExtension(mimeType, preferredName)
-        val safeBase = (preferredName ?: "documento_$mediaId")
+        val safePreferred = SecurityValidators.sanitizeFileName(preferredName, fallback = "documento_$safeId")
+        val ext = resolveExtension(mimeType, safePreferred)
+        val safeBase = safePreferred
             .substringBeforeLast('.')
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.')
             .take(48)
-            .ifBlank { "documento_$mediaId" }
-        val file = File(docsDir, "${safeBase}_${mediaId.takeLast(6)}.$ext")
+            .ifBlank { "documento_$safeId" }
+        val file = SecurityValidators.ensureContainedInDir(
+            docsDir,
+            File(docsDir, "${safeBase}_${safeId.takeLast(6)}.$ext")
+        )
         if (!file.exists() || file.length() != bytes.size.toLong()) {
-            file.writeBytes(bytes)
+            val tmp = SecurityValidators.ensureContainedInDir(
+                docsDir,
+                File(docsDir, "${safeBase}_${UUID.randomUUID().toString().take(8)}.tmp")
+            )
+            try {
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    tmp.delete()
+                }
+            } catch (e: Throwable) {
+                runCatching { tmp.delete() }
+                throw e
+            }
         }
         file
     }

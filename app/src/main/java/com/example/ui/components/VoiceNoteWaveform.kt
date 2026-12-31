@@ -126,7 +126,8 @@ fun VoiceNoteWaveform(
         label = "vyb_voice_play_energy"
     )
 
-    val wavePhase = if (isPlaying || playEnergy > 0.01f) {
+    val animationsActive = LocalVybAnimationsActive.current
+    val wavePhase = if (animationsActive && (isPlaying || playEnergy > 0.01f)) {
         val infiniteTransition = rememberInfiniteTransition(label = "vyb_voice_wave_pulse")
         val phase by infiniteTransition.animateFloat(
             initialValue = 0f,

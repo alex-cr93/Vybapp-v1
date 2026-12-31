@@ -1153,8 +1153,11 @@ class ChatViewModel(
 
                 liveLocationTrackerJobs.remove(chat.id)?.cancel()
                 val trackerJob = viewModelScope.launch {
+                    var lastPublishedLat: Double? = info.latitude
+                    var lastPublishedLng: Double? = info.longitude
+                    var lastPublishedMs: Long = System.currentTimeMillis()
                     try {
-                        helper.observeLiveLocationUpdates(intervalMs = 5000L)
+                        helper.observeLiveLocationUpdates(intervalMs = 8_000L)
                             .catch { /* keep quiet if GPS pauses temporarily */ }
                             .collect { location ->
                                 val nowMs = System.currentTimeMillis()
@@ -1163,6 +1166,18 @@ class ChatViewModel(
                                     liveLocationTrackerJobs.remove(chat.id)?.cancel()
                                     return@collect
                                 }
+                                val shouldPublish = LocationHelper.shouldPublishLiveLocationUpdate(
+                                    lastLat = lastPublishedLat,
+                                    lastLng = lastPublishedLng,
+                                    lastPublishedMs = lastPublishedMs,
+                                    newLat = location.latitude,
+                                    newLng = location.longitude,
+                                    nowMs = nowMs
+                                )
+                                if (!shouldPublish) return@collect
+                                lastPublishedLat = location.latitude
+                                lastPublishedLng = location.longitude
+                                lastPublishedMs = nowMs
                                 chatRepository.updateLiveLocationCoordinates(
                                     chat = chat,
                                     sender = sender,
@@ -1428,12 +1443,14 @@ class ChatViewModel(
                 }
 
                 detectedMime.startsWith("video/") -> {
-                    val durationSec = (kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        MediaUtils.readVideoDurationMs(context, uri)
-                    } / 1000L).toInt().coerceIn(1, 300)
+                    val (durationSec, previewDataUri) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val dur = (MediaUtils.readVideoDurationMs(context, uri) / 1000L).toInt().coerceIn(1, 300)
+                        val preview = com.example.core.StickerCreatorEngine.extractVideoPreviewDataUriFromUri(context, uri)
+                        dur to preview
+                    }
                     val payload = com.example.core.EncodedMediaPayload(
-                        mimeType = detectedMime,
-                        previewDataUri = null,
+                        mimeType = "video/mp4",
+                        previewDataUri = previewDataUri,
                         fullBytes = rawBytes,
                         aspectRatio = 1.0,
                         isVideo = true

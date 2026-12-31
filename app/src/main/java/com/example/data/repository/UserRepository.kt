@@ -39,8 +39,10 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
@@ -233,7 +235,7 @@ class UserRepository(
     ): Result<Unit> {
         val cleanUser = normalizeUsername(rawUsername)
         val trimmedPhoneInput = rawPhone?.trim().orEmpty()
-        val cleanPhone = normalizeCrPhone(rawPhone)
+        val cleanPhone = com.example.core.CountryPhoneHelper.toCanonicalLookupKey(rawPhone)
         val cleanStatus = com.example.ui.components.normalizeQuickStatusForStorage(quickStatus)
         val cleanBank = sinpeBank.trim().take(60)
         val cleanEmail = email?.trim()?.lowercase()?.take(120)?.takeIf { it.isNotBlank() }
@@ -244,7 +246,7 @@ class UserRepository(
             require(displayName.trim().isNotEmpty()) { "El nombre visible es obligatorio." }
             require(cleanUser.length in 3..30) { "El @usuario debe tener entre 3 y 30 caracteres (letras, números o _)." }
             require(trimmedPhoneInput.isEmpty() || cleanPhone != null) {
-                "El número de teléfono debe tener exactamente 8 dígitos (formato XXXX-XXXX)."
+                "Ingresa un número de teléfono válido con su código de país."
             }
             require(cleanEmail == null || (cleanEmail.contains("@") && cleanEmail.contains(".") && !cleanEmail.contains(" "))) {
                 "Ingresa un correo electrónico válido."
@@ -271,13 +273,13 @@ class UserRepository(
             val exposePublicSinpe = cleanVisibility == SinpeVisibility.EVERYONE.key
 
             val oldUsername = existingPublic.getString("username")
-            val oldPhone = existingPrivate.getString("phone")?.let { normalizeCrPhone(it) }
+            val oldPhone = existingPrivate.getString("phone")?.let { com.example.core.CountryPhoneHelper.toCanonicalLookupKey(it) }
             val oldEmail = existingPrivate.getString("email")?.trim()?.lowercase()
             val providerPasswordEmail = getEmailPasswordProviderEmail()
             val effectiveAuthEmail = (authEmail ?: providerPasswordEmail ?: existingPrivate.getString("authEmail"))
                 ?.trim()?.lowercase()?.take(160)?.takeIf { it.isNotBlank() }
             val effectiveHasPasswordAuth = hasPasswordAuth ?: if (hasEmailPasswordProvider()) true else null
-            val formattedPhone = cleanPhone?.let { formatCrPhone(it) }
+            val formattedPhone = com.example.core.CountryPhoneHelper.formatForDisplay(rawPhone)
 
             // Prefetch remaining directory_lookup and auth_aliases docs concurrently before a single atomic batch commit
             val dirKeysToFetch = buildList {
@@ -1802,7 +1804,7 @@ class UserRepository(
             val primaryEmail = user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() && !it.endsWith("@vyb.cr") }
             val effectiveEmail = passwordProviderEmail?.takeIf { !it.endsWith("@vyb.cr") } ?: primaryEmail
             val phone = user.phoneNumber?.trim()?.takeIf { it.isNotBlank() }
-            val formattedPhone = formatCrPhone(phone)
+            val formattedPhone = com.example.core.CountryPhoneHelper.formatForDisplay(phone)
 
             val privateRef = db.collection("users_private").document(uid)
             val (privateSnap, publicSnap) = coroutineScope {
@@ -1832,12 +1834,12 @@ class UserRepository(
                         add(sha256Hex("email:$emailKey") to "email")
                     }
                     val candidatePhones = listOfNotNull(
-                        normalizeCrPhone(phone),
-                        normalizeCrPhone(privateSnap.getString("phone")),
-                        normalizeCrPhone(privateSnap.getString("phoneNumber"))
+                        com.example.core.CountryPhoneHelper.toCanonicalLookupKey(phone),
+                        com.example.core.CountryPhoneHelper.toCanonicalLookupKey(privateSnap.getString("phone")),
+                        com.example.core.CountryPhoneHelper.toCanonicalLookupKey(privateSnap.getString("phoneNumber"))
                     ).distinct()
-                    candidatePhones.forEach { crDigits ->
-                        add(sha256Hex("phone:$crDigits") to "phone")
+                    candidatePhones.forEach { phoneKey ->
+                        add(sha256Hex("phone:$phoneKey") to "phone")
                     }
                 }
             }.distinctBy { it.first }
@@ -2036,44 +2038,245 @@ class UserRepository(
         }
     }
 
-    suspend fun syncLockedChatIds(lockedIds: Set<String>): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+    /**
+     * Submits an immutable abuse report to `/safety_reports/{reportId}` matching strict
+     * zero-trust Firestore rules (`reporterUid == auth.uid`, `targetUid != auth.uid`).
+     */
+    suspend fun submitSafetyReport(
+        targetUid: String,
+        targetType: com.example.data.model.SafetyReportTargetType,
+        reason: com.example.data.model.SafetyReportReason,
+        targetId: String? = null,
+        targetDisplayName: String? = null,
+        details: String? = null
+    ): Result<String> {
+        val reporterUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Debes iniciar sesión para enviar un reporte."))
+        val cleanTargetUid = targetUid.trim()
+        if (cleanTargetUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("No se pudo identificar el objetivo del reporte."))
+        }
+        if (cleanTargetUid == reporterUid) {
+            return Result.failure(IllegalArgumentException("No puedes reportarte a ti mismo."))
+        }
+
+        val reportId = "rep_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+        val payload = linkedMapOf<String, Any>(
+            "reporterUid" to reporterUid,
+            "targetUid" to cleanTargetUid,
+            "targetType" to targetType.wireValue,
+            "reason" to reason.wireValue,
+            "status" to "open",
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        targetId?.trim()?.take(128)?.takeIf { it.isNotEmpty() }?.let { payload["targetId"] = it }
+        targetDisplayName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }?.let { payload["targetDisplayName"] = it }
+        details?.trim()?.take(400)?.takeIf { it.isNotEmpty() }?.let { payload["details"] = it }
+
+        val path = "safety_reports/$reportId"
         return try {
-            val bounded = lockedIds.filter { it.isNotBlank() }.distinct().take(200)
-            db.collection("users_private").document(uid)
-                .update(
-                    mapOf(
-                        "lockedChatIds" to bounded,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                .await()
-            Result.success(Unit)
+            db.collection("safety_reports").document(reportId).set(payload).await()
+            Result.success(reportId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
-            Result.failure(e)
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(IllegalStateException("No se pudo enviar tu reporte. Intenta de nuevo."))
         }
     }
 
-    suspend fun syncHideNotificationPreviews(hide: Boolean): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+    /**
+     * Checks server-managed RBAC registry `/admin_users/{uid}` (`active == true`).
+     * Never throws to callers; returns `false` for non-admin or missing entries.
+     */
+    suspend fun isCurrentUserAdmin(): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
         return try {
-            db.collection("users_private").document(uid)
-                .update(
-                    mapOf(
-                        "hideNotificationPreviews" to hide,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val snap = db.collection("admin_users").document(uid).get().await()
+            snap.exists() && snap.getBoolean("active") == true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Streams safety reports for verified admins (`limit 100`, newest first).
+     */
+    fun observeAllSafetyReports(): Flow<List<com.example.data.model.SafetyReportItem>> = callbackFlow {
+        val registration = db.collection("safety_reports")
+            .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                    val reporterUid = doc.getString("reporterUid") ?: return@mapNotNull null
+                    val targetUid = doc.getString("targetUid") ?: return@mapNotNull null
+                    val targetTypeWire = doc.getString("targetType") ?: "user"
+                    val reasonWire = doc.getString("reason") ?: "other"
+                    val targetType = com.example.data.model.SafetyReportTargetType.entries
+                        .firstOrNull { it.wireValue == targetTypeWire }
+                        ?: com.example.data.model.SafetyReportTargetType.USER
+                    val reason = com.example.data.model.SafetyReportReason.entries
+                        .firstOrNull { it.wireValue == reasonWire }
+                        ?: com.example.data.model.SafetyReportReason.OTHER
+                    com.example.data.model.SafetyReportItem(
+                        reportId = doc.id,
+                        reporterUid = reporterUid,
+                        targetUid = targetUid,
+                        targetType = targetType,
+                        targetId = doc.getString("targetId"),
+                        targetDisplayName = doc.getString("targetDisplayName"),
+                        reason = reason,
+                        details = doc.getString("details"),
+                        status = com.example.data.model.SafetyReportStatus.fromWireValue(doc.getString("status")),
+                        moderatorNote = doc.getString("moderatorNote"),
+                        reviewedBy = doc.getString("reviewedBy"),
+                        createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
                     )
+                }
+                trySend(items)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    /**
+     * Atomically updates a safety report's moderation status/note and appends an immutable
+     * PII-free entry to `/admin_audit_logs/{logId}`.
+     */
+    suspend fun updateSafetyReportStatus(
+        reportId: String,
+        fromStatus: com.example.data.model.SafetyReportStatus,
+        toStatus: com.example.data.model.SafetyReportStatus,
+        moderatorNote: String
+    ): Result<Unit> {
+        val adminUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Debes iniciar sesión como administrador."))
+        val cleanReportId = reportId.trim()
+        if (cleanReportId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Reporte inválido."))
+        }
+        val cleanNote = moderatorNote.trim().take(500)
+        val action = if (fromStatus != toStatus) "report_status_updated" else "report_note_updated"
+        val auditId = "audit_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+
+        return try {
+            val batch = db.batch()
+            val reportRef = db.collection("safety_reports").document(cleanReportId)
+            batch.update(
+                reportRef,
+                mapOf(
+                    "status" to toStatus.wireValue,
+                    "moderatorNote" to cleanNote,
+                    "reviewedBy" to adminUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                .await()
+            )
+            val auditRef = db.collection("admin_audit_logs").document(auditId)
+            batch.set(
+                auditRef,
+                mapOf(
+                    "actorUid" to adminUid,
+                    "action" to action,
+                    "targetReportId" to cleanReportId,
+                    "fromStatus" to fromStatus.wireValue,
+                    "toStatus" to toStatus.wireValue,
+                    "noteLength" to cleanNote.length,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
-            Result.failure(e)
+            handleFirestoreError(e, OperationType.UPDATE, "safety_reports/$cleanReportId")
+            Result.failure(IllegalStateException("No se pudo guardar la revisión. Verifica tus permisos de administrador."))
+        }
+    }
+
+    /**
+     * Permanently deletes the authenticated user's VYB account after reauthentication.
+     * Reauthenticates FIRST so Firestore records are never purged if verification fails.
+     */
+    suspend fun deleteCurrentAccount(
+        reauthCredential: AuthCredential,
+        publicUser: PublicUser?,
+        privateUser: PrivateUser?
+    ): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("No hay una sesión activa."))
+        val uid = user.uid
+        return try {
+            // 1. Mandatory fresh reauthentication before deleting any user data
+            user.reauthenticate(reauthCredential).await()
+
+            // 2. Clean up owned subcollections (best-effort)
+            for (subcol in listOf("contacts", "starred_messages")) {
+                runCatching {
+                    val docs = db.collection("users").document(uid)
+                        .collection(subcol)
+                        .limit(200)
+                        .get()
+                        .await()
+                        .documents
+                    for (chunk in docs.chunked(400)) {
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                }
+            }
+
+            // 3. Clean up owned directory & login alias entries (best-effort)
+            val usernameKey = normalizeUsername(publicUser?.username.orEmpty())
+            val phoneLookupKeys = buildSet {
+                privateUser?.phone?.let { com.example.core.CountryPhoneHelper.toCanonicalLookupKey(it)?.let(::add) }
+                privateUser?.phoneNumber?.let { com.example.core.CountryPhoneHelper.toCanonicalLookupKey(it)?.let(::add) }
+                user.phoneNumber?.let { com.example.core.CountryPhoneHelper.toCanonicalLookupKey(it)?.let(::add) }
+            }
+            val emailKeys = buildSet {
+                privateUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let(::add)
+                privateUser?.authEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let(::add)
+                user.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let(::add)
+            }
+
+            if (usernameKey.length >= 3) {
+                runCatching { db.collection("directory_lookup").document("user_$usernameKey").delete().await() }
+                runCatching { db.collection("auth_aliases").document(sha256Hex("username:$usernameKey")).delete().await() }
+            }
+            for (phoneKey in phoneLookupKeys) {
+                runCatching { db.collection("directory_lookup").document("phone_$phoneKey").delete().await() }
+                runCatching { db.collection("auth_aliases").document(sha256Hex("phone:$phoneKey")).delete().await() }
+            }
+            for (emailKey in emailKeys) {
+                runCatching { db.collection("auth_aliases").document(sha256Hex("email:$emailKey")).delete().await() }
+            }
+
+            // 4. Delete core user profile & private docs
+            runCatching { db.collection("sinpe_profiles").document(uid).delete().await() }
+            runCatching { db.collection("users_private").document(uid).delete().await() }
+            runCatching { db.collection("users_public").document(uid).delete().await() }
+            runCatching { db.collection("users").document(uid).delete().await() }
+
+            // 5. Permanently delete Firebase Authentication account
+            user.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    AuthCredentialHelper.mapFirebaseAuthError(
+                        e,
+                        "No se pudo eliminar la cuenta. Verifica tu identidad e intenta de nuevo."
+                    )
+                )
+            )
         }
     }
 
@@ -2312,13 +2515,13 @@ class UserRepository(
             if (isEmail) {
                 return ParsedLoginIdentifier(LoginIdentifierKind.EMAIL, trimmed.lowercase())
             }
-            val phone8 = if (!trimmed.startsWith("@") && !trimmed.any { it.isLetter() }) {
-                normalizeCrPhone(trimmed)
+            val phoneKey = if (!trimmed.startsWith("@") && !trimmed.any { it.isLetter() }) {
+                com.example.core.CountryPhoneHelper.toCanonicalLookupKey(trimmed)
             } else {
                 null
             }
-            if (phone8 != null) {
-                return ParsedLoginIdentifier(LoginIdentifierKind.PHONE, phone8)
+            if (phoneKey != null) {
+                return ParsedLoginIdentifier(LoginIdentifierKind.PHONE, phoneKey)
             }
             val cleanUser = normalizeUsername(trimmed)
             if (cleanUser.length < 3) return null

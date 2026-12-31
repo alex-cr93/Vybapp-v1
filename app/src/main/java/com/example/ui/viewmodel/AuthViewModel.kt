@@ -11,7 +11,10 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.core.AuthAttemptThrottle
 import com.example.core.AuthCredentialHelper
+import com.example.core.CountryDialCode
+import com.example.core.CountryPhoneHelper
 import com.example.core.PreferencesStore
 import com.example.core.VybInstantAlertsService
 import com.example.data.repository.UserRepository
@@ -51,15 +54,22 @@ data class AuthUiState(
     val registerEmailInput: String = "",
     val registerPasswordInput: String = "",
     val registerConfirmPasswordInput: String = "",
+    val phoneCountry: CountryDialCode = CountryPhoneHelper.DEFAULT_COUNTRY,
     val phoneDigits: String = "",
     val smsVerificationId: String? = null,
     val otpCode: String = "",
     val resendSecondsLeft: Int = 0,
-    val rememberedIdentifier: String? = null
+    val rememberedIdentifier: String? = null,
+    val verificationResendSecondsLeft: Int = 0,
+    val isCheckingVerification: Boolean = false
 )
 
 class AuthViewModel(
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val loginThrottle: AuthAttemptThrottle = AuthAttemptThrottle(),
+    private val resetThrottle: AuthAttemptThrottle = AuthAttemptThrottle(),
+    private val signUpThrottle: AuthAttemptThrottle = AuthAttemptThrottle(),
+    private val otpThrottle: AuthAttemptThrottle = AuthAttemptThrottle()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -67,6 +77,14 @@ class AuthViewModel(
 
     private var forceResendingToken: PhoneAuthProvider.ForceResendingToken? = null
     private var resendCountdownJob: Job? = null
+    private var verificationResendJob: Job? = null
+
+    private suspend fun enforceMinimumResponseTime(startedAtMs: Long, minDurationMs: Long = 450L) {
+        val elapsed = System.currentTimeMillis() - startedAtMs
+        if (elapsed in 0 until minDurationMs) {
+            delay(minDurationMs - elapsed)
+        }
+    }
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
@@ -106,8 +124,19 @@ class AuthViewModel(
         _uiState.update { it.copy(registerConfirmPasswordInput = raw.take(AuthCredentialHelper.MAX_PASSWORD_LENGTH), errorMessage = null) }
     }
 
+    fun updatePhoneCountry(country: CountryDialCode) {
+        _uiState.update { state ->
+            state.copy(
+                phoneCountry = country,
+                phoneDigits = state.phoneDigits.filter { it.isDigit() }.take(country.maxLocalDigits),
+                errorMessage = null
+            )
+        }
+    }
+
     fun updatePhoneDigits(raw: String) {
-        val digits = raw.filter { it.isDigit() }.take(8)
+        val maxLen = _uiState.value.phoneCountry.maxLocalDigits
+        val digits = raw.filter { it.isDigit() }.take(maxLen)
         _uiState.update { it.copy(phoneDigits = digits, errorMessage = null) }
     }
 
@@ -139,26 +168,46 @@ class AuthViewModel(
         cleanIdentifier: String,
         cleanPassword: String
     ) {
+        val remainingLock = loginThrottle.remainingLockSeconds(cleanIdentifier)
+        if (remainingLock > 0) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Demasiados intentos fallidos. Espera ${remainingLock}s antes de intentar de nuevo."
+                )
+            }
+            return
+        }
+
         viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
                 val repo = UserRepository(context.applicationContext)
                 val lookupResult = repo.resolveCandidateAuthEmailsForIdentifier(cleanIdentifier)
                 if (lookupResult.isFailure) {
+                    enforceMinimumResponseTime(startedAt)
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "No se pudo consultar tu identificador en el servidor. Revisa tu conexión o inicia sesión con tu correo electrónico."
+                            errorMessage = "No se pudo conectar con el servidor. Revisa tu conexión e intenta de nuevo."
                         )
                     }
                     return@launch
                 }
                 val candidates = lookupResult.getOrNull().orEmpty()
                 if (candidates.isEmpty()) {
+                    val cooldown = loginThrottle.recordFailure(cleanIdentifier)
+                    enforceMinimumResponseTime(startedAt)
+                    val msg = if (cooldown > 0) {
+                        "Demasiados intentos fallidos. Espera ${cooldown}s antes de intentar de nuevo."
+                    } else {
+                        AuthCredentialHelper.GENERIC_INVALID_CREDENTIALS_MESSAGE
+                    }
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "No encontramos una cuenta con contraseña para \"$cleanIdentifier\". Si creaste tu cuenta con Google, entra con Google y activa tu contraseña en Perfil > Configuración."
+                            errorMessage = msg
                         )
                     }
                     return@launch
@@ -182,6 +231,7 @@ class AuthViewModel(
                     throw (lastError ?: IllegalStateException("No se pudo iniciar sesión con contraseña."))
                 }
 
+                loginThrottle.recordSuccess(cleanIdentifier)
                 val preferredHint = if (AuthCredentialHelper.validateEmail(cleanIdentifier) == null) {
                     AuthCredentialHelper.sanitizeEmail(cleanIdentifier)
                 } else {
@@ -201,13 +251,20 @@ class AuthViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Password sign-in failed (${e.javaClass.simpleName})")
+                val cooldown = loginThrottle.recordFailure(cleanIdentifier)
+                enforceMinimumResponseTime(startedAt)
+                val mappedError = if (cooldown > 0) {
+                    "Demasiados intentos fallidos. Espera ${cooldown}s antes de intentar de nuevo."
+                } else {
+                    AuthCredentialHelper.mapFirebaseAuthError(
+                        e,
+                        AuthCredentialHelper.GENERIC_INVALID_CREDENTIALS_MESSAGE
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
-                            e,
-                            "No se pudo iniciar sesión con contraseña."
-                        )
+                        errorMessage = mappedError
                     )
                 }
             }
@@ -235,10 +292,27 @@ class AuthViewModel(
             return
         }
 
+        val lockSec = signUpThrottle.remainingLockSeconds(cleanEmail)
+        if (lockSec > 0) {
+            _uiState.update {
+                it.copy(errorMessage = "Demasiados intentos de registro. Espera ${lockSec}s e intenta de nuevo.")
+            }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
                 auth.createUserWithEmailAndPassword(cleanEmail, cleanPassword).await()
+                signUpThrottle.recordSuccess(cleanEmail)
+                // Automatically dispatch Firebase email verification without blocking onboarding
+                runCatching {
+                    auth.currentUser?.sendEmailVerification()?.await()
+                }.onSuccess {
+                    startVerificationResendCountdown()
+                }.onFailure { err ->
+                    Log.w(TAG, "Initial verification email skipped (${err.javaClass.simpleName})")
+                }
                 runCatching {
                     PreferencesStore(context.applicationContext).setLastLoginIdentifier(cleanEmail)
                 }
@@ -247,20 +321,27 @@ class AuthViewModel(
                         isLoading = false,
                         registerPasswordInput = "",
                         registerConfirmPasswordInput = "",
-                        rememberedIdentifier = cleanEmail
+                        rememberedIdentifier = cleanEmail,
+                        infoMessage = "Cuenta creada. Enviamos un enlace de verificación a $cleanEmail."
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Email/password sign-up failed (${e.javaClass.simpleName})")
+                val cooldown = signUpThrottle.recordFailure(cleanEmail)
+                val msg = if (cooldown > 0) {
+                    "Demasiados intentos de registro. Espera ${cooldown}s e intenta de nuevo."
+                } else {
+                    AuthCredentialHelper.mapFirebaseAuthError(
+                        e,
+                        "No se pudo crear tu cuenta con correo y contraseña."
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
-                            e,
-                            "No se pudo crear tu cuenta con correo y contraseña."
-                        )
+                        errorMessage = msg
                     )
                 }
             }
@@ -280,9 +361,22 @@ class AuthViewModel(
             return
         }
 
+        val remainingLock = resetThrottle.remainingLockSeconds(identifier)
+        if (remainingLock > 0) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Espera ${remainingLock}s antes de solicitar otro enlace de recuperación."
+                )
+            }
+            return
+        }
+
         viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
             _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             try {
+                resetThrottle.recordFailure(identifier)
                 val repo = UserRepository(context.applicationContext)
                 val resolvedEmail = repo.resolveAuthEmailForIdentifier(identifier).getOrNull()
                     ?: if (AuthCredentialHelper.validateEmail(identifier) == null) {
@@ -290,30 +384,24 @@ class AuthViewModel(
                     } else {
                         null
                     }
-                if (resolvedEmail.isNullOrBlank()) {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = "No encontramos un correo asociado a esa cuenta."
-                        )
+
+                // Never disclose whether an account exists or reveal resolved email addresses
+                if (!resolvedEmail.isNullOrBlank() &&
+                    !resolvedEmail.endsWith("@vyb.cr", ignoreCase = true)
+                ) {
+                    runCatching {
+                        auth.sendPasswordResetEmail(resolvedEmail).await()
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        Log.w(TAG, "Password reset dispatch non-fatal (${err.javaClass.simpleName})")
                     }
-                    return@launch
-                }
-                if (resolvedEmail.endsWith("@vyb.cr", ignoreCase = true)) {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = "Esta cuenta se registró sin correo real. Usa la opción de código SMS (+506) para entrar."
-                        )
-                    }
-                    return@launch
                 }
 
-                auth.sendPasswordResetEmail(resolvedEmail).await()
+                enforceMinimumResponseTime(startedAt)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        infoMessage = "Enviamos un enlace para restablecer tu contraseña a $resolvedEmail. Revisa tu bandeja o spam."
+                        infoMessage = AuthCredentialHelper.GENERIC_PASSWORD_RESET_INFO_MESSAGE
                     )
                 }
                 onSent()
@@ -321,12 +409,13 @@ class AuthViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Password reset failed (${e.javaClass.simpleName})")
+                enforceMinimumResponseTime(startedAt)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         errorMessage = AuthCredentialHelper.mapFirebaseAuthError(
                             e,
-                            "No se pudo enviar el correo de recuperación."
+                            "No se pudo procesar la recuperación en este momento."
                         )
                     )
                 }
@@ -424,15 +513,28 @@ class AuthViewModel(
     }
 
     fun sendPhoneOtp(activity: Activity) {
-        val cleanDigits = UserRepository.normalizeCrPhone(_uiState.value.phoneDigits)
-        if (cleanDigits == null) {
+        val country = _uiState.value.phoneCountry
+        val fullPhone = CountryPhoneHelper.buildE164(country, _uiState.value.phoneDigits)
+        if (fullPhone == null) {
+            val digitLabel = if (country.minLocalDigits == country.maxLocalDigits) {
+                "${country.minLocalDigits} dígitos"
+            } else {
+                "entre ${country.minLocalDigits} y ${country.maxLocalDigits} dígitos"
+            }
             _uiState.update {
-                it.copy(errorMessage = "Ingresa un número válido de Costa Rica (+506) de 8 dígitos.")
+                it.copy(errorMessage = "Ingresa un número válido de ${country.name} (${country.dialCode}) de $digitLabel.")
             }
             return
         }
 
-        val fullPhone = "+506$cleanDigits"
+        val lockSec = otpThrottle.remainingLockSeconds(fullPhone)
+        if (lockSec > 0) {
+            _uiState.update {
+                it.copy(errorMessage = "Espera ${lockSec}s antes de solicitar otro código SMS.")
+            }
+            return
+        }
+
         _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
 
         val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
@@ -440,7 +542,8 @@ class AuthViewModel(
                 viewModelScope.launch {
                     try {
                         auth.signInWithCredential(credential).await()
-                        _uiState.update { it.copy(isLoading = false) }
+                        otpThrottle.recordSuccess(fullPhone)
+                        _uiState.update { it.copy(isLoading = false, smsVerificationId = null, otpCode = "") }
                     } catch (e: Exception) {
                         _uiState.update {
                             it.copy(
@@ -457,6 +560,7 @@ class AuthViewModel(
 
             override fun onVerificationFailed(e: FirebaseException) {
                 Log.w(TAG, "Phone verification failed (${e.javaClass.simpleName})")
+                otpThrottle.recordFailure(fullPhone)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -473,11 +577,13 @@ class AuthViewModel(
                 token: PhoneAuthProvider.ForceResendingToken
             ) {
                 forceResendingToken = token
+                otpThrottle.recordFailure(fullPhone)
+                val formatted = CountryPhoneHelper.formatForDisplay(fullPhone) ?: fullPhone
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         smsVerificationId = verificationId,
-                        infoMessage = "Enviamos un código de 6 dígitos al $fullPhone."
+                        infoMessage = "Enviamos un código de 6 dígitos al $formatted."
                     )
                 }
                 startResendCountdown()
@@ -506,6 +612,8 @@ class AuthViewModel(
             try {
                 val credential = PhoneAuthProvider.getCredential(verId, code)
                 auth.signInWithCredential(credential).await()
+                CountryPhoneHelper.buildE164(_uiState.value.phoneCountry, _uiState.value.phoneDigits)
+                    ?.let { otpThrottle.recordSuccess(it) }
                 _uiState.update { it.copy(isLoading = false, smsVerificationId = null, otpCode = "") }
             } catch (e: Exception) {
                 _uiState.update {
@@ -517,6 +625,63 @@ class AuthViewModel(
                         )
                     )
                 }
+            }
+        }
+    }
+
+    fun resendVerificationEmail(onFeedback: (String) -> Unit) {
+        if (_uiState.value.verificationResendSecondsLeft > 0) return
+        val user = auth.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingVerification = true) }
+            val result = runCatching { user.sendEmailVerification().await() }
+            _uiState.update { it.copy(isCheckingVerification = false) }
+            if (result.isSuccess) {
+                startVerificationResendCountdown()
+                onFeedback("Reenviamos el enlace de verificación a tu correo. Revisa tu bandeja o spam.")
+            } else {
+                val err = result.exceptionOrNull()
+                onFeedback(
+                    if (err != null) {
+                        AuthCredentialHelper.mapFirebaseAuthError(err, "No se pudo reenviar el correo de verificación.")
+                    } else {
+                        "No se pudo reenviar el correo de verificación."
+                    }
+                )
+            }
+        }
+    }
+
+    fun refreshEmailVerificationStatus(
+        userRepo: UserRepository? = null,
+        onResult: (verified: Boolean, message: String) -> Unit
+    ) {
+        val user = auth.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingVerification = true) }
+            val reloadRes = runCatching {
+                user.reload().await()
+                user.getIdToken(true).await()
+            }
+            val verifiedNow = auth.currentUser?.isEmailVerified == true
+            if (verifiedNow && userRepo != null) {
+                runCatching { userRepo.syncLinkedProvidersToFirestore() }
+            }
+            _uiState.update { it.copy(isCheckingVerification = false) }
+            when {
+                reloadRes.isFailure -> onResult(false, "No se pudo comprobar tu correo. Revisa tu conexión e intenta de nuevo.")
+                verifiedNow -> onResult(true, "¡Correo verificado! Tu cuenta VYB ya está confirmada.")
+                else -> onResult(false, "Tu correo aún aparece pendiente. Abre el enlace que enviamos y toca \"Ya verifiqué\".")
+            }
+        }
+    }
+
+    private fun startVerificationResendCountdown() {
+        verificationResendJob?.cancel()
+        verificationResendJob = viewModelScope.launch {
+            for (s in 60 downTo 0) {
+                _uiState.update { it.copy(verificationResendSecondsLeft = s) }
+                if (s > 0) delay(1000L)
             }
         }
     }

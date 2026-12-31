@@ -748,10 +748,52 @@ class FeedViewModel(
         }
     }
 
+    private val mediaDownloadFlights = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<File?>>()
+
     suspend fun loadFullMediaFile(context: Context, mediaId: String): File? {
-        val result = feedRepository.downloadChunkedMedia(mediaId)
-        val (mime, bytes) = result.getOrNull() ?: return null
-        return MediaUtils.writeTempMediaFile(context, mediaId, mime, bytes)
+        if (mediaId.isBlank()) return null
+        val appContext = context.applicationContext
+        val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            MediaUtils.findCachedTempMediaFile(appContext, mediaId)
+        }
+        if (cached != null) return cached
+
+        val existingFlight = mediaDownloadFlights[mediaId]
+        if (existingFlight != null) {
+            return existingFlight.await()
+        }
+
+        val newFlight = kotlinx.coroutines.CompletableDeferred<File?>()
+        val raced = mediaDownloadFlights.putIfAbsent(mediaId, newFlight)
+        if (raced != null) {
+            return raced.await()
+        }
+
+        return try {
+            var resolved: File? = null
+            for (attempt in 0..1) {
+                val result = feedRepository.downloadChunkedMedia(mediaId)
+                val pair = result.getOrNull()
+                if (pair != null && pair.second.isNotEmpty()) {
+                    val (mime, bytes) = pair
+                    resolved = MediaUtils.writeTempMediaFile(appContext, mediaId, mime, bytes)
+                    break
+                }
+                if (attempt == 0) {
+                    kotlinx.coroutines.delay(650L)
+                }
+            }
+            newFlight.complete(resolved)
+            resolved
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            newFlight.complete(null)
+            throw ce
+        } catch (_: Throwable) {
+            newFlight.complete(null)
+            null
+        } finally {
+            mediaDownloadFlights.remove(mediaId, newFlight)
+        }
     }
 
     companion object {

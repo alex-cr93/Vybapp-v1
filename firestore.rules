@@ -54,6 +54,22 @@ service cloud.firestore {
       );
     }
 
+    function isSafeMediaMimeType(mime) {
+      return mime is string &&
+             mime.size() >= 1 &&
+             mime.size() <= 100 &&
+             !mime.lower().matches('.*(svg|html|javascript|ecmascript|package-archive|java-archive|x-msdownload|x-dosexec|x-executable|x-sharedlib|x-sh|x-csh|shellscript|x-httpd-php|x-bat|msdos-program).*') &&
+             !(mime.lower() in ['text/xml', 'application/xml', 'application/xhtml+xml', 'image/svg+xml']);
+    }
+
+    function isSafeDocumentFileName(name) {
+      return name is string &&
+             name.size() >= 1 &&
+             name.size() <= 200 &&
+             !name.matches('.*(\\.\\.|/|\\\\).*') &&
+             !name.lower().matches('.*\\.(apk|aab|dex|jar|so|dll|exe|msi|bat|cmd|sh|ps1|vbs|js|mjs|html|htm|xhtml|svg|svgz|xml|php|jsp|asp|aspx|scr|hta)$');
+    }
+
     // 1. /users_public/{userId}
     function isValidPublicUser(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -751,8 +767,8 @@ service cloud.firestore {
              (!('mediaPreviewData' in data) || (data.mediaPreviewData is string && data.mediaPreviewData.size() <= 300000)) &&
              (!('mediaAspectRatio' in data) || (data.mediaAspectRatio is number && data.mediaAspectRatio > 0 && data.mediaAspectRatio <= 5)) &&
              (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 1 && data.audioDurationSec <= 300)) &&
-             (!('documentName' in data) || (data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 200)) &&
-             (!('documentMimeType' in data) || (data.documentMimeType is string && data.documentMimeType.size() >= 1 && data.documentMimeType.size() <= 100)) &&
+             (!('documentName' in data) || isSafeDocumentFileName(data.documentName)) &&
+             (!('documentMimeType' in data) || isSafeMediaMimeType(data.documentMimeType)) &&
              (!('documentSizeBytes' in data) || (data.documentSizeBytes is int && data.documentSizeBytes >= 1 && data.documentSizeBytes <= 15728640)) &&
              (!('locationLat' in data) || (data.locationLat is number && data.locationLat >= -90 && data.locationLat <= 90)) &&
              (!('locationLng' in data) || (data.locationLng is number && data.locationLng >= -180 && data.locationLng <= 180)) &&
@@ -952,6 +968,13 @@ service cloud.firestore {
               isValidSelfArrayToggle(old.get('billSplitSettledUids', []), cur.get('billSplitSettledUids', []), request.auth.uid));
     }
 
+    function matchesParentChatParticipants(chatId, messageParticipants) {
+      let parentParticipants = get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+      return request.auth.uid in parentParticipants &&
+             messageParticipants.size() == parentParticipants.size() &&
+             messageParticipants.toSet() == parentParticipants.toSet();
+    }
+
     match /chats/{chatId}/messages/{messageId} {
       allow get: if isSignedIn() && isValidId(messageId) && (resource == null || request.auth.uid in resource.data.participantUids);
       allow list: if isSignedIn() && request.query.limit <= 100 && request.auth.uid in resource.data.participantUids;
@@ -969,7 +992,7 @@ service cloud.firestore {
                        (!('buzzProcessedBy' in incoming()) || incoming().buzzProcessedBy.hasOnly([request.auth.uid])) &&
                        isValidChatMessage(incoming()) &&
                        exists(/databases/$(database)/documents/chats/$(chatId)) &&
-                       request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+                       matchesParentChatParticipants(chatId, incoming().participantUids);
       allow update: if hasImmutableMessageHeader(messageId) && (
         canUpdateMessageUnlockOrEdit() ||
         canUpdateMessageReceiptsOrBomb() ||
@@ -1093,6 +1116,7 @@ service cloud.firestore {
     function isValidMediaMeta(data) {
       return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80 &&
+             isSafeMediaMimeType(data.mimeType) &&
              data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 40 &&
              data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 15728640 &&
              data.scope in ['public', 'chat', 'spectrum_circle', 'spectrum_private'] &&
@@ -1379,6 +1403,83 @@ service cloud.firestore {
                           ))
                        );
       allow delete: if isSignedIn() && isValidId(memoryId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 14. /admin_users/{userId}, /safety_reports/{reportId}, and /admin_audit_logs/{logId}
+    function isAdmin() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/admin_users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/admin_users/$(request.auth.uid)).data.active == true;
+    }
+
+    match /admin_users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    function isValidSafetyReport(data) {
+      return data.reporterUid is string && data.reporterUid == request.auth.uid &&
+             data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128 &&
+             data.targetUid != request.auth.uid &&
+             data.targetType in ['user', 'story', 'chat'] &&
+             (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
+             (!('targetDisplayName' in data) || (data.targetDisplayName is string && data.targetDisplayName.size() <= 80)) &&
+             data.reason in ['spam', 'harassment', 'inappropriate', 'impersonation', 'other'] &&
+             (!('details' in data) || (data.details is string && data.details.size() <= 400)) &&
+             data.status == 'open' &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSafetyReportModerationUpdate() {
+      return incoming().reporterUid == existing().reporterUid &&
+             incoming().targetUid == existing().targetUid &&
+             incoming().targetType == existing().targetType &&
+             incoming().reason == existing().reason &&
+             incoming().createdAt == existing().createdAt &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'moderatorNote', 'reviewedBy', 'updatedAt']) &&
+             incoming().status in ['open', 'in_review', 'resolved', 'dismissed'] &&
+             (!('moderatorNote' in incoming()) || (incoming().moderatorNote is string && incoming().moderatorNote.size() <= 500)) &&
+             incoming().reviewedBy is string && incoming().reviewedBy == request.auth.uid &&
+             isValidTimestamp(incoming().updatedAt);
+    }
+
+    match /safety_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        (resource != null && existing().reporterUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (request.query.limit <= 50 && resource.data.reporterUid == request.auth.uid) ||
+        (request.query.limit <= 100 && isAdmin())
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().keys().hasAll(['reporterUid', 'targetUid', 'targetType', 'reason', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reporterUid', 'targetUid', 'targetType', 'targetId', 'targetDisplayName', 'reason', 'details', 'status', 'createdAt']) &&
+                       isValidSafetyReport(incoming());
+      allow update: if isAdmin() && isValidId(reportId) && isValidSafetyReportModerationUpdate();
+      allow delete: if false;
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.action in ['report_status_updated', 'report_note_updated'] &&
+             data.targetReportId is string && isValidId(data.targetReportId) &&
+             data.fromStatus in ['open', 'in_review', 'resolved', 'dismissed'] &&
+             data.toStatus in ['open', 'in_review', 'resolved', 'dismissed'] &&
+             (!('noteLength' in data) || (data.noteLength is int && data.noteLength >= 0 && data.noteLength <= 500)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin() && request.query.limit <= 100;
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['actorUid', 'action', 'targetReportId', 'fromStatus', 'toStatus', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'action', 'targetReportId', 'fromStatus', 'toStatus', 'noteLength', 'createdAt']) &&
+                       isValidAdminAuditLog(incoming());
+      allow update, delete: if false;
     }
   }
 }
