@@ -134,6 +134,13 @@ import com.example.ui.components.ThemeSelectorRow
 import com.example.ui.components.VisualPersonalizationPanel
 import com.example.ui.components.VybAvatar
 import com.example.ui.components.VybLogoBadge
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.PreferencesStore
+import com.example.core.VybCryptoVault
+import com.example.core.VybSecurityManager
+import com.example.ui.components.VybPinSetupSheet
+import com.example.ui.components.VybSecurityCenterCard
 import com.example.ui.theme.LocalVybColors
 import com.example.ui.theme.VybMonoTabularStyle
 import com.example.ui.viewmodel.AccountLinkingUiState
@@ -142,6 +149,9 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ProfileSettingsPage(val title: String) {
     LIST("Configuración"),
@@ -211,6 +221,8 @@ fun ProfileSettingsNavigator(
         durationMin: Int,
         showDistance: Boolean
     ) -> Unit,
+    isAccountVerified: Boolean = false,
+    onSyncHideNotificationPreviews: (Boolean) -> Unit = {},
     blockedProfiles: List<PublicUser>,
     blockedPhones: List<String>,
     onUnblockUser: (String) -> Unit,
@@ -230,6 +242,15 @@ fun ProfileSettingsNavigator(
 ) {
     val context = LocalContext.current
     val vybColors = LocalVybColors.current
+    val scope = rememberCoroutineScope()
+    val prefsStore = remember(context) { PreferencesStore(context.applicationContext) }
+    val appLockEnabled by prefsStore.appLockEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val biometricUnlockEnabled by prefsStore.biometricUnlockEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val appLockTimeoutSec by prefsStore.appLockTimeoutSec.collectAsStateWithLifecycle(initialValue = 0L)
+    val screenshotProtectionEnabled by prefsStore.screenshotProtectionEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val hideNotificationPreviews by prefsStore.hideNotificationPreviews.collectAsStateWithLifecycle(initialValue = false)
+    val lockedChatIds by prefsStore.lockedChatIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    var showPinSetupSheet by remember { mutableStateOf(false) }
     var showStarredSheet by remember { mutableStateOf(false) }
     var showLegalDialog by remember { mutableStateOf(false) }
     var showModerationDialog by remember { mutableStateOf(false) }
@@ -672,10 +693,58 @@ fun ProfileSettingsNavigator(
 
                         ProfileSettingsPage.PRIVACY_ALERTS -> {
                             item {
+                                val securityHealth = remember(
+                                    appLockEnabled,
+                                    screenshotProtectionEnabled,
+                                    hideNotificationPreviews,
+                                    isAccountVerified
+                                ) {
+                                    VybSecurityManager.evaluateSecurityHealth(
+                                        appLockEnabled = appLockEnabled,
+                                        screenshotProtectionEnabled = screenshotProtectionEnabled,
+                                        hideNotificationPreviews = hideNotificationPreviews,
+                                        isAccountVerified = isAccountVerified,
+                                        isAppCheckActive = !BuildConfig.DEBUG || BuildConfig.FIREBASE_APPCHECK_DEBUG_TOKEN.isNotBlank()
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
+                                    VybSecurityCenterCard(
+                                        healthReport = securityHealth,
+                                        appLockEnabled = appLockEnabled,
+                                        biometricUnlockEnabled = biometricUnlockEnabled,
+                                        appLockTimeoutSec = appLockTimeoutSec,
+                                        screenshotProtectionEnabled = screenshotProtectionEnabled,
+                                        hideNotificationPreviews = hideNotificationPreviews,
+                                        lockedChatsCount = lockedChatIds.size,
+                                        onOpenPinSetup = { showPinSetupSheet = true },
+                                        onToggleBiometric = { enabled ->
+                                            scope.launch { prefsStore.setBiometricUnlockEnabled(enabled) }
+                                        },
+                                        onSelectTimeoutSec = { seconds ->
+                                            scope.launch { prefsStore.setAppLockTimeoutSec(seconds) }
+                                        },
+                                        onToggleScreenshotProtection = { enabled ->
+                                            scope.launch { prefsStore.setScreenshotProtectionEnabled(enabled) }
+                                        },
+                                        onToggleHideNotificationPreviews = { hide ->
+                                            onSyncHideNotificationPreviews(hide)
+                                        },
+                                        onWipeLocalCache = {
+                                            scope.launch {
+                                                val freedKb = withContext(Dispatchers.IO) {
+                                                    VybCryptoVault.wipeLocalSensitiveCache(context.applicationContext)
+                                                }
+                                                Toast.makeText(
+                                                    context,
+                                                    "Caché local borrada ($freedKb KB liberados).",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    )
                                     GranularPrivacyVisibilityCard(
                                         privateUser = privateUser,
                                         onUpdateGranularPrivacy = onUpdateGranularPrivacy
@@ -730,6 +799,30 @@ fun ProfileSettingsNavigator(
                 }
             }
         }
+    }
+
+    if (showPinSetupSheet) {
+        VybPinSetupSheet(
+            isAppLockCurrentlyEnabled = appLockEnabled,
+            currentBiometricEnabled = biometricUnlockEnabled,
+            currentTimeoutSec = appLockTimeoutSec,
+            onSavePin = { pin, bioEnabled, timeoutSec ->
+                scope.launch {
+                    prefsStore.setAppLockPin(pin, enableBiometrics = bioEnabled)
+                    prefsStore.setAppLockTimeoutSec(timeoutSec)
+                    showPinSetupSheet = false
+                    Toast.makeText(context, "PIN de seguridad VYB guardado.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDisableAppLock = {
+                scope.launch {
+                    prefsStore.disableAppLock()
+                    showPinSetupSheet = false
+                    Toast.makeText(context, "Bloqueo con PIN desactivado.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showPinSetupSheet = false }
+        )
     }
 
     if (showLegalDialog) {

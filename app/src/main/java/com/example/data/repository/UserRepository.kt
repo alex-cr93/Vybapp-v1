@@ -1471,6 +1471,47 @@ class UserRepository(
         }
     }
 
+    suspend fun syncLockedChatIds(lockedIds: Set<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        val cleanIds = lockedIds
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it.length <= 128 }
+            .distinct()
+            .take(200)
+        return try {
+            db.collection("users_private").document(uid).update(
+                mapOf(
+                    "lockedChatIds" to cleanIds,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncHideNotificationPreviews(hide: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
+        return try {
+            db.collection("users_private").document(uid).update(
+                mapOf(
+                    "hideNotificationPreviews" to hide,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users_private/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveFcmToken(token: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sin sesión"))
         val clean = token.trim().take(512)

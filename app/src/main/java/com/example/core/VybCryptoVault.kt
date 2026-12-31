@@ -227,7 +227,7 @@ object VybCryptoVault {
         runCatching {
             context.cacheDir?.listFiles()?.forEach { child -> deleteRecursive(child) }
             context.externalCacheDir?.listFiles()?.forEach { child -> deleteRecursive(child) }
-            BitmapMemoryCache.clear()
+            BitmapMemoryCache.clearMemory()
         }
         return (bytesFreed / 1024L).coerceAtLeast(0L)
     }
